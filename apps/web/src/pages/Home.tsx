@@ -33,6 +33,10 @@ export function Home() {
           <h2>Linha do tempo</h2>
           <p>Todos os comandos por jogador, tick a tick (20 por segundo), com filtros por tipo.</p>
         </article>
+        <a className="card link" href="#/smurf-detector">
+          <h2>Smurf Detector</h2>
+          <p>Cruza contas diferentes e diz o quanto os hábitos de jogo batem, com a explicação de cada métrica.</p>
+        </a>
         <article className="card">
           <h2>Perfis</h2>
           <p>Cole um perfil do aomstats.io e veja a evolução das métricas partida a partida.</p>
@@ -40,8 +44,9 @@ export function Home() {
       </section>
 
       <section className="notice">
-        <strong>Fase 0.</strong> Hoje o site já abre o replay no seu navegador e mostra a estrutura interna do arquivo.
-        A decodificação dos comandos vem a seguir. Acompanhe pelo{' '}
+        <strong>Novo: Smurf Detector.</strong> Os comandos dos replays já são decodificados, e a aba{' '}
+        <a href="#/smurf-detector">SMURF DETECTOR</a> compara os hábitos de contas diferentes (grupos de controle, Shift,
+        ritmo, cliques) para apontar possíveis smurfs. Acompanhe o resto pelo{' '}
         <a href="https://github.com/forkxx/aom-parse/blob/main/docs/roadmap.md">roadmap</a>.
       </section>
     </>

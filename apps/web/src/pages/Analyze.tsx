@@ -117,7 +117,7 @@ export function Overview({ overview }: { overview: ReplayOverview }) {
       </table>
       <p className="muted">
         Arquivo: {overview.layers.join(' → ')}, {kb(overview.compressedSize)} no disco, cabeçalho de{' '}
-        {kb(overview.decompressedSize)} descompactado. Os comandos serão decodificados na próxima fase.
+        {kb(overview.decompressedSize)} descompactado.
       </p>
       <details>
         <summary>Árvore do cabeçalho ({rows.length} nós)</summary>

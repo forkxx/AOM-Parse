@@ -7,11 +7,16 @@ export { parseEnvelope, BATCH_FOOTER } from './envelope.js'
 export type { Envelope } from './envelope.js'
 export { parseProfileKeys, parseBuild, UnknownKeyTypeError } from './metadata.js'
 export type { ProfileValue } from './metadata.js'
+export { parseCommandLog, COMMAND_NAMES, TICKS_PER_SECOND, CommandFormatError } from './commands.js'
+export type { CommandLog, CommandBatch, GameCommand, Vec3 } from './commands.js'
+export * from './fingerprint.js'
 
 import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'
 import { parseHeaderTree, type HeaderNode } from './header.js'
 import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
+import { parseCommandLog, type CommandLog } from './commands.js'
+import { fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
 
 export interface ReplayPlayer {
   /** Índice do jogador na partida (1..12). É o id usado nos comandos. */
@@ -58,11 +63,15 @@ function playersFrom(keys: Map<string, ProfileValue>): ReplayPlayer[] {
 }
 
 /**
- * Ponto de entrada atual: descompacta o replay, lê o envelope, a árvore do cabeçalho e os metadados
- * (build, mapa, jogadores). A decodificação dos comandos chega na fase 1 (veja docs/roadmap.md).
+ * Só o cabeçalho: descompacta o replay, lê o envelope, a árvore do cabeçalho e os metadados
+ * (build, mapa, jogadores). Para os comandos, use readReplay.
  */
 export async function readReplayOverview(file: Uint8Array): Promise<ReplayOverview> {
   const { layers, raw, data } = await decompressReplay(file)
+  return overviewFrom(file, layers, raw, data)
+}
+
+function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, data: Uint8Array): ReplayOverview {
   const header = parseHeaderTree(data)
   const profileKeys = parseProfileKeys(data, header)
   const seed = profileKeys.get('gamerandomseed')
@@ -78,6 +87,24 @@ export async function readReplayOverview(file: Uint8Array): Promise<ReplayOvervi
     header,
     profileKeys,
   }
+}
+
+export interface Replay extends ReplayOverview {
+  commands: CommandLog
+}
+
+/** Lê o replay inteiro: cabeçalho e log de comandos. */
+export async function readReplay(file: Uint8Array): Promise<Replay> {
+  const { layers, raw, data } = await decompressReplay(file)
+  const overview = overviewFrom(file, layers, raw, data)
+  return { ...overview, commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks) }
+}
+
+/** Impressão digital de cada jogador do replay (para o Smurf Detector). */
+export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
+  return replay.players
+    .map((p) => fingerprintPlayer(replay, replay.commands, p.id))
+    .filter((f): f is ReplayFingerprint => f !== null)
 }
 
 /**

@@ -46,3 +46,12 @@ Antes de publicar qualquer métrica "Inferida", vamos gravar **replays de calibr
 | Mudança de seleção | Ação 0x16 | Lista de seleção do lote (`entryType & 128`) |
 | Hotkeys de habilidade | Ação com id da habilidade | Comando com id do proto/poder |
 | Tempo | ms por bloco TimeSlot | Índice do lote / 20 |
+
+## Confirmado nos replays de teste (dez/2026)
+
+- **Ctrl+N (comando 37):** byte 8 do payload = 1 adiciona, 0 remove; `int32` no byte 9 = número do grupo (1 a 9; 0 para a tecla 0). Reatribuir um grupo gera "remove, remove, adiciona" no mesmo tick.
+- **Shift:** o bit `0x02` do primeiro byte de pré-argumento marca ordens (`task`) e construções (`build`) enfileiradas.
+- **Clique no chão vs. em alvo:** o bit `0x01` do mesmo byte; bate com o `targetId = -1` do payload de `task`.
+- **Seleção do lote (`entryType & 128`):** aparece quase sempre em lotes sem comando e com valores que não parecem ids de unidade. Ainda não é usada **(incerto)**.
+
+Essas métricas alimentam o [Smurf Detector](../apps/web/src/pages/SmurfDetector.tsx), que compara hábitos entre contas.
