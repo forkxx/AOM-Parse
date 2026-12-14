@@ -10,30 +10,38 @@ O caminho mais simples e o primeiro a ser entregue.
 
 ## 2. AOM Stats (aomstats.io)
 
-O [aomstats.io](https://aomstats.io) é mantido pelo mesmo autor do aoestats e do restoration. O que se sabe em dezembro de 2026:
+O [aomstats.io](https://aomstats.io) é mantido pelo mesmo autor do aoestats e do restoration. Ele **guarda os replays** das partidas: na lista "Recent matches" de cada perfil há um botão "download replay" com um número ao lado (quantos jogadores daquela partida enviaram o replay).
+
+> Correção (dezembro de 2026): uma versão anterior deste documento dizia que o AOM Stats não tinha download de replays. Estava errado.
 
 | Recurso | Situação |
 | --- | --- |
-| API em tempo real | **Não existe.** A [página da API](https://aomstats.io/api) diz isso explicitamente. |
-| Dumps semanais | CSV gzip, gerados todo domingo às 04:00 UTC, com checksum. Uma linha por jogador por partida. |
-| Campos do dump de partidas | `match_id`, `matchtype_id`, `leaderboard_id`, `profile_id`, `old_elo`, `elo`, `mapname`, `startgametime`, `completiontime`, `duration`, `resulttype`, `patch`, `win`, `god`, `team`, entre outros |
-| Dump do ranking | `profile_id`, `alias`, `rating`, `rank`, `wins`, `losses`, `country`, etc. |
-| Páginas | `/profile/{profile_id}`, `/match/{match_id}`, `/replays` |
-| Download de replay | **Nenhum link de download** nas páginas de perfil, partida ou replays. |
-| Regra de uso | Não baixar um dump mais de uma vez se o checksum não mudou. |
+| Partidas de um perfil | `GET https://aomstats.io/api/profile/{profile_id}/matches?leaderboard=0&before={unix}`. Lista JSON com uma linha por jogador por partida, das mais recentes para as mais antigas; `before` pagina para trás. |
+| Campos usados | `match_id`, `profile_id`, `startgametime`, `mapname`, `duration`, `description`, `resulttype`, `team`, `god`, `win`, `replay_file` |
+| Arquivo do replay | `GET https://aomstats.io/static/replays/{replay_file}`. Nome no formato `AAAA-MM-DD-{match_id}-{mapa}-{jogadores}.mythrec.gz`. `replay_file` vazio significa que não há replay. |
+| Dumps semanais | CSV gzip, gerados todo domingo às 04:00 UTC, com checksum. Uma linha por jogador por partida. Regra de uso: não baixar de novo se o checksum não mudou. |
+| Páginas | `/profile/{profile_id}`, `/match/{match_id}`, `/replays`, `/api` |
 
-O que isso significa para nós: **o AOM Stats resolve a lista de partidas de um perfil, mas não entrega o arquivo do replay.** O fluxo proposto é:
+Esses endpoints **não estão documentados oficialmente**: foram tirados de código público que consome o aomstats (o [aomstats-crawler](https://github.com/pierodelvalle/aomstats-crawler)). Podem mudar sem aviso. Seja gentil com o servidor: buscar sob demanda, sem varreduras em massa.
+
+Fluxo no AOM Parse (página "Perfil AOM Stats"):
 
 ```
-perfil AOM Stats (profile_id)
-   └─ lista de match_id do jogador   (dump semanal do AOM Stats, ou API da Relic para partidas recentes)
-        └─ arquivo .mythrec de cada partida   (API da Relic/World's Edge, veja abaixo)
-             └─ AOM Parse
+URL do perfil (profile_id)
+   └─ /api/profile/{id}/matches          lista de partidas, agrupadas por match_id
+        └─ /static/replays/{replay_file}  .mythrec.gz de cada partida (um por jogador que enviou)
+             └─ @aom-parse/parser no navegador
 ```
 
-Como o `profile_id` do AOM Stats é o mesmo id de perfil da Relic Link, aceitar uma URL do tipo `https://aomstats.io/profile/1073767491` e extrair o id é trivial.
+O `profile_id` do AOM Stats é o mesmo id de perfil da Relic Link.
 
-**Melhor caminho a médio prazo:** conversar com o autor do aomstats. Ele já baixa e parseia replays com o restoration para calcular eAPM e deuses menores, então pode haver interesse em expor os replays ou em integrar as nossas métricas de hotkeys.
+### CORS
+
+Tudo roda no navegador, então o aomstats.io precisa responder com `Access-Control-Allow-Origin` para o site no GitHub Pages conseguir ler as respostas. Isso **ainda não foi confirmado**. Se o navegador bloquear:
+
+- o site mostra um aviso com o link direto do replay, para baixar e arrastar em "Analisar replay";
+- a solução automática é um proxy pequeno: [`proxy/aomstats-worker.js`](../proxy/aomstats-worker.js) (Cloudflare Worker, plano gratuito). Basta publicá-lo e fazer o build do site com `VITE_AOMSTATS_PROXY=https://<worker>.workers.dev`;
+- alternativa sem conta externa: pedir ao autor do aomstats para liberar CORS nesses dois caminhos.
 
 ## 3. API da Relic Link / World's Edge
 
@@ -48,7 +56,7 @@ O AoM Retold usa o mesmo backend com o codinome **Athens** (o build do jogo apar
 - não encontramos confirmação pública de que `getReplayFiles` funcione para partidas do AoM Retold;
 - o código do aom.gg tem um comentário dizendo que a integração com `worldsedgelink.com` "ainda não funciona".
 
-Isso fica como **questão em aberto número 1** do projeto (veja o [roadmap](roadmap.md)). O primeiro passo da fase 3 é um teste exploratório com um `match_id` conhecido.
+Com o download pelo aomstats (seção 2), essa API deixou de ser necessária para a fase 3. Fica como fonte alternativa para partidas que o aomstats não tenha.
 
 Outras observações:
 

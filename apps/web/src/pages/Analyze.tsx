@@ -5,7 +5,7 @@ type Result = { file: string; overview?: ReplayOverview; error?: string }
 
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
 
-function duration(secs: number) {
+export function duration(secs: number) {
   const m = Math.floor(secs / 60)
   const s = Math.floor(secs % 60)
   return `${m}:${String(s).padStart(2, '0')}`
@@ -67,7 +67,7 @@ export function Analyze() {
   )
 }
 
-function Overview({ overview }: { overview: ReplayOverview }) {
+export function Overview({ overview }: { overview: ReplayOverview }) {
   const rows: { token: string; path: string; length: number; depth: number }[] = []
   walk(overview.header, (n, depth) => rows.push({ token: n.token, path: n.path, length: n.length, depth }))
 

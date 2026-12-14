@@ -97,3 +97,15 @@ footer { max-width: 960px; margin: 0 auto; padding: 2rem; color: var(--muted); f
 .players th, .players td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
 .players th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
 .muted { color: var(--muted); font-size: 0.9rem; }
+
+.row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center; }
+.row .text { flex: 1 1 20rem; }
+button.button { border: 0; cursor: pointer; font: inherit; }
+button.button.secondary { border: 1px solid var(--border); margin-top: 1rem; }
+button.button:disabled { opacity: 0.6; cursor: default; }
+.match-head { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; align-items: baseline; justify-content: space-between; }
+.match-head h2 { text-transform: capitalize; }
+.teams { margin: 0.25rem 0 0.75rem !important; color: var(--text) !important; }
+.replay-actions { display: inline-flex; gap: 0.5rem; }
+.actions .button.secondary { margin-top: 0; }
+.replay-result { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.5rem; }

@@ -29,8 +29,9 @@
 
 ## Fase 3: perfis do AOM Stats
 
-- [ ] **Teste exploratório**: `getReplayFiles` funciona para AoM Retold? Qual host e `title`?
-- [ ] `apps/api` (Cloudflare Workers ou Node): perfil → partidas → replays, com cache
+- [x] Fonte dos replays: o próprio aomstats.io (`/api/profile/{id}/matches` + `/static/replays/{arquivo}`), veja [fontes de dados](fontes-de-dados.md)
+- [x] Página "Perfil AOM Stats": lista as partidas e analisa o replay de cada uma no navegador
+- [ ] Confirmar CORS do aomstats.io no site publicado; se bloquear, publicar o proxy `proxy/aomstats-worker.js`
 - [ ] Página do jogador: evolução das métricas ao longo das partidas, comparação entre jogadores
 - [ ] Contato com o autor do aomstats.io sobre integração
 
@@ -42,7 +43,7 @@
 
 ## Questões em aberto
 
-1. **Download de replays para perfis.** O AOM Stats não oferece download de replays e não há API em tempo real. Falta confirmar se a API da Relic (`getReplayFiles`) atende o AoM Retold e com quais parâmetros. Sem isso, a fase 3 depende do upload manual ou de parceria com o aomstats.io.
+1. **CORS do aomstats.io.** Os replays vêm do aomstats.io; falta confirmar se o navegador pode buscá-los direto do GitHub Pages ou se precisamos do proxy.
 2. **Seleção no replay.** O lote grava a seleção mesmo quando não há comando no tick? Isso define a precisão de "selecionar grupo N".
 3. **Replays antigos.** Até quantos patches para trás vale a pena suportar?
 4. **Hospedagem.** GitHub Pages (simples, já configurado no workflow) ou Cloudflare Pages (melhor se o backend for em Workers)?
