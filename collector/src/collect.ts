@@ -35,6 +35,8 @@ export interface CollectReport {
   opponentsAdded: number
   /** Partidas com replay que ficaram para a próxima execução (limite de replays ou de tempo). */
   pending: number
+  /** As primeiras mensagens de erro (para a aba "Coletas"). */
+  errorLines: string[]
 }
 
 export const DEFAULTS = {
@@ -137,7 +139,12 @@ const LEADERBOARD_PRIORITY: Record<number, number> = { 1: 0, 2: 1 }
 export async function collect(db: Db, client: AomstatsClient, opts: CollectOptions): Promise<CollectReport> {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000))
   const log = opts.log ?? (() => {})
-  const report: CollectReport = { profiles: 0, parsed: 0, fingerprints: 0, noReplay: 0, errors: 0, opponentsAdded: 0, pending: 0 }
+  const report: CollectReport = { profiles: 0, parsed: 0, fingerprints: 0, noReplay: 0, errors: 0, opponentsAdded: 0, pending: 0, errorLines: [] }
+  const fail = (line: string) => {
+    report.errors++
+    if (report.errorLines.length < 20) report.errorLines.push(line)
+    log(line)
+  }
   const started = Date.now()
   // A primeira fase (listar partidas) usa no máximo metade do tempo; o resto é para baixar replays.
   const listDeadline = started + (opts.deadline - started) / 2
@@ -165,8 +172,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     try {
       matches = await client.matches(profileId)
     } catch (err) {
-      report.errors++
-      log(`Perfil ${profileId}: ${describe(err)}`)
+      fail(`Perfil ${profileId}: ${describe(err)}`)
       continue
     }
     report.profiles++
@@ -220,8 +226,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
       report.fingerprints += await parseAndStore(db, client, m, file, now())
       report.parsed++
     } catch (err) {
-      report.errors++
-      log(`Partida ${m.id}: ${describe(err)}`)
+      fail(`Partida ${m.id}: ${describe(err)}`)
       await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500) }).catch(() => {})
     }
   }

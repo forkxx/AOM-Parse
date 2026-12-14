@@ -100,3 +100,11 @@ export const IconPower = () => (
     <path d="M13 2L4 14h7l-1 8 9-12h-7z" />
   </Svg>
 )
+/** Banco de dados (aba Coletas). */
+export const IconDatabase = () => (
+  <Svg>
+    <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+    <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13" />
+    <path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+  </Svg>
+)

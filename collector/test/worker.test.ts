@@ -14,6 +14,9 @@ const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../pac
 /** Imitação do binding D1 do Worker sobre SQLite. */
 function d1Binding(raw: DatabaseSync) {
   return {
+    async batch(stmts: { all: () => Promise<unknown> }[]) {
+      return Promise.all(stmts.map((s) => s.all()))
+    },
     prepare(sql: string) {
       let params: unknown[] = []
       const stmt = {
@@ -60,6 +63,13 @@ describe('Worker /history', () => {
     expect(body.fingerprints).toHaveLength(2)
     expect(body.fingerprints[0].data.features.mix.length).toBeGreaterThan(0)
     expect(body.tracked.source).toBe('seed')
+
+    raw.prepare("INSERT INTO runs (started_at, finished_at, status, parsed) VALUES (1, 2, 'ok', 1)").run()
+    const col = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
+    expect(col.totals).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
+    expect(col.sources).toContainEqual({ source: 'seed', accounts: 1, checked: 1, with_data: 1 })
+    expect(col.sources.find((s: { source: string }) => s.source === 'opponent')).toMatchObject({ accounts: 1, with_data: 1 })
+    expect(col.runs[0]).toMatchObject({ status: 'ok', parsed: 1 })
 
     const stats = await (await worker.fetch(new Request('https://x/history/stats'), env)).json()
     expect(stats).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
