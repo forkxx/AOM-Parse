@@ -14,7 +14,9 @@ describe('summarizeReplay', () => {
       ['Heroica', 'Goumang'],
       ['Mítica', 'Huangdi'],
     ])
-    expect(fuxi.units[0]).toEqual({ name: 'FireArcher', count: 59 })
+    // 32 comandos de treino (o Shift+clique gera 5 comandos no mesmo lote). Antes o resumo lia o byte depois do payload
+    // (o tamanho da seleção do lote) como quantidade e chegava a 59.
+    expect(fuxi.units[0]).toEqual({ name: 'FireArcher', count: 32 })
     expect(fuxi.godPowers.map((g) => g.name)).toContain('YinglongsWrath')
     expect(fuxi.eapm).toBeGreaterThan(40)
     expect(fuxi.eapmByMinute.length).toBe(Math.ceil(s.durationSecs / 60))

@@ -108,7 +108,8 @@ export function summarizeReplay(replay: Replay): MatchSummary {
         case 'train': {
           const name = at(t.protos, i32(c.payload, 8))
           if (!name) break
-          const n = c.payload.byteOffset + 18 < c.payload.buffer.byteLength ? new Uint8Array(c.payload.buffer, c.payload.byteOffset + 18, 1)[0] ?? 1 : 1
+          // Quantidade: último byte do payload (sempre 1 nos replays de teste: cada clique gera um comando).
+          const n = c.payload[17] ?? 1
           const count = n > 0 && n < 50 ? n : 1
           if (VILLAGER.test(name)) villagers += count
           else units.set(name, (units.get(name) ?? 0) + count)

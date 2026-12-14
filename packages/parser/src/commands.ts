@@ -35,13 +35,44 @@ export interface GameCommand {
   payload: Uint8Array
   /** Conta para eAPM (mesma regra do restoration). */
   eapm: boolean
+  /**
+   * u32 depois do id do jogador no cabeçalho do comando: 0 = a lista `units` traz unidades/construções; 3 = comando do
+   * jogador (poder divino, muralha, mercado, desistência, provocação), e aí `units` traz o id do próprio jogador ou os
+   * destinatários. Confirmado nos 3 replays de teste.
+   */
+  sourceKind?: number
+  /** Shift: comando enfileirado (bit 2 do primeiro byte de `pre`). Só tem sentido em task/build/repair. */
+  queued?: boolean
+  /**
+   * Último byte de `pre`. Em task (0) só fica acima de 0 quando a mesma seleção repete a ordem em até ~1 s; parece contar
+   * cliques repetidos (inferido).
+   */
+  repeat?: number
+  /** Ungarrison (14): os 3 int32 extras do cabeçalho. O do meio é o proto da unidade a desguarnecer (-1 = todas). */
+  headerArgs?: number[]
+  /** Offset do comando no arquivo. */
+  offset?: number
 }
 
 export interface CommandBatch {
   tick: number
   commands: GameCommand[]
-  /** Unidades selecionadas gravadas no lote, quando presentes (entryType & 128). */
+  /**
+   * Unidades selecionadas gravadas no lote, quando presentes (entryType & 128). Atenção: só a seleção de QUEM GRAVOU o
+   * replay é gravada (nos 3 replays de teste, ~97% dos ids selecionados são do jogador que gravou; o resto são unidades
+   * do adversário ou da natureza clicadas para inspecionar). Lista vazia = desmarcou tudo.
+   */
   selection: number[] | null
+  /** Primeiro u32 do lote: máscara 1 (ajuste curto), 32 (até 255 comandos), 64 (contagem u32), 128 (seleção). */
+  entryType?: number
+  /**
+   * Ajuste de tempo do lote em milissegundos (int8 se entryType & 1, senão int32). Quase sempre 0; o primeiro lote traz
+   * 100 e alguns lotes trazem valores negativos. A soma da partida inteira dá 50 nos 3 replays de teste. Os valores fora
+   * de zero parecem ser compensação de atraso da rede (inferido).
+   */
+  timeAdjustMs?: number
+  offset?: number
+  end?: number
 }
 
 export interface CommandLog {
@@ -49,6 +80,16 @@ export interface CommandLog {
   commands: GameCommand[]
   /** Preenchido quando a leitura parou antes do fim (tipo desconhecido, layout de outro patch etc.). */
   error: string | null
+  /** Offset onde terminou o último lote lido (deve bater com Envelope.commandLogEnd). */
+  end?: number
+  /**
+   * Checksums de sincronia de cada lote: `checksums[(tick - 1) * syncCategories + categoria]`. O jogo compara esses
+   * valores entre os jogadores para detectar dessincronia. Categorias 12, 15, 23 e 24 não mudam nunca nos replays de teste.
+   */
+  checksums?: Uint32Array
+  syncCategories?: number
+  /** Bytes extras de rodapé (primeiro byte do rodapé > 0). 0 em todos os replays de teste. */
+  footerExtraBytes?: number
 }
 
 export const COMMAND_NAMES: Readonly<Record<number, string>> = {
@@ -168,6 +209,7 @@ function readCommand(r: BinaryReader, start: number, tick: number): { cmd: GameC
   o += 4
   const vectors: Vec3[] = []
   for (let i = 0; i < numVectors; i++, o += 12) vectors.push({ x: r.f32(o), y: r.f32(o + 4), z: r.f32(o + 8) })
+  const sourceKind = r.u32(start + 10 + (type === 14 ? 20 : 8) + 4 + (type === 19 ? 4 : 8))
   const numPre = 13 + r.u16(o)
   o += 4
   const pre = r.bytes.subarray(o, o + numPre)
@@ -185,12 +227,29 @@ function readCommand(r: BinaryReader, start: number, tick: number): { cmd: GameC
       pre,
       payload,
       eapm: !NOT_EAPM.has(type),
+      sourceKind,
+      queued: (pre[0]! & 2) !== 0,
+      repeat: pre[pre.length - 1] ?? 0,
+      ...(type === 14 ? { headerArgs: [r.i32(start + 5), r.i32(start + 9), r.i32(start + 13)] } : {}),
+      offset: start,
     },
     end: o + size,
   }
 }
 
-function footerEnd(r: BinaryReader, offset: number): number {
+interface Footer {
+  end: number
+  extra: number
+  /** Offset do primeiro checksum e quantidade. */
+  checksumsAt: number
+  checksumCount: number
+}
+
+/**
+ * Rodapé do lote: u8 n + n bytes extras; u8 1 (ou 0 + 8 bytes); u32 número de categorias de sincronia (25) e um
+ * checksum u32 por categoria.
+ */
+function readFooter(r: BinaryReader, offset: number): Footer {
   let o = offset
   const extra = r.u8(o)
   o += 1 + extra
@@ -198,17 +257,18 @@ function footerEnd(r: BinaryReader, offset: number): number {
   o += 1
   if (unk === 0) o += 8
   else if (unk !== 1) throw new CommandFormatError(`byte inesperado no rodapé do lote (offset ${o - 1}): ${unk}`)
-  const quarter = r.u16(o)
+  const count = r.u16(o)
   o += 4
-  return o + 4 * quarter
+  return { end: o + 4 * count, extra, checksumsAt: o, checksumCount: count }
 }
 
-function readBatch(r: BinaryReader, offset: number, expected: number): { batch: CommandBatch; end: number } {
+function readBatch(r: BinaryReader, offset: number, expected: number): { batch: CommandBatch; end: number; footer: Footer } {
   let o = offset
   const entryType = r.u32(o)
   o += 5
   if ((entryType & 225) !== entryType) throw new CommandFormatError(`entryType inválido ${entryType} (offset ${offset})`)
   if ((entryType & 96) === 96) throw new CommandFormatError(`entryType inválido ${entryType} (offset ${offset})`)
+  const timeAdjustMs = entryType & 1 ? r.view.getInt8(o) : r.i32(o)
   o += entryType & 1 ? 1 : 4
 
   const commands: GameCommand[] = []
@@ -236,14 +296,15 @@ function readBatch(r: BinaryReader, offset: number, expected: number): { batch: 
     for (let i = 0; i < n; i++, o += 4) selection.push(r.u32(o))
   }
 
-  o = footerEnd(r, o)
+  const footer = readFooter(r, o)
+  o = footer.end
   const tick = r.u32(o)
   o += 4
   if (tick !== expected) throw new CommandFormatError(`índice de lote fora de ordem: ${tick}, esperava ${expected}`)
   if (r.u8(o) !== 0) throw new CommandFormatError(`byte final do lote diferente de 0 (offset ${o})`)
   o += 1
   for (const c of commands) c.tick = tick
-  return { batch: { tick, commands, selection }, end: o }
+  return { batch: { tick, commands, selection, entryType, timeAdjustMs, offset, end: o }, end: o, footer }
 }
 
 /**
@@ -257,9 +318,20 @@ export function parseCommandLog(raw: Uint8Array, start: number, ticks: number): 
   let error: string | null = null
   if (start < 0) return { batches, commands, error: 'início do log de comandos não encontrado' }
   let o = start
+  let syncCategories = 0
+  let checksums = new Uint32Array(0)
+  let footerExtraBytes = 0
   try {
     for (let i = 1; i <= ticks; i++) {
-      const { batch, end } = readBatch(r, o, i)
+      const { batch, end, footer } = readBatch(r, o, i)
+      if (i === 1) {
+        syncCategories = footer.checksumCount
+        checksums = new Uint32Array(ticks * syncCategories)
+      }
+      if (footer.checksumCount === syncCategories) {
+        for (let k = 0; k < syncCategories; k++) checksums[(i - 1) * syncCategories + k] = r.u32(footer.checksumsAt + 4 * k)
+      }
+      footerExtraBytes += footer.extra
       batches.push(batch)
       for (const c of batch.commands) commands.push(c)
       o = end
@@ -267,5 +339,5 @@ export function parseCommandLog(raw: Uint8Array, start: number, ticks: number): 
   } catch (err) {
     error = err instanceof Error ? err.message : String(err)
   }
-  return { batches, commands, error }
+  return { batches, commands, error, end: o, checksums, syncCategories, footerExtraBytes }
 }
