@@ -178,14 +178,36 @@ export class CommandFormatError extends Error {
   override name = 'CommandFormatError'
 }
 
-function payloadSize(r: BinaryReader, type: number, at: number): number {
+/**
+ * Mudanças de tamanho de payload entre builds do jogo. Cada entrada vale para replays com build MENOR que `before`.
+ * Quando o build não é conhecido, vale o layout atual.
+ *
+ * - build 601511 (maio/2026): prequeueTech (72) passou de 13 bytes (8 × 0xff, id da tecnologia, u8) para 16 (o u8 virou
+ *   um int32). Confirmado em 16 replays dos builds 592914 e 595758 (mar–abr/2026): com 16 bytes a leitura saía do
+ *   alinhamento no primeiro prequeueTech e parava no meio da partida.
+ */
+export const LAYOUT_CHANGES: readonly { before: number; sizes: Readonly<Record<number, number>> }[] = [
+  { before: 601511, sizes: { 72: 13 } },
+]
+
+/** Tamanhos de payload para um build (os do build atual, com as trocas dos builds antigos aplicadas). */
+export function payloadSizesFor(build: number | null | undefined): Readonly<Record<number, number>> {
+  if (!build) return PAYLOAD_SIZE
+  let sizes: Record<number, number> | null = null
+  for (const change of LAYOUT_CHANGES) {
+    if (build < change.before) sizes = { ...(sizes ?? PAYLOAD_SIZE), ...change.sizes }
+  }
+  return sizes ?? PAYLOAD_SIZE
+}
+
+function payloadSize(r: BinaryReader, type: number, at: number, sizes: Readonly<Record<number, number>>): number {
   if (type === 78) return 16 + r.u32(at + 12) * 4
-  const size = PAYLOAD_SIZE[type]
+  const size = sizes[type]
   if (size === undefined) throw new CommandFormatError(`tipo de comando desconhecido: ${type}`)
   return size
 }
 
-function readCommand(r: BinaryReader, start: number, tick: number): { cmd: GameCommand; end: number } {
+function readCommand(r: BinaryReader, start: number, tick: number, sizes: Readonly<Record<number, number>>): { cmd: GameCommand; end: number } {
   const type = r.u8(start + 1)
   let o = start + 10 + (type === 14 ? 20 : 8)
   if (r.u32(o) !== 3) throw new CommandFormatError(`esperava 3 no comando tipo ${type} (offset ${o})`)
@@ -217,7 +239,7 @@ function readCommand(r: BinaryReader, start: number, tick: number): { cmd: GameC
   o += 4
   const pre = r.bytes.subarray(o, o + numPre)
   o += numPre
-  const size = payloadSize(r, type, o)
+  const size = payloadSize(r, type, o, sizes)
   const payload = r.bytes.subarray(o, o + size)
   return {
     cmd: {
@@ -265,7 +287,7 @@ function readFooter(r: BinaryReader, offset: number): Footer {
   return { end: o + 4 * count, extra, checksumsAt: o, checksumCount: count }
 }
 
-function readBatch(r: BinaryReader, offset: number, expected: number): { batch: CommandBatch; end: number; footer: Footer } {
+function readBatch(r: BinaryReader, offset: number, expected: number, sizes: Readonly<Record<number, number>>): { batch: CommandBatch; end: number; footer: Footer } {
   let o = offset
   const entryType = r.u32(o)
   o += 5
@@ -285,7 +307,7 @@ function readBatch(r: BinaryReader, offset: number, expected: number): { batch: 
       o += 4
     }
     for (let i = 0; i < n; i++) {
-      const { cmd, end } = readCommand(r, o, expected)
+      const { cmd, end } = readCommand(r, o, expected, sizes)
       commands.push(cmd)
       o = end
     }
@@ -314,7 +336,8 @@ function readBatch(r: BinaryReader, offset: number, expected: number): { batch: 
  * Lê o log de comandos. `raw` são os bytes depois do gzip opcional; `start` é o offset do primeiro lote
  * (Envelope.commandLogOffset); `ticks` é o número de lotes declarado no envelope.
  */
-export function parseCommandLog(raw: Uint8Array, start: number, ticks: number): CommandLog {
+export function parseCommandLog(raw: Uint8Array, start: number, ticks: number, build?: number | null): CommandLog {
+  const sizes = payloadSizesFor(build)
   const r = new BinaryReader(raw)
   const batches: CommandBatch[] = []
   const commands: GameCommand[] = []
@@ -326,7 +349,7 @@ export function parseCommandLog(raw: Uint8Array, start: number, ticks: number): 
   let footerExtraBytes = 0
   try {
     for (let i = 1; i <= ticks; i++) {
-      const { batch, end, footer } = readBatch(r, o, i)
+      const { batch, end, footer } = readBatch(r, o, i, sizes)
       if (i === 1) {
         syncCategories = footer.checksumCount
         checksums = new Uint32Array(ticks * syncCategories)

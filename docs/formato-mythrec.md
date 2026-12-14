@@ -135,6 +135,23 @@ Tipos com tamanho conhecido mas **conteúdo ainda não decodificado**: 39, 55, 7
 
 Os patches do jogo mudam tamanhos de comandos com frequência. O restoration adota a política de **suportar só o build atual**, com comentários datados de cada mudança, e usar versões antigas do parser para replays antigos. Para nós, que vamos analisar o histórico de um jogador, isso é um problema real: precisamos **ler o número do build no replay** (string do tipo `AoMRT_s.exe 452295 //stream/Athens/...`) e escolher a tabela de layouts certa. Veja [arquitetura.md](arquitetura.md#versionamento-por-build).
 
+### Tabela de layouts por build
+
+O parser lê o número do build em `BG/FH` e aplica `LAYOUT_CHANGES` (`commands.ts`). Diferente do restoration, que só lê o
+build atual, um replay antigo é lido com os tamanhos do seu build.
+
+| Build | Mudança | Como foi confirmado |
+| --- | --- | --- |
+| < 601511 (até abril/2026) | `prequeueTech` (72) tem 13 bytes de payload (8 × 0xff, id da tecnologia, u8 1) em vez de 16 | 16 replays 3v3 do Afim nos builds 592914 e 595758: com 16 bytes, a leitura parava entre 1% e 80% da partida; com 13, os 16 leem até o fim, terminam em `commandLogEnd` e as tecnologias resolvem nomes (ex. `ClassicalAgeUllr`) |
+| < 601511 | o catálogo de unidades fica em `GD/gd` ("proto") e não em `GD/mU` | já tratado em `parseXmbMap` |
+
+O resto do formato (envelope, lotes, checksums, tabela de sincronia, snapshot) é igual nesses builds. Fixture:
+`fixtures/kii-afim-3v3-build595758.mythrec`.
+
+Nos replays antigos também apareceram tipos que não existiam nos de dezembro: garrison (18), tribute (19), townBell (34),
+autoScoutEvent (35), timeShift (68), seekShelter (71), 73 (payload só com o prefixo) e 55, um comando do jogador com um
+ponto no mapa, provavelmente o sinalizador para aliados (inferido).
+
 ## Ferramentas úteis para engenharia reversa
 
 - Diferença entre um replay "base" e um replay em que se faz uma única ação nova (o método usado pelo restoration para descobrir comandos).

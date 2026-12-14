@@ -61,6 +61,8 @@ export type CommandDetail =
   | { kind: 'buildWallConnector'; protoId: number; proto: string | null; at: Vec3; direction: Vec3 }
   | { kind: 'prequeueTech'; techId: number; tech: string | null }
   | { kind: 'prebuyGodPower'; powerId: number; power: string | null }
+  /** 55: comando do jogador (sourceKind 3) com só um ponto no mapa; visto em partidas 3v3. Provavelmente o sinalizador para aliados (inferido). */
+  | { kind: 'flare'; at: Vec3 }
   | { kind: 'raw'; name: string }
 
 /** Recursos do mercado e do tributo. Confirmado: 2 = comida (mercado). Os demais seguem a ordem do jogo (incerto). */
@@ -161,6 +163,8 @@ export function commandDetail(c: GameCommand, tables?: GameTables): CommandDetai
         return { kind: 'cheat', code: i32(8), arg: i32(12) }
       case 68:
         return { kind: 'timeShift', building: c.units[0] ?? null, to: c.vectors[0] ?? null }
+      case 55:
+        return { kind: 'flare', at: vec(dv, 8) }
       case 71:
         return { kind: 'seekShelter', units: c.units }
       case 19: {

@@ -56,7 +56,7 @@ export const PAYLOAD_FIELDS: Readonly<Record<number, PayloadField[]>> = {
   45: [...NEG(45), [8, 4, 'item da fila', 'decodificado'], [12, 8, '0, 1', 'estrutura']],
   48: [...NEG(48), [8, 4, 'formação', 'decodificado'], [12, 4, '0', 'decodificado']],
   53: [...NEG(53), [8, 4, 'proto de destino', 'decodificado']],
-  55: [...NEG(55), [8, 12, '?', 'estrutura']],
+  55: [...NEG(55), [8, 12, 'ponto no mapa (sinalizador, inferido)', 'estrutura']],
   66: [...NEG(66), [8, 4, 'proto', 'decodificado']],
   67: [...NEG(67), [8, 1, 'liga/desliga', 'decodificado']],
   68: [...NEG(68), [8, 8, '0, 0', 'decodificado'], [16, 8, '-1.0, -1.0', 'decodificado'], [24, 8, '0, 0', 'decodificado']],
