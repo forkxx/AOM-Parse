@@ -32,7 +32,7 @@
 - [x] Fonte dos replays: o próprio aomstats.io (`/api/profile/{id}/matches` + `/static/replays/{arquivo}`), veja [fontes de dados](fontes-de-dados.md)
 - [x] Página "Perfil AOM Stats": lista as partidas e analisa o replay de cada uma no navegador
 - [x] CORS do aomstats.io: bloqueado no navegador
-- [ ] Publicar o proxy `proxy/aomstats-worker.js` na Cloudflare e ligar o site a ele
+- [x] Proxy publicado em `aom-parse-proxy.smurfdoforkao.workers.dev` e ligado ao site
 - [ ] Página do jogador: evolução das métricas ao longo das partidas, comparação entre jogadores
 - [ ] Contato com o autor do aomstats.io sobre integração
 
