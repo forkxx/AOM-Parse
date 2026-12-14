@@ -1,0 +1,27 @@
+# Temporário: testa se a API da World's Edge devolve replays de partidas do AoM Retold. Removido depois.
+name: Sonda World's Edge
+on:
+  push:
+    branches: [claude/project-thread-8cwqag]
+    paths: [.github/workflows/probe-we.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          UA='aom-parse-collector (+https://github.com/forkxx/aom-parse)'
+          # partida recente de uma conta acompanhada, para ter um id que ainda exista
+          ids=$(curl -sS -A "$UA" "https://aomstats.io/api/profile/1077740313/matches?leaderboard=0" | jq -c '[.[0:3][] | {m: .match_id, f: .replay_file}]')
+          echo "aomstats custom: $ids"
+          ids1=$(curl -sS -A "$UA" "https://aomstats.io/api/profile/1077740313/matches?leaderboard=1" | jq -c '[.[0:3][] | {m: .match_id, f: .replay_file}]')
+          echo "aomstats 1v1: $ids1"
+          m=$(echo "$ids1" | jq -r '.[0].m')
+          for host in athens-live-api.worldsedgelink.com aoe-api.worldsedgelink.com aoe-api.reliclink.com; do
+            for title in athens aom age4; do
+              url="https://$host/community/leaderboard/getReplayFiles?title=$title&matchIDs=%5B$m%5D"
+              echo "== $url"
+              curl -sS -m 20 -A "$UA" "$url" | head -c 600; echo
+            done
+          done
+          echo "== recent match history (athens)"
+          curl -sS -m 20 -A "$UA" "https://athens-live-api.worldsedgelink.com/community/leaderboard/getRecentMatchHistory?title=athens&profile_ids=%5B1077740313%5D" | head -c 800; echo
