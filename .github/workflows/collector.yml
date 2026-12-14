@@ -6,8 +6,8 @@ name: Coletar histórico
 
 on:
   schedule:
-    # A cada 4 horas (UTC).
-    - cron: '17 */4 * * *'
+    # A cada 2 horas (UTC).
+    - cron: '17 */2 * * *'
   workflow_dispatch:
     inputs:
       profiles:
@@ -16,7 +16,7 @@ on:
       max_replays:
         description: Máximo de replays baixados nesta execução
         required: false
-        default: '60'
+        default: '100'
 
 concurrency:
   group: collector
@@ -25,7 +25,7 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 65
     steps:
       - name: Verificar secrets
         id: check
@@ -55,5 +55,6 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           EXTRA_PROFILES: ${{ inputs.profiles }}
           MAX_REPLAYS: ${{ inputs.max_replays }}
-          MAX_MINUTES: '40'
+          MAX_MINUTES: '50'
+          COUNTRY: br
         run: npm run collect -w @aom-parse/collector

@@ -20,8 +20,10 @@ GitHub Actions (a cada 4 h)                 Cloudflare (plano grátis)
 
 | Tabela | Conteúdo |
 | --- | --- |
-| `tracked` | Contas acompanhadas. `seed` = [`collector/tracked.json`](../collector/tracked.json); `site` = alguém analisou a conta no Smurf Detector; `opponent` = adversário ou aliado de uma conta `seed`/`site`. |
+| `tracked` | Contas acompanhadas, em ordem de prioridade: `seed` = [`collector/tracked.json`](../collector/tracked.json); `site` = alguém analisou a conta no Smurf Detector; `country` = brasileiro ativo no dump semanal do ranking; `opponent` = adversário ou aliado de uma conta `seed`/`site`. `last_played` evita gastar requisições com contas paradas. |
 | `matches` | Uma linha por partida processada: data, mapa, duração, ranking, jogadores (como o aomstats lista), build do jogo e o resumo (`summarizeReplay`, ~5 KB). `status` = `parsed`, `no_replay` ou `error`. |
+| `reports` | Relatórios salvos pelo site (análise de replay e Smurf Detector), já calculados, para o link permanente `#/relatorio/<id>`. |
+| `meta` | Estado do coletor (checksum do último dump de ranking lido). |
 | `fingerprints` | A `ReplayFingerprint` de **cada jogador** de cada partida, em JSON (~3 KB), com a versão do formato (`FINGERPRINT_VERSION`). |
 
 O replay em si **não** é guardado: só o resultado do parser, poucos KB por partida. O esquema está em
@@ -32,18 +34,33 @@ centenas de milhares de partidas e a coleta fica muito abaixo do limite diário.
 
 ## Coletor
 
-Workflow **Coletar histórico** ([`.github/workflows/collector.yml`](../.github/workflows/collector.yml)), a cada 4 horas
+Workflow **Coletar histórico** ([`.github/workflows/collector.yml`](../.github/workflows/collector.yml)), a cada 2 horas
 e manualmente (Actions → Coletar histórico → Run workflow, com ids extras opcionais). Em cada execução:
 
 1. Garante as contas de `tracked.json` como `seed`.
-2. Pega até 40 contas, as que estão há mais tempo sem verificação (adversários só a cada 20 h).
-3. Para cada conta, lista as partidas recentes dos três rankings no aomstats.
-4. Partidas novas com replay: baixa o primeiro replay, roda o parser e grava o resumo e as impressões digitais de todos
-   os jogadores. Até 60 replays por execução; o resto fica para a próxima.
+2. **Brasileiros:** lê o dump semanal do ranking do aomstats (`/api/db_dumps`, gerado aos domingos) só quando o
+   checksum muda, e acompanha todo jogador com `country = br` que jogou nos últimos 30 dias (`COUNTRY` e
+   `COUNTRY_ACTIVE_DAYS` mudam isso).
+3. Lista as partidas recentes (três rankings) de até 200 contas: semente e site sempre; brasileiros e adversários
+   depois de 20 h sem verificação e só se jogaram nos últimos 45 dias. Usa no máximo metade do tempo da execução.
+4. Baixa até 100 replays novos, **1v1 ranqueada primeiro**, depois equipes e o resto, das mais recentes para as mais
+   antigas; roda o parser e grava o resumo e as impressões digitais de todos os jogadores. O que não couber fica para a
+   próxima execução.
 5. Partidas sem replay há mais de 2 dias viram `no_replay` e não são olhadas de novo.
-6. Adversários e aliados das contas `seed` e `site` passam a ser acompanhados (até 1.500), e a base cresce sozinha.
+6. Adversários e aliados das contas `seed` e `site` passam a ser acompanhados (até 1.500).
 
-Para ser gentil com o aomstats, tudo roda em série, com 1,5 s entre requisições e nova tentativa espaçada em 429/5xx.
+Tudo roda em série, com 1 s entre requisições e nova tentativa espaçada em 429/5xx. Sem a permissão do D1 no token, a
+execução só avisa e termina sem erro.
+
+### Números (medidos em 14/12/2026)
+
+| | |
+| --- | --- |
+| Contas brasileiras no ranking do aomstats | 31.183 (1.369 ativas em 7 dias, 2.747 em 30 dias, 5.331 em 90 dias) |
+| Partidas com pelo menos um brasileiro | ~1.550 por dia (de ~6.500 no total), ~3,4 jogadores por partida |
+| Espaço no D1 | ~15 KB por partida → ~700 MB por mês se todas fossem guardadas; os 5 GB grátis duram ~7 meses |
+| Download do aomstats | replays de 5 a 13 MB; por isso o limite de ~1.200 replays por dia (100 a cada 2 h) |
+| GitHub Actions | repositório público: minutos ilimitados |
 
 Rodar localmente: `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run collect -w @aom-parse/collector`
 (variáveis opcionais em `collector/src/main.ts`).
@@ -56,6 +73,21 @@ O proxy ganhou o binding `DB` e três rotas:
   de todos os jogadores de cada uma;
 - `GET /history/stats`: tamanho do banco;
 - `POST /history/track/{id}`: passa a acompanhar a conta (o Smurf Detector chama ao analisar; até 3.000 contas).
+
+E os relatórios salvos:
+
+- `POST /reports?kind=replay|smurf&title=...`: grava o relatório já calculado (JSON no corpo, até 1,8 MB) e devolve o
+  `id` (12 caracteres do SHA-256 do conteúdo: o mesmo relatório sempre ganha o mesmo link). Até 20.000 relatórios.
+- `GET /reports/{id}`: o relatório;
+- `GET /reports?before=<unix>`: os 50 mais recentes, sem o conteúdo.
+
+## Relatórios salvos (links permanentes)
+
+Toda análise de replay (páginas Analisar e Perfil) e todo resultado do Smurf Detector são salvos automaticamente assim
+que ficam prontos. Aparece "Salvo. Link permanente: …/#/relatorio/<id>" com um botão de copiar. O link abre o
+relatório já calculado, sem baixar o replay, então continua funcionando depois de um patch. A página
+[`#/relatorios`](https://forkxx.github.io/AOM-Parse/#/relatorios) lista os salvos neste aparelho (localStorage) e os
+mais recentes de todo mundo. O arquivo do replay continua sem sair do navegador: só o resultado é enviado.
 
 ## No Smurf Detector
 

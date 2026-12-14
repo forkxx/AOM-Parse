@@ -18,7 +18,7 @@ export interface CollectOptions {
   maxOpponents: number
   /** Partidas sem replay mais velhas que isso são marcadas como "sem replay" e não são mais olhadas. */
   noReplayAfterSecs: number
-  /** Adversários são verificados de novo só depois desse tempo; contas semente e do site, a cada execução. */
+  /** Brasileiros e adversários são verificados de novo só depois desse tempo; semente e site, a cada execução. */
   opponentRecheckSecs: number
   /** Para de buscar coisas novas depois deste instante (ms desde 1970). */
   deadline: number
@@ -38,8 +38,8 @@ export interface CollectReport {
 }
 
 export const DEFAULTS = {
-  maxProfiles: 40,
-  maxReplays: 60,
+  maxProfiles: 200,
+  maxReplays: 100,
   maxOpponents: 1500,
   noReplayAfterSecs: 2 * 86400,
   opponentRecheckSecs: 20 * 3600,
@@ -47,19 +47,26 @@ export const DEFAULTS = {
 
 const SUMMARY_MAX_CHARS = 200_000
 
-/** Grava ou atualiza contas acompanhadas. Semente e site nunca viram "adversário". */
-export async function track(db: Db, ids: number[], source: 'seed' | 'site' | 'opponent', now: number): Promise<void> {
-  const rows: Param[][] = [...new Set(ids)].filter((id) => Number.isSafeInteger(id) && id > 0).map((id) => [id, source, now])
-  if (!rows.length) return
-  const head = 'INSERT INTO tracked (profile_id, source, added_at) VALUES'
-  const tuple = '(?, ?, ?)'
-  for (let i = 0; i < rows.length; i += 33) {
-    const chunk = rows.slice(i, i + 33)
-    const conflict =
-      source === 'opponent'
-        ? 'ON CONFLICT (profile_id) DO NOTHING'
-        : `ON CONFLICT (profile_id) DO UPDATE SET source = excluded.source WHERE tracked.source = 'opponent' OR excluded.source = 'seed'`
-    await db.query(`${head} ${chunk.map(() => tuple).join(', ')} ${conflict}`, chunk.flat())
+export type Source = 'seed' | 'site' | 'country' | 'opponent'
+
+/** Prioridade de cada origem (menor = mais importante). Uma conta só sobe de prioridade, nunca desce. */
+const RANK_SQL = (col: string) => `CASE ${col} WHEN 'seed' THEN 0 WHEN 'site' THEN 1 WHEN 'country' THEN 2 ELSE 3 END`
+
+/** Grava ou atualiza contas acompanhadas. `lastPlayed` (unix) é opcional, uma por id. */
+export async function track(db: Db, ids: number[], source: Source, now: number, lastPlayed?: Map<number, number>): Promise<void> {
+  const rows: Param[][] = [...new Set(ids)]
+    .filter((id) => Number.isSafeInteger(id) && id > 0)
+    .map((id) => [id, source, now, lastPlayed?.get(id) ?? null])
+  const tuple = '(?, ?, ?, ?)'
+  for (let i = 0; i < rows.length; i += 25) {
+    const chunk = rows.slice(i, i + 25)
+    await db.query(
+      `INSERT INTO tracked (profile_id, source, added_at, last_played) VALUES ${chunk.map(() => tuple).join(', ')}
+       ON CONFLICT (profile_id) DO UPDATE SET
+         source = CASE WHEN ${RANK_SQL('excluded.source')} < ${RANK_SQL('tracked.source')} THEN excluded.source ELSE tracked.source END,
+         last_played = MAX(COALESCE(tracked.last_played, 0), COALESCE(excluded.last_played, 0))`,
+      chunk.flat(),
+    )
   }
 }
 
@@ -124,27 +131,35 @@ async function parseAndStore(db: Db, client: AomstatsClient, m: Match, file: str
   return rows.length
 }
 
+/** Ordem de download: 1v1 ranqueada, equipes ranqueada, o resto; dentro de cada uma, as mais recentes. */
+const LEADERBOARD_PRIORITY: Record<number, number> = { 1: 0, 2: 1 }
+
 export async function collect(db: Db, client: AomstatsClient, opts: CollectOptions): Promise<CollectReport> {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000))
   const log = opts.log ?? (() => {})
   const report: CollectReport = { profiles: 0, parsed: 0, fingerprints: 0, noReplay: 0, errors: 0, opponentsAdded: 0, pending: 0 }
+  const started = Date.now()
+  // A primeira fase (listar partidas) usa no máximo metade do tempo; o resto é para baixar replays.
+  const listDeadline = started + (opts.deadline - started) / 2
 
   await track(db, opts.seeds, 'seed', now())
 
-  // Quem verificar: as contas há mais tempo sem verificação; adversários só depois de `opponentRecheckSecs`.
+  // Quem verificar: semente e site a cada execução; brasileiros e adversários depois de `opponentRecheckSecs`, e só os
+  // que jogaram nos últimos 45 dias (ou que ainda não sabemos). As que estão há mais tempo sem verificação primeiro.
   const due = await db.query(
     `SELECT profile_id, source FROM tracked
-     WHERE source != 'opponent' OR last_checked IS NULL OR last_checked < ?
-     ORDER BY COALESCE(last_checked, 0) + CASE source WHEN 'opponent' THEN ? ELSE 0 END
+     WHERE source IN ('seed', 'site')
+        OR ((last_checked IS NULL OR last_checked < ?) AND (last_played IS NULL OR last_played > ?))
+     ORDER BY CASE WHEN source IN ('seed', 'site') THEN 0 ELSE 1 END, COALESCE(last_checked, 0)
      LIMIT ?`,
-    [now() - opts.opponentRecheckSecs, opts.opponentRecheckSecs, opts.maxProfiles],
+    [now() - opts.opponentRecheckSecs, now() - 45 * 86400, opts.maxProfiles],
   )
   const [{ n: opponentCount = 0 } = {}] = await db.query(`SELECT COUNT(*) AS n FROM tracked WHERE source = 'opponent'`)
   let opponentRoom = Math.max(0, opts.maxOpponents - Number(opponentCount))
-  let replayBudget = opts.maxReplays
 
+  const candidates = new Map<number, Match>()
   for (const row of due) {
-    if (Date.now() > opts.deadline) break
+    if (Date.now() > listDeadline) break
     const profileId = Number(row.profile_id)
     let matches: Match[]
     try {
@@ -156,10 +171,14 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     }
     report.profiles++
     const me = matches.flatMap((m) => m.players).find((p) => p.profileId === profileId)
-    await db.query('UPDATE tracked SET last_checked = ?, name = COALESCE(?, name) WHERE profile_id = ?', [now(), me?.name ?? null, profileId])
+    const lastPlayed = matches.length ? Math.max(...matches.map((m) => m.start)) : null
+    await db.query(
+      'UPDATE tracked SET last_checked = ?, name = COALESCE(?, name), last_played = MAX(COALESCE(last_played, 0), COALESCE(?, 0)) WHERE profile_id = ?',
+      [now(), me?.name ?? null, lastPlayed, profileId],
+    )
 
     // A base cresce pelos adversários e aliados das contas semente e das analisadas no site.
-    if (row.source !== 'opponent' && opponentRoom > 0) {
+    if ((row.source === 'seed' || row.source === 'site') && opponentRoom > 0) {
       const others = [...new Set(matches.flatMap((m) => m.players.map((p) => p.profileId)))].filter((id) => id !== profileId)
       const existing = new Set<number>()
       for (let i = 0; i < others.length; i += 90) {
@@ -174,33 +193,37 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     }
 
     const known = await knownMatches(db, matches.map((m) => m.id))
-    let parsedHere = 0
+    let fresh = 0
     for (const m of matches) {
-      if (known.has(m.id)) continue
-      if (!m.replays.length) {
-        if (now() - m.start > opts.noReplayAfterSecs) {
-          await saveMatch(db, m, 'no_replay', now())
-          report.noReplay++
-        }
-        continue
-      }
-      if (replayBudget <= 0 || Date.now() > opts.deadline) {
-        report.pending++
-        continue
-      }
-      replayBudget--
-      const file = m.replays[0]!
-      try {
-        report.fingerprints += await parseAndStore(db, client, m, file, now())
-        report.parsed++
-        parsedHere++
-      } catch (err) {
-        report.errors++
-        log(`Partida ${m.id}: ${describe(err)}`)
-        await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500) }).catch(() => {})
+      if (known.has(m.id) || candidates.has(m.id)) continue
+      if (m.replays.length) {
+        candidates.set(m.id, m)
+        fresh++
+      } else if (now() - m.start > opts.noReplayAfterSecs) {
+        await saveMatch(db, m, 'no_replay', now())
+        report.noReplay++
       }
     }
-    log(`Perfil ${profileId}${me ? ` (${me.name})` : ''}: ${matches.length} partidas, ${parsedHere} replays novos guardados.`)
+    log(`Perfil ${profileId}${me ? ` (${me.name})` : ''}: ${matches.length} partidas, ${fresh} replays novos.`)
+  }
+
+  const queue = [...candidates.values()].sort(
+    (a, b) => (LEADERBOARD_PRIORITY[a.leaderboard] ?? 2) - (LEADERBOARD_PRIORITY[b.leaderboard] ?? 2) || b.start - a.start,
+  )
+  for (const [i, m] of queue.entries()) {
+    if (i >= opts.maxReplays || Date.now() > opts.deadline) {
+      report.pending = queue.length - i
+      break
+    }
+    const file = m.replays[0]!
+    try {
+      report.fingerprints += await parseAndStore(db, client, m, file, now())
+      report.parsed++
+    } catch (err) {
+      report.errors++
+      log(`Partida ${m.id}: ${describe(err)}`)
+      await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500) }).catch(() => {})
+    }
   }
   return report
 }

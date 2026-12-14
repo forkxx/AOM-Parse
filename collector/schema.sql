@@ -1,16 +1,24 @@
 -- Banco de histórico (Cloudflare D1). Aplicado pelo workflow "Deploy proxy"; todo comando é idempotente.
 
 -- Contas acompanhadas pelo coletor.
--- source: 'seed' (collector/tracked.json), 'site' (alguém analisou a conta no Smurf Detector) ou 'opponent'
--- (adversário/aliado de uma conta acompanhada).
+-- source, em ordem de prioridade: 'seed' (collector/tracked.json), 'site' (alguém analisou a conta no Smurf Detector),
+-- 'country' (brasileiro ativo no dump semanal do aomstats) ou 'opponent' (adversário/aliado de uma conta acompanhada).
+-- last_played: última partida conhecida (unix), para não gastar requisições com contas paradas.
 CREATE TABLE IF NOT EXISTS tracked (
   profile_id INTEGER PRIMARY KEY,
   name TEXT,
   source TEXT NOT NULL,
   added_at INTEGER NOT NULL,
-  last_checked INTEGER
+  last_checked INTEGER,
+  last_played INTEGER
 );
 CREATE INDEX IF NOT EXISTS tracked_check ON tracked (source, last_checked);
+
+-- Estado do coletor (ex.: checksum do último dump de ranking lido).
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 
 -- Uma linha por partida já processada.
 -- status: 'parsed' (impressões digitais guardadas), 'no_replay' (o aomstats não tem o replay) ou 'error'.
@@ -45,3 +53,15 @@ CREATE TABLE IF NOT EXISTS fingerprints (
   PRIMARY KEY (match_id, slot)
 );
 CREATE INDEX IF NOT EXISTS fingerprints_profile ON fingerprints (profile_id, match_id);
+
+-- Relatórios salvos pelo site (análise de replay e Smurf Detector), já calculados, para o link #/relatorio/<id>.
+-- id: os primeiros 12 caracteres (base 32) do SHA-256 de kind + data, então o mesmo relatório tem sempre o mesmo id.
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  size INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reports_created ON reports (created_at);

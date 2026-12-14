@@ -4,6 +4,7 @@ import { Analyze } from './pages/Analyze'
 import { Profile } from './pages/Profile'
 import { Docs } from './pages/Docs'
 import { SmurfDetector } from './pages/SmurfDetector'
+import { ReportView, Reports } from './pages/Reports'
 import { InstallButton } from './InstallButton'
 import { ToastProvider } from './ui/Toast'
 import { IconEye, IconHome, IconUpload, IconUser } from './ui/icons'
@@ -14,6 +15,7 @@ const routes = {
   analisar: { label: 'Analisar', Page: Analyze },
   perfil: { label: 'Perfil', Page: Profile },
   'smurf-detector': { label: 'Smurf Detector', Page: SmurfDetector },
+  relatorios: { label: 'Relatórios', Page: Reports },
   docs: { label: 'Documentação', Page: Docs },
 } as const
 
@@ -34,17 +36,25 @@ const MOBILE_TABS: { route: Route; Icon: ComponentType; short: string }[] = [
 
 const REPO = 'https://github.com/forkxx/aom-parse'
 
+const hashPath = () => window.location.hash.replace(/^#\/?/, '')
+
 function currentRoute(): Route {
-  const hash = window.location.hash.replace(/^#\/?/, '')
+  const hash = hashPath()
+  if (/^relatorio\//.test(hash)) return 'relatorios'
   return hash in routes ? (hash as Route) : ''
 }
 
+/** Id do relatório em #/relatorio/<id>, ou null. */
+const currentReport = () => hashPath().match(/^relatorio\/([a-z0-9]{12})$/)?.[1] ?? null
+
 export function App() {
   const [route, setRoute] = useState<Route>(currentRoute)
+  const [reportId, setReportId] = useState(currentReport)
 
   useEffect(() => {
     const onChange = () => {
       setRoute(currentRoute())
+      setReportId(currentReport())
       window.scrollTo({ top: 0 })
     }
     window.addEventListener('hashchange', onChange)
@@ -70,6 +80,9 @@ export function App() {
           ))}
         </nav>
         <span className="spacer" />
+        <a className="doc-link" href="#/relatorios" aria-current={current('relatorios')}>
+          Relatórios
+        </a>
         <a className="doc-link" href="#/docs" aria-current={current('docs')}>
           Documentação
         </a>
@@ -77,8 +90,8 @@ export function App() {
 
       <main>
         {/* A key faz a página entrar com a animação a cada troca de aba (sugestão 18). */}
-        <div className="page" key={route}>
-          <Page />
+        <div className="page" key={reportId ?? route}>
+          {reportId ? <ReportView id={reportId} /> : <Page />}
         </div>
       </main>
 
@@ -124,6 +137,9 @@ function Footer() {
             </li>
             <li>
               <a href="#/smurf-detector">Smurf Detector</a>
+            </li>
+            <li>
+              <a href="#/relatorios">Relatórios salvos</a>
             </li>
           </ul>
         </div>

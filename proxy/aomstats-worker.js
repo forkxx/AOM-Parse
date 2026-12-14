@@ -8,8 +8,22 @@
 //                                       jogadores de cada uma (para comparar mesmo depois que o aomstats apagar o replay)
 //   GET  /history/stats                 tamanho do banco
 //   POST /history/track/{id}            pede ao coletor para acompanhar a conta (o Smurf Detector chama ao analisar)
+//
+// E os relatórios salvos pelo site (link permanente #/relatorio/<id>):
+//   POST /reports?kind=replay|smurf&title=...   corpo = o relatório já calculado (JSON); devolve { id }
+//   GET  /reports/{id}                          o relatório
+//   GET  /reports?before=<unix>                 os 50 mais recentes (sem o conteúdo)
 const ALLOWED = [/^\/api\/[\w\-/]+$/, /^\/static\/replays\/[^/]+$/]
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET, POST' }
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST',
+  'Access-Control-Allow-Headers': 'Content-Type',
+}
+/** O D1 aceita até 2 MB por linha. */
+const MAX_REPORT_BYTES = 1_800_000
+/** Limite total de relatórios, para ninguém encher o banco grátis (~5 GB). */
+const MAX_REPORTS = 20000
+const B32 = 'abcdefghijkmnpqrstuvwxyz23456789'
 /** Limite de contas pedidas pelo site, para ninguém encher o banco. */
 const MAX_SITE_TRACKED = 3000
 
@@ -62,11 +76,64 @@ async function history(request, url, env) {
     await env.DB.prepare(
       `INSERT INTO tracked (profile_id, source, added_at)
        SELECT ?, 'site', ? WHERE (SELECT COUNT(*) FROM tracked WHERE source = 'site') < ?
-       ON CONFLICT (profile_id) DO UPDATE SET source = 'site' WHERE tracked.source = 'opponent'`,
+       ON CONFLICT (profile_id) DO UPDATE SET source = 'site' WHERE tracked.source IN ('opponent', 'country')`,
     )
       .bind(id, Math.floor(Date.now() / 1000), MAX_SITE_TRACKED)
       .run()
     return json({ ok: true })
+  }
+  return json({ error: 'not found' }, 404)
+}
+
+async function reportId(kind, text) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${kind}\n${text}`)))
+  let id = ''
+  for (let i = 0; i < 12; i++) id += B32[hash[i] & 31]
+  return id
+}
+
+async function reports(request, url, env) {
+  if (!env.DB) return json({ error: 'banco de relatórios não configurado' }, 503)
+  const one = url.pathname.match(/^\/reports\/([a-z0-9]{12})$/)
+  if (one && request.method === 'GET') {
+    const r = await env.DB.prepare('SELECT id, kind, title, created_at, data FROM reports WHERE id = ?').bind(one[1]).first()
+    if (!r) return json({ error: 'relatório não encontrado' }, 404)
+    // O conteúdo já é JSON: monta a resposta sem decodificar (economiza CPU do plano grátis).
+    const head = JSON.stringify({ id: r.id, kind: r.kind, title: r.title, created_at: r.created_at })
+    return new Response(`${head.slice(0, -1)},"data":${r.data}}`, {
+      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400, immutable' },
+    })
+  }
+  if (url.pathname !== '/reports') return json({ error: 'not found' }, 404)
+  if (request.method === 'GET') {
+    const before = Number(url.searchParams.get('before')) || 2 ** 40
+    const { results } = await env.DB.prepare(
+      'SELECT id, kind, title, created_at, size FROM reports WHERE created_at < ? ORDER BY created_at DESC LIMIT 50',
+    )
+      .bind(before)
+      .all()
+    return json({ reports: results }, 200, 30)
+  }
+  if (request.method === 'POST') {
+    const kind = url.searchParams.get('kind')
+    if (kind !== 'replay' && kind !== 'smurf') return json({ error: 'tipo de relatório inválido' }, 400)
+    const title = (url.searchParams.get('title') || '').slice(0, 200) || 'Relatório'
+    const text = await request.text()
+    if (text.length > MAX_REPORT_BYTES) return json({ error: 'relatório grande demais' }, 413)
+    if (!/^\{[\s\S]*\}$/.test(text.trim())) return json({ error: 'o relatório deve ser um objeto JSON' }, 400)
+    const id = await reportId(kind, text)
+    const res = await env.DB.prepare(
+      `INSERT INTO reports (id, kind, title, created_at, size, data)
+       SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM reports) < ?
+       ON CONFLICT (id) DO NOTHING`,
+    )
+      .bind(id, kind, title, Math.floor(Date.now() / 1000), text.length, text, MAX_REPORTS)
+      .run()
+    if (!res.meta?.changes) {
+      const exists = await env.DB.prepare('SELECT 1 AS ok FROM reports WHERE id = ?').bind(id).first()
+      if (!exists) return json({ error: 'limite de relatórios salvos atingido' }, 507)
+    }
+    return json({ id })
   }
   return json({ error: 'not found' }, 404)
 }
@@ -77,9 +144,9 @@ export default {
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: CORS })
     }
-    if (url.pathname.startsWith('/history/')) {
+    if (url.pathname.startsWith('/history/') || url.pathname === '/reports' || url.pathname.startsWith('/reports/')) {
       try {
-        return await history(request, url, env)
+        return await (url.pathname.startsWith('/history/') ? history : reports)(request, url, env)
       } catch (err) {
         return json({ error: String(err && err.message ? err.message : err) }, 500)
       }

@@ -1,5 +1,8 @@
-import { prettyName, summarizeReplay, type MatchSummary, type PlayerSummary, type Replay } from '@aom-parse/parser'
+import { prettyName, summarizeReplay, type MatchSummary, type PlayerSummary, type Replay, type ReplayPlayer } from '@aom-parse/parser'
 import { useCallback, useMemo } from 'react'
+import { replayStats, type PlayerStats } from './replayStats'
+import { useSaveReport } from './reports'
+import { SavedReportLink } from './SavedReportLink'
 import { duration, Overview } from './pages/Analyze'
 import { ShareReport, type ReportDrawer } from './share/ShareReport'
 import { drawReplayReport, prettyMap, type ReplayCardData } from './share/replayReport'
@@ -12,38 +15,85 @@ export const COLORS = ['#4c8dff', '#ff5a52', '#3fc98a', '#e0b04a', '#b07cff', '#
 const mmss = (secs: number) => duration(Math.max(0, secs))
 const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR')
 
-/** Resumo da partida no estilo do aomstats, com os detalhes técnicos recolhidos no fim. */
-export function MatchReport({ replay }: { replay: Replay }) {
+/**
+ * Tudo o que o relatório da partida mostra, já calculado e sem o replay: é o que fica salvo no link permanente
+ * (#/relatorio/<id>), que continua abrindo depois que o aomstats apagar o replay.
+ */
+export interface ReplayReportData {
+  kind: 'replay'
+  v: 1
+  map: string
+  durationSecs: number
+  build: number | null
+  commandsError: string | null
+  players: ReplayPlayer[]
+  summary: MatchSummary | null
+  summaryError: string | null
+  stats: PlayerStats[]
+}
+
+export function replayReportData(replay: Replay): ReplayReportData {
+  let summary: MatchSummary | null = null
+  let summaryError: string | null = null
+  try {
+    summary = summarizeReplay(replay)
+  } catch (err) {
+    summaryError = err instanceof Error ? err.message : String(err)
+  }
+  return {
+    kind: 'replay',
+    v: 1,
+    map: replay.map,
+    durationSecs: replay.envelope.durationSecs,
+    build: replay.build?.number ?? null,
+    commandsError: replay.commands.error ?? null,
+    players: replay.players.map(({ id, name, profileId, civId, team, color }) => ({ id, name, profileId, civId, team, color })),
+    summary,
+    summaryError,
+    stats: replayStats(replay),
+  }
+}
+
+export function replayReportTitle(d: ReplayReportData): string {
+  const pretty = prettyName(d.map.replace(/^rm_/, '').replace(/_/g, ' '))
+  const map = pretty ? pretty[0]!.toUpperCase() + pretty.slice(1) : 'Partida'
+  const teams = new Map<number, string[]>()
+  for (const p of d.players) teams.set(p.team, [...(teams.get(p.team) ?? []), p.name])
+  return `${map} · ${[...teams.values()].map((t) => t.join(', ')).join(' vs ')}`
+}
+
+/**
+ * Resumo da partida no estilo do aomstats, com os detalhes técnicos recolhidos no fim. Com `replay`, calcula e salva o
+ * relatório (link permanente); com `saved`, mostra um relatório já salvo.
+ */
+export function MatchReport({ replay, saved }: { replay?: Replay; saved?: ReplayReportData }) {
   // Memorizado para as imagens de compartilhar não serem redesenhadas a cada render.
-  const { summary, failure } = useMemo(() => {
-    try {
-      return { summary: summarizeReplay(replay) as MatchSummary | null, failure: null }
-    } catch (err) {
-      return { summary: null, failure: err instanceof Error ? err.message : String(err) }
-    }
-  }, [replay])
+  const data = useMemo(() => saved ?? replayReportData(replay!), [replay, saved])
+  const { summary, summaryError: failure } = data
+  const save = useSaveReport(replay ? data : null, replayReportTitle)
 
   return (
     <div className="report">
+      {replay && <SavedReportLink state={save} />}
       <dl className="stats">
         <div>
           <dt>Mapa</dt>
-          <dd className="capitalize">{prettyName(replay.map.replace(/^rm_/, '')) || '?'}</dd>
+          <dd className="capitalize">{prettyName(data.map.replace(/^rm_/, '')) || '?'}</dd>
         </div>
         <div>
           <dt>Duração</dt>
-          <dd>{mmss(replay.envelope.durationSecs)}</dd>
+          <dd>{mmss(data.durationSecs)}</dd>
         </div>
         <div>
           <dt>Patch (build)</dt>
-          <dd>{replay.build?.number ?? '?'}</dd>
+          <dd>{data.build ?? '?'}</dd>
         </div>
       </dl>
 
       {failure && <p className="error">Não deu para montar o resumo: {failure}</p>}
-      {replay.commands.error && (
+      {data.commandsError && (
         <p className="muted">
-          Parte do replay não pôde ser lida ({replay.commands.error}); os números abaixo cobrem até onde a leitura foi.
+          Parte do replay não pôde ser lida ({data.commandsError}); os números abaixo cobrem até onde a leitura foi.
         </p>
       )}
 
@@ -51,24 +101,26 @@ export function MatchReport({ replay }: { replay: Replay }) {
         <>
           <div className="player-grid">
             {summary.players.map((s, i) => (
-              <PlayerCard key={s.player} replay={replay} summary={summary!} s={s} color={COLORS[i % COLORS.length]!} />
+              <PlayerCard key={s.player} players={data.players} summary={summary!} s={s} color={COLORS[i % COLORS.length]!} />
             ))}
           </div>
-          <ReplayCharts replay={replay} summary={summary} colors={COLORS} />
-          <ReplayShare replay={replay} summary={summary} />
+          <ReplayCharts players={data.players} stats={data.stats} summary={summary} colors={COLORS} />
+          <ReplayShare data={data} summary={summary} />
         </>
       )}
 
-      <details className="tech-details">
-        <summary>Detalhes técnicos</summary>
-        <Overview overview={replay} />
-      </details>
+      {replay && (
+        <details className="tech-details">
+          <summary>Detalhes técnicos</summary>
+          <Overview overview={replay} />
+        </details>
+      )}
     </div>
   )
 }
 
-function PlayerCard({ replay, summary, s, color }: { replay: Replay; summary: MatchSummary; s: PlayerSummary; color: string }) {
-  const p = replay.players.find((x) => x.id === s.player)
+function PlayerCard({ players, summary, s, color }: { players: ReplayPlayer[]; summary: MatchSummary; s: PlayerSummary; color: string }) {
+  const p = players.find((x) => x.id === s.player)
   const god = p ? (summary.gods[p.civId] ?? `civ ${p.civId}`) : '?'
   const traded = s.market.bought.food + s.market.bought.wood + s.market.sold.food + s.market.sold.wood > 0
   const buildings = s.buildings.filter((b) => !/^Wall/.test(b.name)).slice(0, 5)
@@ -179,14 +231,14 @@ function PlayerCard({ replay, summary, s, color }: { replay: Replay; summary: Ma
 }
 
 /** Imagens da partida para as redes (stories, 1:1 e 16:9), com os números do resumo. */
-function ReplayShare({ replay, summary }: { replay: Replay; summary: MatchSummary }) {
+function ReplayShare({ data: report, summary }: { data: ReplayReportData; summary: MatchSummary }) {
   const data = useMemo<ReplayCardData>(
     () => ({
-      map: replay.map,
-      durationSecs: replay.envelope.durationSecs,
-      build: replay.build?.number ?? null,
+      map: report.map,
+      durationSecs: report.durationSecs,
+      build: report.build,
       players: summary.players.map((s) => {
-        const p = replay.players.find((x) => x.id === s.player)
+        const p = report.players.find((x) => x.id === s.player)
         const age = (name: string) => s.ageUps.find((a) => a.age === name)?.secs ?? null
         const top = s.units[0]
         return {
@@ -202,8 +254,8 @@ function ReplayShare({ replay, summary }: { replay: Replay; summary: MatchSummar
         }
       }),
     }),
-    [replay, summary],
+    [report, summary],
   )
   const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawReplayReport(ctx, f, data, assets), [data])
-  return <ShareReport draw={draw} fileName={`replay-${prettyMap(replay.map)}`} />
+  return <ShareReport draw={draw} fileName={`replay-${prettyMap(report.map)}`} />
 }
