@@ -42,6 +42,22 @@ Ressalvas da própria pesquisa: as taxas altas são em profissionais com muitos 
 
 O replay **não** grava: tecla apertada (se o jogador remapeou, não sabemos), câmera, cliques que não viram comando e a tecla de selecionar grupo.
 
+### Conexão e configuração (cabeçalho do replay)
+
+O replay **não grava ping** (o campo `gamelatency` vem 0), nem IP, hardware ou idioma (`gameregion` e `gamelanguage` vêm vazios). Grava:
+
+| Campo | O que é | Uso |
+| --- | --- | --- |
+| `gameplayfabpartyaddress` | Endereço do relay do PlayFab Party, com a região do Azure (ex.: `brazilsouth`, `southcentralus`, `northcentralus` nos 3 replays de teste) | Região do servidor da partida. É escolhida para os dois jogadores, então só diz algo na distribuição de muitas partidas; comparamos a região mais frequente quando cada conta tem 3 ou mais |
+| `gameplayerNassetpack` | Pacote de texturas HD instalado | Marca da instalação: o mesmo PC tende a repetir |
+| `gameplayerNallowmilitaryautotrain` | Opção "treino militar automático" | Preferência do jogador |
+| `gameplayerNgamepad` | Joga com controle | Marca do dispositivo |
+| `gameplayerNpfentity` | Id da conta no PlayFab | É da conta, não da pessoa: não liga contas diferentes |
+
+A [API da Relic](https://librematch.github.io/wiki/rlink/community/leaderboard/getrecentmatchhistory.html), que alimenta o aomstats, também não tem ping nem servidor, mas tem por perfil `country` (país), `leaderboardregion_id` e a plataforma (Steam ou Xbox, pelo prefixo do nome). Se o aomstats repassar o país, a tela mostra.
+
+Tudo isso aparece no bloco "Conexão e configuração" do detalhe do par e **não entra na nota**.
+
 ### No histórico do aomstats
 
 | Sinal | Leitura |

@@ -4,6 +4,7 @@ import {
   KNOWN_CIVS,
   accountSignals,
   comparePairHistory,
+  compareSetup,
   type AccountSignals,
   type HistoryMatch,
   compareProfiles,
@@ -44,6 +45,8 @@ export function SmurfDetector() {
   const [civNames, setCivNames] = useState<Record<number, string>>({})
   /** Histórico do aomstats de cada conta buscada (por profileId). */
   const [histories, setHistories] = useState<Record<string, HistoryMatch[]>>({})
+  /** País do perfil, quando o aomstats manda o campo (vem da API da Relic). */
+  const [countries, setCountries] = useState<Record<string, string>>({})
   const [log, setLog] = useState<Status[]>([])
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -87,7 +90,10 @@ export function SmurfDetector() {
     for (const id of ids) {
       try {
         say({ kind: 'info', text: `Perfil ${id}: buscando partidas…` })
-        const all = groupMatches(await fetchMatchRows(id))
+        const rows = await fetchMatchRows(id)
+        const country = rows.find((r) => r.profile_id === id && typeof r.country === 'string' && r.country)?.country
+        if (typeof country === 'string') setCountries((c) => ({ ...c, [String(id)]: country.toUpperCase() }))
+        const all = groupMatches(rows)
         setHistories((h) => ({
           ...h,
           [String(id)]: all.map((m) => ({
@@ -166,6 +172,7 @@ export function SmurfDetector() {
   function reset() {
     setEntries([])
     setHistories({})
+    setCountries({})
     setSuspects([])
     setLog([])
     setPair(null)
@@ -296,7 +303,14 @@ export function SmurfDetector() {
           </div>
 
           {pairA && pairB && (
-            <PairDetail a={pairA} b={pairB} profiles={profiles} civName={civName} histories={histories} />
+            <PairDetail
+              a={pairA}
+              b={pairB}
+              profiles={profiles}
+              civName={civName}
+              histories={histories}
+              countries={countries}
+            />
           )}
         </>
       )}
@@ -525,12 +539,14 @@ function PairDetail({
   profiles,
   civName,
   histories,
+  countries,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
   profiles: ProfileFingerprint[]
   civName: (id: number) => string
   histories: Record<string, HistoryMatch[]>
+  countries: Record<string, string>
 }) {
   const c = compareProfiles(a, b, civName)
   const v = verdict(c, a, b, profiles, civName)
@@ -589,8 +605,47 @@ function PairDetail({
         </details>
       ))}
 
+      <SetupEvidence a={a} b={b} countries={countries} />
       <HistoryEvidence a={a} b={b} histories={histories} />
     </section>
+  )
+}
+
+/** Conexão e configuração gravadas no replay (e país, se o aomstats mandar). Fora da nota. */
+function SetupEvidence({ a, b, countries }: { a: ProfileFingerprint; b: ProfileFingerprint; countries: Record<string, string> }) {
+  const rows = compareSetup(a, b)
+  const ca = countries[a.key]
+  const cb = countries[b.key]
+  if (ca || cb) rows.unshift({ label: 'País do perfil', a: ca ?? '—', b: cb ?? '—', match: ca && cb ? ca === cb : null })
+  const mark = (m: boolean | null) => (m === null ? '—' : m ? 'bate' : 'não bate')
+  return (
+    <div className="history">
+      <h3>Conexão e configuração</h3>
+      <p className="muted">
+        Do cabeçalho do replay. Não existe ping, IP nem hardware no replay. O servidor é escolhido para os dois jogadores
+        da partida, então só pesa em muitas partidas. Não entra na nota.
+      </p>
+      <table className="players compact">
+        <thead>
+          <tr>
+            <th />
+            <th>{a.name}</th>
+            <th>{b.name}</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.label}>
+              <td>{r.label}</td>
+              <td>{r.a}</td>
+              <td>{r.b}</td>
+              <td className={r.match === false ? 'error' : undefined}>{mark(r.match)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
