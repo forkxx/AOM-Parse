@@ -1,0 +1,69 @@
+/**
+ * Acesso ao banco. Em produção é o Cloudflare D1 pela API REST (o coletor roda no GitHub Actions); nos testes é um
+ * SQLite em memória com a mesma interface.
+ */
+
+export type Param = string | number | null
+export type Row = Record<string, unknown>
+
+export interface Db {
+  /** Roda um comando SQL com parâmetros `?` e devolve as linhas. */
+  query(sql: string, params?: Param[]): Promise<Row[]>
+}
+
+/** O D1 aceita no máximo 100 parâmetros por comando. */
+export const MAX_PARAMS = 100
+
+const API = 'https://api.cloudflare.com/client/v4'
+
+interface CfResponse<T> {
+  success: boolean
+  errors?: { code: number; message: string }[]
+  result: T
+}
+
+async function cf<T>(token: string, path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(API + path, {
+    ...init,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', ...init.headers },
+  })
+  const body = (await res.json().catch(() => null)) as CfResponse<T> | null
+  if (!res.ok || !body?.success) {
+    const msg = body?.errors?.map((e) => `${e.code} ${e.message}`).join('; ') || `HTTP ${res.status}`
+    throw new Error(`Cloudflare ${path}: ${msg}`)
+  }
+  return body.result
+}
+
+/** Acha o banco D1 pelo nome. */
+export async function findD1(token: string, accountId: string, name: string): Promise<string | null> {
+  const list = await cf<{ uuid: string; name: string }[]>(token, `/accounts/${accountId}/d1/database?name=${encodeURIComponent(name)}`)
+  return list.find((d) => d.name === name)?.uuid ?? null
+}
+
+export function d1(token: string, accountId: string, databaseId: string): Db {
+  return {
+    async query(sql, params = []) {
+      const result = await cf<{ results: Row[] }[]>(token, `/accounts/${accountId}/d1/database/${databaseId}/query`, {
+        method: 'POST',
+        body: JSON.stringify({ sql, params }),
+      })
+      return result[0]?.results ?? []
+    },
+  }
+}
+
+/**
+ * INSERT de várias linhas, em lotes que respeitam o limite de parâmetros do D1.
+ * `head` é o começo do comando até VALUES, ex.: "INSERT OR REPLACE INTO t (a, b) VALUES".
+ */
+export async function insertMany(db: Db, head: string, rows: Param[][]): Promise<void> {
+  if (!rows.length) return
+  const width = rows[0]!.length
+  const per = Math.max(1, Math.floor(MAX_PARAMS / width))
+  const tuple = `(${new Array(width).fill('?').join(', ')})`
+  for (let i = 0; i < rows.length; i += per) {
+    const chunk = rows.slice(i, i + per)
+    await db.query(`${head} ${chunk.map(() => tuple).join(', ')}`, chunk.flat())
+  }
+}

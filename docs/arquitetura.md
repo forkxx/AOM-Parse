@@ -23,7 +23,8 @@
 | `packages/parser` | Bytes → estrutura: descompressão, árvore do cabeçalho, XMB, metadados, log de comandos. Sem dependências de DOM ou Node. | Descompressão e árvore do cabeçalho prontas |
 | `packages/analysis` | Comandos → métricas: grupos de controle, seleção, hotkeys inferidas, APM/eAPM, ordem de construção | A criar (fase 2) |
 | `apps/web` | Site: upload, página do replay, página do jogador, documentação | Esqueleto pronto |
-| `proxy/` | Proxy opcional (Cloudflare Worker) para o aomstats.io, só se o CORS bloquear o navegador | Pronto, não publicado |
+| `proxy/` | Proxy (Cloudflare Worker) para o aomstats.io e leitura do histórico guardado (`/history/*`) | Publicado |
+| `collector/` | Coletor agendado (GitHub Actions): guarda a impressão digital dos jogadores no D1 antes que o aomstats apague os replays ([historico.md](historico.md)) | Pronto |
 
 A separação entre `parser` e `analysis` segue o w3gjs: o parser entrega **fatos** do arquivo e a análise entrega **interpretações**. Isso permite testar o parser contra o restoration byte a byte e evoluir as heurísticas de hotkeys sem mexer no parser.
 

@@ -4,12 +4,13 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "collector"
   ],
   "scripts": {
     "dev": "npm run build -w @aom-parse/parser && npm run dev -w @aom-parse/web",
     "build": "npm run build -w @aom-parse/parser && npm run build -w @aom-parse/web",
-    "test": "npm test -w @aom-parse/parser",
+    "test": "npm test -w @aom-parse/parser && npm run build -w @aom-parse/parser && npm test -w @aom-parse/collector",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "engines": {

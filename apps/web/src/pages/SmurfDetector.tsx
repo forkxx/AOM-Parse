@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type DragEvent } from 'react'
 import {
+  FINGERPRINT_VERSION,
   GROUP_SPECS,
   KNOWN_CIVS,
   accountSignals,
@@ -20,7 +21,16 @@ import {
 import { parseProfileId } from '../profileId'
 import { ShareReport, type ReportDrawer } from '../share/ShareReport'
 import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
-import { BlockedError, downloadReplay, fetchMatchRows, groupMatches } from '../aomstats'
+import {
+  BlockedError,
+  downloadReplay,
+  fetchMatchRows,
+  fetchStoredHistory,
+  groupMatches,
+  trackProfile,
+  type Match,
+  type StoredFingerprint,
+} from '../aomstats'
 import { PairGauge, PairKeys, PairRadar } from '../SmurfVisuals'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
@@ -96,7 +106,18 @@ export function SmurfDetector() {
     for (const id of ids) {
       try {
         say({ kind: 'info', text: `Perfil ${id}: buscando partidas…` })
-        const rows = await fetchMatchRows(id)
+        trackProfile(id)
+        // O histórico guardado pelo coletor tem as partidas cujo replay o aomstats já apagou (depois de um patch).
+        const [fetched, stored] = await Promise.all([
+          fetchMatchRows(id).then(
+            (rows) => ({ rows, error: null as unknown }),
+            (error: unknown) => ({ rows: [] as Awaited<ReturnType<typeof fetchMatchRows>>, error }),
+          ),
+          fetchStoredHistory(id, Math.max(perProfile, 20)),
+        ])
+        if (fetched.error && !stored?.fingerprints.length) throw fetched.error
+        if (fetched.error) say({ kind: 'error', text: `Perfil ${id}: ${describe(fetched.error)} Usando só o histórico guardado.` })
+        const rows = fetched.rows
         const country = rows.find((r) => r.profile_id === id && typeof r.country === 'string' && r.country)?.country
         if (typeof country === 'string') setCountries((c) => ({ ...c, [String(id)]: country.toUpperCase() }))
         const all = groupMatches(rows)
@@ -110,13 +131,29 @@ export function SmurfDetector() {
             players: m.players.map((p) => p.profileId),
           })),
         }))
-        const matches = all.filter((m) => m.replays.length > 0)
-        const chosen = matches.slice(0, perProfile)
+        const storedPrints = new Map<number, StoredFingerprint[]>()
+        const learnedFromDb: Record<number, string> = {}
+        for (const f of stored?.fingerprints ?? []) {
+          if (f.god && !/^\d+$/.test(f.god)) learnedFromDb[f.civ_id] = f.god
+          if (f.version !== FINGERPRINT_VERSION) continue
+          storedPrints.set(f.match_id, [...(storedPrints.get(f.match_id) ?? []), f])
+        }
+        setCivNames((c) => ({ ...learnedFromDb, ...c }))
+        type Candidate = { id: number; start: number; replay?: string; stored?: StoredFingerprint[]; players?: Match['players'] }
+        const candidates = new Map<number, Candidate>()
+        for (const m of all) if (m.replays.length) candidates.set(m.id, { id: m.id, start: m.start, replay: m.replays[0], players: m.players })
+        for (const m of stored?.matches ?? []) {
+          const prints = storedPrints.get(m.match_id)
+          if (!prints) continue
+          candidates.set(m.match_id, { ...candidates.get(m.match_id), id: m.match_id, start: m.start, stored: prints })
+        }
+        const chosen = [...candidates.values()].sort((a, b) => b.start - a.start).slice(0, perProfile)
         if (!chosen.length) {
-          say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats.` })
+          say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats nem no histórico guardado.` })
           continue
         }
         let ok = 0
+        let fromDb = 0
         for (const m of chosen) {
           const source = `match:${m.id}`
           if (seenMatches.has(source)) {
@@ -124,12 +161,18 @@ export function SmurfDetector() {
             continue
           }
           seenMatches.add(source)
+          if (m.stored) {
+            addEntries(m.stored.map((f) => ({ ...f.data, source })))
+            ok++
+            fromDb++
+            continue
+          }
           try {
-            const replay = await readReplay(await downloadReplay(m.replays[0]!))
+            const replay = await readReplay(await downloadReplay(m.replay!))
             // Aprende os nomes dos deuses: o aomstats diz o nome, o replay diz o id.
             const learned: Record<number, string> = {}
             for (const p of replay.players) {
-              const god = m.players.find((x) => x.profileId === p.profileId)?.god
+              const god = m.players?.find((x) => x.profileId === p.profileId)?.god
               if (god && !/^\d+$/.test(god)) learned[p.civId] = god
             }
             setCivNames((c) => ({ ...c, ...learned }))
@@ -141,7 +184,10 @@ export function SmurfDetector() {
             if (err instanceof BlockedError) break
           }
         }
-        say({ kind: 'info', text: `Perfil ${id}: ${ok} de ${chosen.length} replays analisados.` })
+        say({
+          kind: 'info',
+          text: `Perfil ${id}: ${ok} de ${chosen.length} replays analisados${fromDb ? ` (${fromDb} do histórico guardado)` : ''}.`,
+        })
       } catch (err) {
         say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
       }

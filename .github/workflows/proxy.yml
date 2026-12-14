@@ -1,11 +1,13 @@
 # Publica o proxy do aomstats (proxy/) como Cloudflare Worker.
 # Requer os secrets do repositório CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID (veja docs/fontes-de-dados.md).
+# Também cria (se ainda não existir) o banco D1 do histórico e liga ao Worker; para isso o token precisa da
+# permissão "Account > D1 > Edit" (veja docs/historico.md). Sem ela, o proxy é publicado sem o histórico.
 name: Deploy proxy
 
 on:
   push:
     branches: [main]
-    paths: [proxy/**, .github/workflows/proxy.yml]
+    paths: [proxy/**, collector/schema.sql, .github/workflows/proxy.yml]
   workflow_dispatch:
 
 jobs:
@@ -26,6 +28,38 @@ jobs:
           fi
       - uses: actions/checkout@v4
         if: steps.check.outputs.ok == 'true'
+      - name: Banco D1 do histórico
+        id: d1
+        if: steps.check.outputs.ok == 'true'
+        continue-on-error: true
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NAME: aom-parse-history
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/d1/database"
+          list=$(curl -sS -H "Authorization: Bearer $TOKEN" "$api?name=$NAME")
+          if [ "$(echo "$list" | jq -r .success)" != "true" ]; then
+            echo "::warning::O token da Cloudflare não acessa o D1. Adicione a permissão Account > D1 > Edit ao token (veja docs/historico.md). Resposta: $(echo "$list" | jq -c .errors)"
+            exit 1
+          fi
+          id=$(echo "$list" | jq -r --arg n "$NAME" '.result[] | select(.name == $n) | .uuid' | head -1)
+          if [ -z "$id" ]; then
+            created=$(curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d "{\"name\":\"$NAME\"}" "$api")
+            id=$(echo "$created" | jq -r '.result.uuid // empty')
+            if [ -z "$id" ]; then echo "::warning::Não deu para criar o banco D1: $(echo "$created" | jq -c .errors)"; exit 1; fi
+            echo "Banco D1 criado: $id"
+          fi
+          printf '\n[[d1_databases]]\nbinding = "DB"\ndatabase_name = "%s"\ndatabase_id = "%s"\n' "$NAME" "$id" >> proxy/wrangler.toml
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+      - name: Criar as tabelas do histórico
+        if: steps.d1.outputs.ok == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: proxy
+          command: d1 execute aom-parse-history --remote --file=../collector/schema.sql
       - id: deploy
         if: steps.check.outputs.ok == 'true'
         uses: cloudflare/wrangler-action@v3

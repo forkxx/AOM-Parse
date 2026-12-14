@@ -141,3 +141,44 @@ export async function downloadReplay(file: string): Promise<Uint8Array> {
   const res = await get(`/static/replays/${encodeURIComponent(file)}`)
   return new Uint8Array(await res.arrayBuffer())
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Histórico guardado pelo coletor (banco D1 atrás do proxy; veja docs/historico.md)
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface StoredFingerprint {
+  match_id: number
+  slot: number
+  profile_id: number | null
+  name: string
+  civ_id: number
+  /** Nome do deus segundo o aomstats, quando havia. */
+  god: string | null
+  /** FINGERPRINT_VERSION com que foi gravada. */
+  version: number
+  data: import('@aom-parse/parser').ReplayFingerprint
+}
+
+export interface StoredHistory {
+  profileId: number
+  matches: { match_id: number; start: number; map: string; duration: number | null; leaderboard: number | null; players: MatchPlayer[] }[]
+  fingerprints: StoredFingerprint[]
+}
+
+/** Partidas guardadas da conta, com a impressão digital de todos os jogadores. null se o histórico não estiver no ar. */
+export async function fetchStoredHistory(profileId: number, limit: number): Promise<StoredHistory | null> {
+  if (BASE === AOMSTATS) return null
+  try {
+    const res = await fetch(`${BASE}/history/profile/${profileId}?limit=${limit}`)
+    if (!res.ok) return null
+    return (await res.json()) as StoredHistory
+  } catch {
+    return null
+  }
+}
+
+/** Pede ao coletor para acompanhar a conta daqui em diante. Falhas são ignoradas. */
+export function trackProfile(profileId: number): void {
+  if (BASE === AOMSTATS) return
+  fetch(`${BASE}/history/track/${profileId}`, { method: 'POST' }).catch(() => {})
+}
