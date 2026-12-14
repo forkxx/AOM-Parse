@@ -1,5 +1,8 @@
 import { prettyName, summarizeReplay, type MatchSummary, type PlayerSummary, type Replay } from '@aom-parse/parser'
+import { useCallback, useMemo } from 'react'
 import { duration, Overview } from './pages/Analyze'
+import { ShareReport, type ReportDrawer } from './share/ShareReport'
+import { drawReplayReport, prettyMap, type ReplayCardData } from './share/replayReport'
 import { ReplayCharts } from './ReplayCharts'
 import { GodPortrait, PantheonSeal } from './ui/gods'
 
@@ -11,13 +14,14 @@ const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR')
 
 /** Resumo da partida no estilo do aomstats, com os detalhes técnicos recolhidos no fim. */
 export function MatchReport({ replay }: { replay: Replay }) {
-  let summary: MatchSummary | null = null
-  let failure: string | null = null
-  try {
-    summary = summarizeReplay(replay)
-  } catch (err) {
-    failure = err instanceof Error ? err.message : String(err)
-  }
+  // Memorizado para as imagens de compartilhar não serem redesenhadas a cada render.
+  const { summary, failure } = useMemo(() => {
+    try {
+      return { summary: summarizeReplay(replay) as MatchSummary | null, failure: null }
+    } catch (err) {
+      return { summary: null, failure: err instanceof Error ? err.message : String(err) }
+    }
+  }, [replay])
 
   return (
     <div className="report">
@@ -51,6 +55,7 @@ export function MatchReport({ replay }: { replay: Replay }) {
             ))}
           </div>
           <ReplayCharts replay={replay} summary={summary} colors={COLORS} />
+          <ReplayShare replay={replay} summary={summary} />
         </>
       )}
 
@@ -171,4 +176,34 @@ function PlayerCard({ replay, summary, s, color }: { replay: Replay; summary: Ma
       )}
     </section>
   )
+}
+
+/** Imagens da partida para as redes (stories, 1:1 e 16:9), com os números do resumo. */
+function ReplayShare({ replay, summary }: { replay: Replay; summary: MatchSummary }) {
+  const data = useMemo<ReplayCardData>(
+    () => ({
+      map: replay.map,
+      durationSecs: replay.envelope.durationSecs,
+      build: replay.build?.number ?? null,
+      players: summary.players.map((s) => {
+        const p = replay.players.find((x) => x.id === s.player)
+        const age = (name: string) => s.ageUps.find((a) => a.age === name)?.secs ?? null
+        const top = s.units[0]
+        return {
+          name: p?.name ?? `Jogador ${s.player}`,
+          god: p ? (summary.gods[p.civId] ?? null) : null,
+          team: p?.team ?? 0,
+          eapm: s.eapm,
+          classicalSec: age('Clássica'),
+          heroicSec: age('Heroica'),
+          mythicSec: age('Mítica'),
+          topUnit: top ? { name: prettyName(top.name), count: top.count } : null,
+          curve: s.eapmByMinute,
+        }
+      }),
+    }),
+    [replay, summary],
+  )
+  const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawReplayReport(ctx, f, data, assets), [data])
+  return <ShareReport draw={draw} fileName={`replay-${prettyMap(replay.map)}`} />
 }

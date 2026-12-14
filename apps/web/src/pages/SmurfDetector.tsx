@@ -1,4 +1,4 @@
-import { useMemo, useState, type DragEvent } from 'react'
+import { useCallback, useMemo, useState, type DragEvent } from 'react'
 import {
   GROUP_SPECS,
   KNOWN_CIVS,
@@ -18,6 +18,8 @@ import {
   type ReplayFingerprint,
 } from '@aom-parse/parser'
 import { parseProfileId } from '../profileId'
+import { ShareReport, type ReportDrawer } from '../share/ShareReport'
+import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
 import { BlockedError, downloadReplay, fetchMatchRows, groupMatches } from '../aomstats'
 import { PairGauge, PairKeys, PairRadar } from '../SmurfVisuals'
 
@@ -289,6 +291,7 @@ export function SmurfDetector() {
               <h2>3. Quem se parece com quem</h2>
               <p className="muted">Clique em um par para ver o que bateu e o que não bateu.</p>
               <Matrix targets={targets} civName={civName} onPick={(a, b) => setPair([a, b])} selected={pair} />
+              <SummaryShare targets={targets} civName={civName} replays={new Set(entries.map((e) => e.source)).size} />
             </>
           )}
 
@@ -608,8 +611,64 @@ function PairDetail({
 
       <SetupEvidence a={a} b={b} countries={countries} />
       <HistoryEvidence a={a} b={b} histories={histories} />
+      <PairShare a={a} b={b} score={c.score} title={v.title} strength={v.cls} notes={v.notes} groups={groups} />
     </section>
   )
+}
+
+/** Imagens para redes sociais do par aberto (só desenha o que a página já calculou). */
+function PairShare({
+  a,
+  b,
+  score,
+  title,
+  strength,
+  notes,
+  groups,
+}: {
+  a: ProfileFingerprint
+  b: ProfileFingerprint
+  score: number
+  title: string
+  strength: string
+  notes: string[]
+  groups: { label: string; similarity: number | null }[]
+}) {
+  const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, title, notes, groups.map((g) => [g.label, g.similarity])])
+  const data = useMemo<SmurfPairData>(
+    () => ({
+      a: a.name,
+      b: b.name,
+      replaysA: a.replays.length,
+      replaysB: b.replays.length,
+      score,
+      title,
+      strength,
+      notes,
+      groups: groups.map((g) => ({ label: g.label, similarity: g.similarity })),
+    }),
+    [key],
+  )
+  const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawSmurfPair(ctx, f, data, assets), [data])
+  return <ShareReport draw={draw} fileName={`smurf-${a.name}-x-${b.name}`} />
+}
+
+/** Imagens para redes sociais com os pares mais parecidos entre as contas analisadas. */
+function SummaryShare({ targets, civName, replays }: { targets: ProfileFingerprint[]; civName: (id: number) => string; replays: number }) {
+  const pairs: SmurfSummaryData['pairs'] = []
+  for (let i = 0; i < targets.length; i++)
+    for (let j = i + 1; j < targets.length; j++) {
+      const score = compareProfiles(targets[i]!, targets[j]!, civName).score
+      pairs.push({ a: targets[i]!.name, b: targets[j]!.name, score, strength: scoreClass(score) })
+    }
+  pairs.sort((x, y) => y.score - x.score)
+  const key = JSON.stringify([replays, pairs])
+  const data = useMemo<SmurfSummaryData>(
+    () => ({ accounts: targets.length, replays, pairs }),
+    [key],
+  )
+  const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawSmurfSummary(ctx, f, data, assets), [data])
+  return <ShareReport draw={draw} fileName="smurf-resumo" label="Gerar imagens do resumo para compartilhar" />
 }
 
 /** Conexão e configuração gravadas no replay (e país, se o aomstats mandar). Fora da nota. */
