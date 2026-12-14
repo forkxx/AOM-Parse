@@ -46,8 +46,14 @@ e manualmente (Actions → Coletar histórico → Run workflow, com ids extras o
 4. Baixa até 150 replays novos, **partidas 1v1 primeiro (ranqueadas ou Custom)**, depois equipes ranqueadas e por último equipes Custom, das mais recentes para as mais
    antigas; roda o parser e grava o resumo e as impressões digitais de todos os jogadores. O que não couber fica para a
    próxima execução.
-5. Partidas sem replay há mais de 2 dias viram `no_replay` e não são olhadas de novo.
-6. Adversários e aliados das contas `seed` e `site` passam a ser acompanhados (até 1.500).
+5. **World's Edge:** partidas sem replay no aomstats (Custom, que o aomstats guarda por ~1 dia; replays acima de
+   10 MB, que ele não guarda; arquivos já apagados) são procuradas na API oficial do jogo, a mesma de onde vem o botão
+   "Download replay" do aom.gg (veja [fontes-de-dados.md](fontes-de-dados.md#3-api-da-relic-link--worlds-edge)).
+   Ela guarda os replays por meses. As consultas vão em lotes de 10 partidas, com 1 s entre requisições. Partidas
+   antigas marcadas `no_replay` antes disso (com `error` vazio) são procuradas de novo, 300 por execução.
+6. Partidas sem replay em nenhuma das duas fontes há mais de 2 dias viram `no_replay` (com `error` = "Sem replay no
+   aomstats nem na World's Edge") e não são olhadas de novo.
+7. Adversários e aliados das contas `seed` e `site` passam a ser acompanhados (até 1.500).
 
 Tudo roda em série, com 1 s entre requisições e nova tentativa espaçada em 429/5xx. Sem a permissão do D1 no token, a
 execução só avisa e termina sem erro.

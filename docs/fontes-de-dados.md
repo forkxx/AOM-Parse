@@ -50,13 +50,16 @@ Os jogos da série Age usam o backend "Relic Link". A comunidade documenta os en
 - `community/leaderboard/getRecentMatchHistory`: partidas recentes por `profile_ids`;
 - `community/leaderboard/getReplayFiles`: recebe `matchIDs` (até ~10) e devolve **URLs assinadas e temporárias** (Azure Blob Storage) para o replay de cada jogador da partida. `size = -1` significa que o jogador não enviou o replay. Limite reportado de ~120 requisições por minuto.
 
-O AoM Retold usa o mesmo backend com o codinome **Athens** (o build do jogo aparece como `//stream/Athens/...`). Porém:
+O AoM Retold usa o mesmo backend com o codinome **Athens**. Testado em dezembro de 2026 a partir do GitHub Actions:
 
-- a documentação pública só lista `title=age1..age4`, **não confirma** um host ou `title` para o AoM Retold;
-- não encontramos confirmação pública de que `getReplayFiles` funcione para partidas do AoM Retold;
-- o código do aom.gg tem um comentário dizendo que a integração com `worldsedgelink.com` "ainda não funciona".
+- host `athens-live-api.worldsedgelink.com`, `title=athens` (`aom` e `age4` dão 404);
+- `getReplayFiles?title=athens&matchIDs=[id1,id2,...]` funciona com vários ids e devolve `{result, expiryUnix, replayFiles: [{profile_id, matchhistory_id, url, size, datatype}]}`;
+- os replays ficam por **meses**: uma partida de 11/07/2026 (id 40525935, build 606844) ainda baixava em 14/12/2026 e foi lida pelo parser atual sem erro. Partidas que ela não conhece respondem `code 2` (não encontrado). Ainda não sabemos até quantos meses ela guarda;
+- inclui partidas personalizadas (Custom) e replays acima de 10 MB.
 
-Com o download pelo aomstats (seção 2), essa API deixou de ser necessária para a fase 3. Fica como fonte alternativa para partidas que o aomstats não tenha.
+O **aom.gg** usa essa mesma API no botão "Download replay" (`/replays/{matchId}/download?...`). O site do aom.gg fica atrás de um bloqueio anti-robô (Vercel Security Checkpoint), então o coletor fala direto com a World's Edge, e não com o aom.gg.
+
+O coletor ([historico.md](historico.md)) usa essa API como segunda fonte, para as partidas que o aomstats não tem.
 
 Outras observações:
 
