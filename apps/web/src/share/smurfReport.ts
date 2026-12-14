@@ -53,7 +53,7 @@ export interface SmurfSummaryData {
 const CAVEAT = 'Semelhança de hábitos é um indício, não uma prova.'
 
 /** Anel com a nota no meio. */
-function gauge(ctx: Ctx, cx: number, cy: number, r: number, value: number, color: string) {
+export function gauge(ctx: Ctx, cx: number, cy: number, r: number, value: number, color: string) {
   const lw = r * 0.16
   const start = Math.PI * 0.75
   const sweep = Math.PI * 1.5
@@ -101,7 +101,7 @@ function groupBars(ctx: Ctx, groups: SmurfPairData['groups'], x: number, y: numb
   return rowH * groups.length
 }
 
-function namesLine(ctx: Ctx, a: string, b: string, x: number, y: number, w: number, base: number) {
+export function namesLine(ctx: Ctx, a: string, b: string, x: number, y: number, w: number, base: number) {
   const text = `${a}  ×  ${b}`
   const size = fitSize(ctx, text, DISPLAY, base, w, 700, 30)
   font(ctx, DISPLAY, size)
@@ -118,7 +118,7 @@ function namesLine(ctx: Ctx, a: string, b: string, x: number, y: number, w: numb
   return size
 }
 
-function notesBlock(ctx: Ctx, notes: string[], x: number, y: number, w: number, size: number, maxLines: number) {
+export function notesBlock(ctx: Ctx, notes: string[], x: number, y: number, w: number, size: number, maxLines: number) {
   font(ctx, BODY, size, 500)
   ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
@@ -139,7 +139,7 @@ function notesBlock(ctx: Ctx, notes: string[], x: number, y: number, w: number, 
   return cy - y
 }
 
-function caveat(ctx: Ctx, x: number, y: number, size: number) {
+export function caveat(ctx: Ctx, x: number, y: number, size: number) {
   font(ctx, BODY, size, 700)
   ctx.fillStyle = MUTED
   ctx.textAlign = 'left'
@@ -147,7 +147,7 @@ function caveat(ctx: Ctx, x: number, y: number, size: number) {
   ctx.fillText(CAVEAT, x, y)
 }
 
-export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets) {
+export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page?: string) {
   const W = f.width
   const H = f.height
   const pad = f.id === 'wide' ? 84 : 64
@@ -156,7 +156,7 @@ export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Ass
   const cw = W - pad * 2
   const color = strengthColor(d.strength)
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', todayLabel())
+  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', page ? `${page}  ·  ${todayLabel()}` : todayLabel())
   const groups = d.groups.filter((g) => g.similarity != null)
   const sub = `${d.replaysA} × ${d.replaysB} replays comparados`
 

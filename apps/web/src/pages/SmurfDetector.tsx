@@ -19,7 +19,8 @@ import {
   type ReplayFingerprint,
 } from '@aom-parse/parser'
 import { parseProfileId } from '../profileId'
-import { ShareReport, type ReportDrawer } from '../share/ShareReport'
+import { ShareReport, type ReportDrawer, type ReportPage } from '../share/ShareReport'
+import { drawSmurfDetails, drawSmurfSignature, type SmurfPairExtras } from '../share/smurfPairPages'
 import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
 import {
   BlockedError,
@@ -32,7 +33,7 @@ import {
   type Match,
   type StoredFingerprint,
 } from '../aomstats'
-import { PairGauge, PairKeys, PairRadar } from '../SmurfVisuals'
+import { PairGauge, PairKeys, PairRadar, radarData } from '../SmurfVisuals'
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
@@ -778,12 +779,15 @@ function PairDetail({
 
       <SetupEvidence a={a} b={b} countries={countries} />
       <HistoryEvidence a={a} b={b} histories={histories} />
-      <PairShare a={a} b={b} score={c.score} title={v.title} strength={v.cls} notes={v.notes} groups={groups} />
+      <PairShare a={a} b={b} score={c.score} title={v.title} strength={v.cls} notes={v.notes} groups={groups} profiles={profiles} countries={countries} />
     </section>
   )
 }
 
-/** Imagens para redes sociais do par aberto (só desenha o que a página já calculou). */
+/**
+ * Imagens para redes sociais do par aberto, em sequência: 1) nota e veredito, 2) impressão digital (medidor,
+ * faixas e radar), 3) teclas de grupo, nota por hábito e conexão. Só desenha o que a página já calculou.
+ */
 function PairShare({
   a,
   b,
@@ -792,6 +796,8 @@ function PairShare({
   strength,
   notes,
   groups,
+  profiles,
+  countries,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
@@ -799,25 +805,49 @@ function PairShare({
   title: string
   strength: string
   notes: string[]
-  groups: { label: string; similarity: number | null }[]
+  groups: { label: string; similarity: number | null; level: Level }[]
+  profiles: ProfileFingerprint[]
+  countries: Record<string, string>
 }) {
-  const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, title, notes, groups.map((g) => [g.label, g.similarity])])
-  const data = useMemo<SmurfPairData>(
-    () => ({
-      a: a.name,
-      b: b.name,
-      replaysA: a.replays.length,
-      replaysB: b.replays.length,
-      score,
-      title,
-      strength,
-      notes,
-      groups: groups.map((g) => ({ label: g.label, similarity: g.similarity })),
-    }),
+  const radar = radarData(a, b, profiles)
+  const setup = compareSetup(a, b)
+  const ca = countries[a.key]
+  const cb = countries[b.key]
+  if (ca || cb) setup.unshift({ label: 'País do perfil', a: ca ?? '—', b: cb ?? '—', match: ca && cb ? ca === cb : null })
+  const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, title, notes, groups.map((g) => [g.label, g.similarity, g.level]), radar, setup])
+  const pages = useMemo<ReportPage[]>(
+    () => {
+      const data: SmurfPairData = {
+        a: a.name,
+        b: b.name,
+        replaysA: a.replays.length,
+        replaysB: b.replays.length,
+        score,
+        title,
+        strength,
+        notes,
+        groups: groups.map((g) => ({ label: g.label, similarity: g.similarity })),
+      }
+      const extras: SmurfPairExtras = {
+        moderate: MODERATE,
+        strong: STRONG,
+        radar: { axes: radar.axes, a: radar.va, b: radar.vb, similar: radar.similar, different: radar.different },
+        keys: { a: a.features.cgAssignKeys, b: b.features.cgAssignKeys },
+        levels: groups.map((g) => ({ label: g.label, similarity: g.similarity, level: LEVEL_LABEL[g.level] })),
+        setup,
+      }
+      const draw1: ReportDrawer = (ctx, f, assets) => drawSmurfPair(ctx, f, data, assets, '1/3')
+      const draw2: ReportDrawer = (ctx, f, assets) => drawSmurfSignature(ctx, f, data, extras, assets, '2/3')
+      const draw3: ReportDrawer = (ctx, f, assets) => drawSmurfDetails(ctx, f, data, extras, assets, '3/3')
+      return [
+        { label: 'nota e veredito', draw: draw1 },
+        { label: 'impressão digital lado a lado', draw: draw2 },
+        { label: 'teclas, hábitos e conexão', draw: draw3 },
+      ]
+    },
     [key],
   )
-  const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawSmurfPair(ctx, f, data, assets), [data])
-  return <ShareReport draw={draw} fileName={`smurf-${a.name}-x-${b.name}`} />
+  return <ShareReport pages={pages} fileName={`smurf-${a.name}-x-${b.name}`} />
 }
 
 /** Imagens para redes sociais com os pares mais parecidos entre as contas analisadas. */
