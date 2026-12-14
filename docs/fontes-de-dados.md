@@ -61,6 +61,8 @@ O **aom.gg** usa essa mesma API no botão "Download replay" (`/replays/{matchId}
 
 O coletor ([historico.md](historico.md)) usa essa API como segunda fonte, para as partidas que o aomstats não tem.
 
+O aom.gg e o aomstats usam o mesmo id de perfil (o da Relic/World's Edge). Por isso o Smurf Detector, o Perfil e a busca no banco aceitam links de perfil dos dois sites (`apps/web/src/profileId.ts`) e tratam como a mesma conta. Links de partida ou de download de replay do aom.gg têm o id da partida e são recusados.
+
 Outras observações:
 
 - Essas APIs não são oficiais nem documentadas pela Microsoft; podem mudar ou bloquear acesso sem aviso.
