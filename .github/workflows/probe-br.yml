@@ -1,0 +1,18 @@
+# Temporário: mede quantos brasileiros o aomstats lista (dump semanal do ranking). Removido depois.
+name: Sonda brasileiros
+on:
+  push:
+    branches: [claude/project-thread-8cwqag]
+    paths: [.github/workflows/probe-br.yml]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          UA='aom-parse-collector (+https://github.com/forkxx/aom-parse)'
+          curl -sSL -A "$UA" https://aomstats.io/api -o api.html
+          grep -oE 'href="[^"]+"' api.html | sort -u | head -60
+          for u in $(grep -oE 'href="[^"]*(dump|db_dump|leaderboard)[^"]*"' api.html | sed 's/href="//;s/"$//' | sort -u | head -5); do
+            case "$u" in http*) full=$u;; *) full="https://aomstats.io$u";; esac
+            echo "== $full"; curl -sSL -A "$UA" "$full" | head -c 3000; echo
+          done
