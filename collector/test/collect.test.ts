@@ -1,0 +1,130 @@
+import { readFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, expect, it } from 'vitest'
+import { FINGERPRINT_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
+import type { AomstatsClient, Match } from '../src/aomstats.js'
+import { collect, DEFAULTS, track } from '../src/collect.js'
+import { insertMany, MAX_PARAMS, type Db } from '../src/db.js'
+
+const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
+const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
+
+/** SQLite em memória com a interface do D1 (e o mesmo limite de 100 parâmetros). */
+function memoryDb(): Db & { raw: DatabaseSync } {
+  const raw = new DatabaseSync(':memory:')
+  raw.exec(schema)
+  return {
+    raw,
+    async query(sql, params = []) {
+      if (params.length > MAX_PARAMS) throw new Error(`too many SQL variables (${params.length})`)
+      const stmt = raw.prepare(sql)
+      return /^\s*(SELECT|WITH)/i.test(sql) ? (stmt.all(...params) as Record<string, unknown>[]) : (stmt.run(...params), [])
+    },
+  }
+}
+
+const NOW = 1_765_700_000
+
+async function fakeMatch(id: number, file: string | null, start = NOW - 3600): Promise<Match> {
+  const players = file ? (await readReplayOverview(fixture(file))).players : [{ profileId: 900, name: 'x' }]
+  return {
+    id,
+    start,
+    map: 'oasis',
+    duration: 900,
+    leaderboard: 1,
+    players: players.map((p, i) => ({ profileId: p.profileId ?? 0, name: p.name, god: i === 0 ? 'Odin' : 'Fuxi', team: i % 2, win: i === 0 })),
+    replays: file ? [file] : [],
+  }
+}
+
+function fakeClient(byProfile: Record<number, Match[]>): AomstatsClient & { downloads: string[] } {
+  const downloads: string[] = []
+  return {
+    downloads,
+    async matches(id) {
+      return byProfile[id] ?? []
+    },
+    async replay(file) {
+      downloads.push(file)
+      return fixture(file)
+    },
+  }
+}
+
+const opts = (seeds: number[], extra: Partial<Record<keyof typeof DEFAULTS, number>> = {}) => ({
+  ...DEFAULTS,
+  ...extra,
+  seeds,
+  deadline: Date.now() + 60_000,
+  now: () => NOW,
+})
+
+describe('coletor', () => {
+  it('guarda a impressão digital de todos os jogadores e não baixa o mesmo replay duas vezes', async () => {
+    const db = memoryDb()
+    const m1 = await fakeMatch(1, 'oasis-odi-vs-fux.mythrec')
+    const seed = m1.players[0]!.profileId
+    const client = fakeClient({ [seed]: [m1, await fakeMatch(2, null, NOW - 10 * 86400), await fakeMatch(3, null)] })
+
+    const r1 = await collect(db, client, opts([seed]))
+    expect(r1.parsed).toBe(1)
+    expect(r1.fingerprints).toBe(2)
+    expect(r1.noReplay).toBe(1) // a partida 2 é velha e não tem replay; a 3 é recente e pode ganhar replay depois
+    expect(r1.opponentsAdded).toBe(2) // o adversário do replay e o jogador 900
+
+    const rows = db.raw.prepare('SELECT * FROM fingerprints ORDER BY slot').all() as Record<string, unknown>[]
+    expect(rows).toHaveLength(2)
+    expect(rows.every((r) => r.version === FINGERPRINT_VERSION)).toBe(true)
+    const f = JSON.parse(String(rows[0]!.data)) as ReplayFingerprint
+    expect(f.features.mix.length).toBeGreaterThan(0)
+    expect(rows.map((r) => r.god)).toContain('Odin')
+    const match = db.raw.prepare('SELECT * FROM matches WHERE match_id = 1').get() as Record<string, unknown>
+    expect(match.status).toBe('parsed')
+    expect(JSON.parse(String(match.summary)).players).toHaveLength(2)
+
+    const r2 = await collect(db, client, opts([seed]))
+    expect(r2.parsed).toBe(0)
+    expect(client.downloads).toHaveLength(1)
+  })
+
+  it('respeita o limite de replays por execução e deixa o resto para depois', async () => {
+    const db = memoryDb()
+    const a = await fakeMatch(10, 'oasis-odi-vs-fux.mythrec')
+    const b = await fakeMatch(11, 'tundra-fux-vs-tsu.mythrec')
+    const seed = 555
+    const client = fakeClient({ [seed]: [a, b] })
+    const r = await collect(db, client, opts([seed], { maxReplays: 1 }))
+    expect(r.parsed).toBe(1)
+    expect(r.pending).toBe(1)
+  })
+
+  it('anota a partida com erro em vez de parar a coleta', async () => {
+    const db = memoryDb()
+    const m = await fakeMatch(20, 'oasis-odi-vs-fux.mythrec')
+    const client: AomstatsClient = { matches: async () => [m], replay: async () => new Uint8Array([1, 2, 3]) }
+    const r = await collect(db, client, opts([1]))
+    expect(r.errors).toBe(1)
+    expect((db.raw.prepare('SELECT status FROM matches').get() as { status: string }).status).toBe('error')
+  })
+
+  it('não rebaixa uma conta semente ou do site para adversário', async () => {
+    const db = memoryDb()
+    await track(db, [7], 'site', NOW)
+    await track(db, [7, 8], 'opponent', NOW)
+    await track(db, [8], 'site', NOW)
+    await track(db, [7], 'seed', NOW)
+    const rows = db.raw.prepare('SELECT profile_id, source FROM tracked ORDER BY profile_id').all()
+    expect(rows).toEqual([
+      { profile_id: 7, source: 'seed' },
+      { profile_id: 8, source: 'site' },
+    ])
+  })
+
+  it('insertMany divide em lotes de até 100 parâmetros', async () => {
+    const db = memoryDb()
+    db.raw.exec('CREATE TABLE t (a, b, c)')
+    await insertMany(db, 'INSERT INTO t (a, b, c) VALUES', Array.from({ length: 250 }, (_, i) => [i, i, i]))
+    expect((db.raw.prepare('SELECT COUNT(*) AS n FROM t').get() as { n: number }).n).toBe(250)
+  })
+})

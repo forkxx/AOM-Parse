@@ -64,6 +64,13 @@ const INTERVAL_LIMITS = [0, 0.25, 0.5, 1, 2, 4, 8, Infinity]
 
 export const APM_CURVE_MINUTES = 15
 
+/**
+ * Versão do formato de `Features`. O coletor guarda as impressões digitais no banco (D1) com esta versão, e o site só
+ * usa as guardadas na versão atual. Aumente sempre que mudar o significado ou o formato de algum campo de `Features`
+ * (mudar só pesos ou limiares da comparação não precisa).
+ */
+export const FINGERPRINT_VERSION = 1
+
 export interface Features {
   /** Ctrl+N: distribuição das teclas usadas para criar/alterar grupos. Direto. */
   cgAssignKeys: number[] | null

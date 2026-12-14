@@ -1,0 +1,59 @@
+# Coleta o histórico dos jogadores: baixa os replays novos do aomstats, roda o parser e guarda só o resumo e a
+# impressão digital de cada jogador no banco D1 (veja docs/historico.md). Assim o Smurf Detector continua comparando
+# depois que um patch do jogo faz o aomstats apagar os replays.
+# Requer os mesmos secrets do "Deploy proxy" (CLOUDFLARE_API_TOKEN com permissão D1 Edit e CLOUDFLARE_ACCOUNT_ID).
+name: Coletar histórico
+
+on:
+  schedule:
+    # A cada 4 horas (UTC).
+    - cron: '17 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      profiles:
+        description: Ids de perfil extras só nesta execução (separados por vírgula)
+        required: false
+      max_replays:
+        description: Máximo de replays baixados nesta execução
+        required: false
+        default: '60'
+
+concurrency:
+  group: collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Verificar secrets
+        id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
+            echo "::notice::Secrets da Cloudflare não configurados; pulando a coleta."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.check.outputs.ok == 'true'
+        run: npm ci && npm run build -w @aom-parse/parser
+      - name: Coletar
+        if: steps.check.outputs.ok == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EXTRA_PROFILES: ${{ inputs.profiles }}
+          MAX_REPLAYS: ${{ inputs.max_replays }}
+          MAX_MINUTES: '40'
+        run: npm run collect -w @aom-parse/collector
