@@ -7,8 +7,8 @@ Este documento junta três coisas: o que a pesquisa (acadêmica e da comunidade)
 - A pesquisa aponta as **hotkeys** (quais teclas de grupo o jogador usa e para quê) como o sinal mais forte para reconhecer um jogador pelos replays, seguidas de **APM/ritmo**, **sequências de ações** e **ordem de construção**. Em StarCraft II, as hotkeys dos **primeiros minutos** já bastam para reconhecer jogadores profissionais.
 - Fora do replay, os sinais clássicos de smurf são: **derrotas muito curtas** (desistir cedo para derrubar o rating), **horários de jogo** parecidos e contas que **nunca jogam ao mesmo tempo**.
 - Depois dos 20 ciclos, no teste mais difícil (metades de partida, sem contar o deus escolhido), a separação entre "mesma pessoa" e "pessoas diferentes" foi de **AUC 0,87 para 1,00** e **d' de 1,71 para 4,39**. Nas partidas inteiras, a folga entre o par menos parecido da mesma pessoa e o par mais parecido de pessoas diferentes foi de **0,05 para 0,14**.
-- **Calibração com 21 replays reais (37 contas, 1v1 a 3v3):** a separação ficou mais modesta do que nos 3 replays da auditoria. Replay contra replay, **AUC 0,895** (era 1,00 nos 3 replays). As duas contas do Zapata deram **75%** de parecença, acima de todos os 629 pares de pessoas diferentes (máximo 69%). Os limiares subiram para **70%** ("muito parecido") e **60%** ("parecido em parte").
-- **Limite importante:** só um par de contas da mesma pessoa está confirmado nos dados (Zapata). A nota é um indício, não uma prova. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
+- **Calibração com 36 replays reais (63 contas, 1v1 a 4v4):** replay contra replay, **AUC 0,923** (era 1,00 nos 3 replays da auditoria, otimista). Os dois pares confirmados de contas da mesma pessoa deram **84%** (Oyarzabal e Phantom) e **75%** (Zapata), acima de 1.888 dos 1.889 pares de pessoas diferentes (o mais alto: 72%). Os limiares subiram para **70%** ("muito parecido") e **60%** ("parecido em parte").
+- **Limite importante:** só dois pares de contas da mesma pessoa estão confirmados nos dados. A nota é um indício, não uma prova. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
 
 ## O que a pesquisa diz
 
@@ -131,6 +131,7 @@ Max mandou 21 replays do build 608707 (e um do 606844) com a informação de que
 | --- | --- | --- |
 | Zapata | `Zapata_BR` (1 replay) e `GDM_Zapata` (4) | Id de perfil diferente. O replay do Zapata_BR tem como mais parecidos as 3 partidas do GDM_Zapata (82%, 76%, 67%). Conta contra conta: 75%, o par mais alto entre 630 |
 | Cafeína | `Cafeína` (6) | Não há nenhum "Café treino" nos replays. A candidata é `トレンボロン` (2 replays): jogou no time da Cafeína, grava em português, usa só as teclas 1 e 2 e faz muita pré-fila, como a Cafeína. Conta contra conta deu só 55%, abaixo do limiar, porque as duas partidas dela têm pouca ação (eAPM 40 e 13). **Não confirmado**, fica fora do AUC |
+| Oyarzabal | `Oyarzabal` (6) e `Phantom` (8) | Confirmado pelo Max na segunda rodada. Conta contra conta: 83,7%, o mais parecido de cada um. As duas contas nunca aparecem na mesma partida |
 | Klaus | `iamklaus` (9) | Todos os "iamklaus" são a mesma conta. Nenhum outro jogador dos 21 replays joga parecido (ele usa a tecla 8 em ~50% dos Ctrl+N e nunca a 1). A segunda conta não foi achada; falta o nome |
 
 ### Resultado
@@ -158,10 +159,29 @@ Os erros do deixa-um-fora contam uma história útil:
 5. **Conexão e configuração:** nova linha "Idioma do jogo", só com os replays que a própria conta gravou.
 6. Os pesos dos outros grupos ficaram como estavam: mudar abertura, deuses, mix ou grupos de controle moveu o AUC em no máximo 0,005, menos do que o ruído de uma amostra deste tamanho.
 
+### Segunda rodada: 36 replays e o par Oyarzabal / Phantom
+
+Max mandou mais 15 replays (um 16º era cópia idêntica de outro) e confirmou que **Oyarzabal** e **Phantom** são a mesma pessoa. Entraram 1v1, 3v3 e 4v4, e os primeiros tributos.
+
+| Teste | 21 replays | 36 replays |
+| --- | --- | --- |
+| Replay × replay: AUC / d' | 0,895 / 1,77 | **0,923 / 2,08** |
+| Contas diferentes da mesma pessoa contra pessoas diferentes (AUC) | 0,995 (4 pares) | **0,958** (52 pares) |
+| Deixa-um-fora | 32 de 44 | 47 de 76 |
+| Conta × conta, pessoas diferentes: média / p95 / p99 / máximo | 44% / 59% / 65% / 69% | **42% / 58% / 63% / 72%** |
+| Oyarzabal × Phantom | — | **83,7%** (o mais parecido de cada um; o 2º do Phantom fica em 69%) |
+| Zapata_BR × GDM_Zapata | 74,9% | 74,9% |
+
+**O erro que os 4v4 mostraram:** antes da correção, o par de pessoas diferentes mais parecido chegou a **84%** (Charley × ticpon3), empatado com o par verdadeiro. Os 10 pares mais altos eram todos de jogadores que **nunca usam Ctrl+N** (metade dos jogadores de 4v4). "0 Ctrl+N por minuto" dos dois lados dava 100% nos dois grupos de maior peso. Agora, quando nenhum dos dois usa grupos, esses grupos entram com a parecença típica de pessoas diferentes (43%, `MISSING_GROUP_PRIOR`). O máximo de pessoas diferentes caiu de 84% para 72%, e os pares verdadeiros não mudaram.
+
+Por grupo (replay × replay): grupos de controle 0,93, uso dos grupos 0,88, mix 0,78, ritmo 0,79, Shift e filas 0,69, ordens e cliques 0,73, abertura 0,59, deuses 0,65 e **seleção 0,96** (agora em 26 pares da mesma pessoa, contra 7 antes). A curva de APM deu 0,62 desta vez; segue só informativa.
+
+Os limiares ficaram em 70% e 60%: um par de pessoas diferentes (EzZ × Matew52, 72%) passa de 70%, mas subir para 75% deixaria o par do Zapata de fora.
+
 ### O que a amostra pequena não permite dizer
 
-- A taxa de acerto real: com um só par confirmado de contas, os 75% do Zapata são um ponto, não uma distribuição.
-- Se o grupo "Seleção" é tão bom quanto parece (7 pares).
+- A taxa de acerto real: com dois pares confirmados de contas, 75% e 84% são dois pontos, não uma distribuição.
+- Se o grupo "Seleção" é tão bom quanto parece (26 pares, quase todos do Klaus, do Phantom e do Oyarzabal).
 - Se 70% é o limiar certo. Ele foi escolhido acima do máximo de 629 pares, mas com mais contas algum par de pessoas diferentes vai passar.
 
 ## Dados para calibrar

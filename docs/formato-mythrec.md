@@ -186,7 +186,7 @@ achados.
 - Envelope: `u32 21 @6`, `u32 1 @18`, `u32 24 @31` e bytes fixos ao redor (36 bytes, iguais nos 3 replays).
 - O separador de 37 bytes entre o zlib e o log e o último `u32` do arquivo (não é CRC32 do arquivo nem do log).
 - Payload: alcance em task (sempre 1.0), rotação em build (sempre -1), float ±1 e int32 @8 em useProtoPower, os 33 bytes finais de taunt, o int32 de repair (12).
-- Tipos sem ocorrência nos testes (tribute 19, prebuyGodPower 75 e os opacos 39, 55, 78; o 73 apareceu uma vez sem dar para decodificar): só o tamanho é conhecido; os campos de tribute e prebuyGodPower em `details.ts` são hipóteses. Cheat, timeShift, seekShelter e o 18 foram lidos na calibração (abaixo).
+- Tipos sem ocorrência nos testes (prebuyGodPower 75 e os opacos 39, 55, 78; o 73 apareceu uma vez sem dar para decodificar): só o tamanho é conhecido; o campo de prebuyGodPower em `details.ts` é hipótese. Tributo, cheat, timeShift, seekShelter e o 18 foram lidos na calibração (abaixo).
 - Cabeçalho: `J1/KB` (2,2 MB), `J1/W1..W9` (1,6 MB), `J1/TM` (0,7 MB), as grades do terreno (formato conhecido pelo restoration, não lido aqui), o resto de `J1/PL` e ~100 nós pequenos de `J1` (4 bytes cada).
 - A "versão" `GT`, `R3` e `MM`.
 
@@ -199,7 +199,8 @@ Os 21 replays do Max (20 do build 608707 e 1 do 606844, de 2 a 6 jogadores, lobb
 - **Vagas vazias**: lobbies personalizados gravam "Player 7..12" ou "Jogador 3..12" com `gameplayerNid = -1`. Não são jogadores e saem da lista.
 - **Idioma de quem gravou**: português, inglês, espanhol, italiano e francês apareceram ("Madre Natura", "Mère Nature"...). O idioma é de quem gravou, então muda de replay para replay da mesma partida.
 - **Partida reiniciada**: um 3v3 de yellow river tem só 60 lotes (3 s) e 12 desistências. Lê normal; o Smurf Detector ignora jogadores com menos de 3 min ou 100 ações.
-- **Comandos vistos pela primeira vez** (nenhum tributo em 21 replays):
+- **Tributo (19), visto na segunda rodada (14 tributos em dois 4v4):** o jogador que manda está no cabeçalho em `@6`, como nos outros tipos; o restoration lia `@7` e dava sempre 0. Payload: `-1, -1, recurso, destinatário, quantidade (float), taxa (float), u8 1`. Os destinatários são sempre do time de quem manda, e a taxa é 20% da quantidade (0 depois da tecnologia que tira a taxa). Recursos: 0 ouro, 1 madeira, 2 comida.
+- **Comandos vistos pela primeira vez:**
 
 | Tipo | Nome | Payload e lista de unidades |
 | --- | --- | --- |

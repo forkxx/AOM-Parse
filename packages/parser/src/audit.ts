@@ -42,7 +42,7 @@ export const PAYLOAD_FIELDS: Readonly<Record<number, PayloadField[]>> = {
   14: [...NEG(14)],
   16: [...NEG(16), [8, 4, 'jogador que desistiu', 'decodificado'], [12, 4, 'jogador (de novo)', 'decodificado'], [16, 4, '2', 'estrutura'], [20, 1, 'u8 0', 'estrutura']],
   18: [...NEG(18), [8, 4, 'construção onde as unidades entram (inferido)', 'decodificado']],
-  19: [...NEG(19), [8, 4, 'destinatário', 'estrutura'], [12, 4, 'recurso', 'estrutura'], [16, 8, 'quantidade, taxa', 'estrutura'], [24, 1, 'u8', 'estrutura']],
+  19: [...NEG(19), [8, 4, 'recurso', 'decodificado'], [12, 4, 'destinatário', 'decodificado'], [16, 8, 'quantidade, taxa', 'decodificado'], [24, 1, 'u8 1', 'estrutura']],
   23: [...NEG(23), [8, 4, 'proto de destino (WallGate)', 'decodificado'], [12, 4, '-1', 'decodificado'], [16, 2, 'u8 1, u8 1', 'estrutura']],
   25: [...NEG(25), [8, 2, 'postura (u8) + u8', 'estrutura'], [10, 4, 'postura (int32)', 'estrutura']],
   26: [...NEG(26), [8, 5, '?', 'estrutura']],

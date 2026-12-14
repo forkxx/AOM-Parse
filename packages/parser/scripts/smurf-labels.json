@@ -1,12 +1,25 @@
 {
   "_sobre": "Rótulos da calibração de dez/2026 (veja docs/smurf-detector.md). Pessoa -> ids de perfil (rlinkid) das contas dela. Contas fora daqui contam como pessoas diferentes entre si. Os nomes são os da época dos replays.",
   "pessoas": {
-    "Klaus": [1076507196],
-    "Cafeína": [1073826862],
-    "Zapata": [1073749124, 1075892894]
+    "Klaus": [
+      1076507196
+    ],
+    "Cafeína": [
+      1073826862
+    ],
+    "Zapata": [
+      1073749124,
+      1075892894
+    ],
+    "Oyarzabal/Phantom": [
+      1077050477,
+      1075552576
+    ]
   },
   "naoConfirmados": {
     "_sobre": "Suspeitos sem confirmação: ficam fora do AUC (nem 'mesma pessoa' nem 'diferentes') e aparecem à parte.",
-    "Cafeína?": [1075246976]
+    "Cafeína?": [
+      1075246976
+    ]
   }
 }

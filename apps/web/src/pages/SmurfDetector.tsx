@@ -47,8 +47,8 @@ const LEVEL_LABEL: Record<Level, string> = {
 const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
 
 /**
- * Limiares da calibração de dez/2026 com 21 replays reais (veja "Como ler o resultado" e docs/smurf-detector.md):
- * nenhum dos 629 pares de pessoas diferentes chegou a 70%, e 95% ficaram abaixo de 60%.
+ * Limiares da calibração de dez/2026 com 36 replays reais (veja "Como ler o resultado" e docs/smurf-detector.md):
+ * só 1 dos 1.889 pares de pessoas diferentes passou de 70% (72%), e 95% ficaram abaixo de 60%.
  */
 const STRONG = 0.7
 const MODERATE = 0.6
@@ -840,11 +840,11 @@ function WhatIsMeasured() {
       </ul>
       <h3>Como ler o resultado</h3>
       <p>
-        Na calibração com 21 replays reais (37 contas, de 1v1 a 3v3), as duas contas confirmadas da mesma pessoa ficaram
-        75% parecidas. Os 629 pares de pessoas diferentes ficaram em média 44%, 95% deles abaixo de 60% e nenhum acima
-        de 69%. Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par também é o mais
-        parecido um do outro) e de "parecido em parte" a partir de {pct(MODERATE)}. A amostra ainda é pequena (um só par
-        confirmado de contas), então a nota é um indício, não uma prova.
+        Na calibração com 36 replays reais (63 contas, de 1v1 a 4v4), os dois pares confirmados de contas da mesma pessoa
+        ficaram 75% e 84% parecidos. Os 1.889 pares de pessoas diferentes ficaram em média 42%, 95% deles abaixo de 60%
+        e só um acima de 70% (72%). Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par
+        também é o mais parecido um do outro) e de "parecido em parte" a partir de {pct(MODERATE)}. Com só dois pares
+        confirmados, a nota é um indício, não uma prova.
       </p>
       <h3>O que o replay não mostra</h3>
       <p>
