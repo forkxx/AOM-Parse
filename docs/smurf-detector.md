@@ -8,7 +8,8 @@ Este documento junta três coisas: o que a pesquisa (acadêmica e da comunidade)
 - Fora do replay, os sinais clássicos de smurf são: **derrotas muito curtas** (desistir cedo para derrubar o rating), **horários de jogo** parecidos e contas que **nunca jogam ao mesmo tempo**.
 - Depois dos 20 ciclos, no teste mais difícil (metades de partida, sem contar o deus escolhido), a separação entre "mesma pessoa" e "pessoas diferentes" foi de **AUC 0,87 para 1,00** e **d' de 1,71 para 4,39**. Nas partidas inteiras, a folga entre o par menos parecido da mesma pessoa e o par mais parecido de pessoas diferentes foi de **0,05 para 0,14**.
 - **Calibração com 36 replays reais (63 contas, 1v1 a 4v4):** replay contra replay, **AUC 0,923** (era 1,00 nos 3 replays da auditoria, otimista). Os dois pares confirmados de contas da mesma pessoa deram **84%** (Oyarzabal e Phantom) e **75%** (Zapata), acima de 1.888 dos 1.889 pares de pessoas diferentes (o mais alto: 72%). Os limiares subiram para **70%** ("muito parecido") e **60%** ("parecido em parte").
-- **Limite importante:** só dois pares de contas da mesma pessoa estão confirmados nos dados. A nota é um indício, não uma prova. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
+- **Terceira rodada (40 replays):** a conta de treino da Cafeína deu **68%**, mútua mas abaixo de 70%: um smurf real pode cair em "parecido em parte". O Klaus tem uma conta só.
+- **Limite importante:** só três pares de contas da mesma pessoa estão confirmados nos dados. A nota é um indício, não uma prova. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
 
 ## O que a pesquisa diz
 
@@ -130,9 +131,9 @@ Max mandou 21 replays do build 608707 (e um do 606844) com a informação de que
 | Pessoa | Contas nos replays | Como foi identificado |
 | --- | --- | --- |
 | Zapata | `Zapata_BR` (1 replay) e `GDM_Zapata` (4) | Id de perfil diferente. O replay do Zapata_BR tem como mais parecidos as 3 partidas do GDM_Zapata (82%, 76%, 67%). Conta contra conta: 75%, o par mais alto entre 630 |
-| Cafeína | `Cafeína` (6) | Não há nenhum "Café treino" nos replays. A candidata é `トレンボロン` (2 replays): jogou no time da Cafeína, grava em português, usa só as teclas 1 e 2 e faz muita pré-fila, como a Cafeína. Conta contra conta deu só 55%, abaixo do limiar, porque as duas partidas dela têm pouca ação (eAPM 40 e 13). **Não confirmado**, fica fora do AUC |
+| Cafeína | `Cafeína` (6) e `Davi tadala treino` (4) | A conta de treino veio na terceira rodada. Na primeira, sem ela, a candidata era `トレンボロン` (55%, abaixo do limiar); o Max confirmou que não é. Conta contra conta: 68,2%, o mais parecido de cada um, mas abaixo de 70%: fica em "parecido em parte" |
 | Oyarzabal | `Oyarzabal` (6) e `Phantom` (8) | Confirmado pelo Max na segunda rodada. Conta contra conta: 83,7%, o mais parecido de cada um. As duas contas nunca aparecem na mesma partida |
-| Klaus | `iamklaus` (9) | Todos os "iamklaus" são a mesma conta. Nenhum outro jogador dos 21 replays joga parecido (ele usa a tecla 8 em ~50% dos Ctrl+N e nunca a 1). A segunda conta não foi achada; falta o nome |
+| Klaus | `iamklaus` (10) | Só uma conta nos replays (o Max confirmou). Serve de controle: ninguém passa de 55% com ele, então o detector não "inventou" uma segunda conta |
 
 ### Resultado
 
@@ -178,9 +179,23 @@ Por grupo (replay × replay): grupos de controle 0,93, uso dos grupos 0,88, mix 
 
 Os limiares ficaram em 70% e 60%: um par de pessoas diferentes (EzZ × Matew52, 72%) passa de 70%, mas subir para 75% deixaria o par do Zapata de fora.
 
+### Terceira rodada: 40 replays e a conta de treino da Cafeína
+
+| Teste | 36 replays | 40 replays |
+| --- | --- | --- |
+| Replay × replay: AUC / d' | 0,923 / 2,08 | **0,913 / 1,99** |
+| Contas diferentes da mesma pessoa contra pessoas diferentes (AUC) | 0,958 (52 pares) | **0,917** (76 pares) |
+| Deixa-um-fora | 47 de 76 | 50 de 84 |
+| Conta × conta, pessoas diferentes: média / p95 / p99 / máximo | 42% / 58% / 63% / 72% | 42% / 58% / 63% / 72% |
+| Cafeína × Davi tadala treino | — | **68,2%** (o mais parecido de cada um; o 2º do treino é o GDM_Zapata, com 67,4%) |
+
+O par da Cafeína é o mais difícil dos três: a margem para o segundo colocado é de menos de 1 ponto. A partida de Olympus (eAPM 24, nenhum Ctrl+N) puxa o perfil dela para baixo.
+
+**Pares mútuos** (cada conta é a mais parecida da outra), a regra que a tela usa para "muito parecido": os três pares verdadeiros são mútuos (84%, 75% e 68%), mas também há 11 pares mútuos de pessoas diferentes, de 72% para baixo (EzZ × Matew52 72%, Dexito × ErrowAOM 70%, ᚼᛅᚾᛅᛏᚱ × YoSoyCharlex 69%, 洪荒耗神 × Nexus 68%...). Baixar o limiar para 68% traria a Cafeína junto com três falsos positivos; por isso ele fica em 70%. A maioria dos falsos é de contas com 1 replay só: com mais replays por conta, a nota fica mais estável.
+
 ### O que a amostra pequena não permite dizer
 
-- A taxa de acerto real: com dois pares confirmados de contas, 75% e 84% são dois pontos, não uma distribuição.
+- A taxa de acerto real: com três pares confirmados de contas, 84%, 75% e 68% são três pontos, não uma distribuição. Um deles já ficou abaixo do limiar de "muito parecido".
 - Se o grupo "Seleção" é tão bom quanto parece (26 pares, quase todos do Klaus, do Phantom e do Oyarzabal).
 - Se 70% é o limiar certo. Ele foi escolhido acima do máximo de 629 pares, mas com mais contas algum par de pessoas diferentes vai passar.
 
@@ -188,7 +203,6 @@ Os limiares ficaram em 70% e 60%: um par de pessoas diferentes (EzZ × Matew52, 
 
 Esta sessão não conseguiu baixar replays do aomstats (a rede do ambiente bloqueia o site e o proxy). Para transformar a nota em uma probabilidade confiável:
 
-0. **Os nomes que faltam**: a segunda conta do Klaus e a "Café treino" da Cafeína (confirmar se é a トレンボロン).
 1. **20 a 30 contas diferentes com 5 replays cada** (100 a 150 replays, do build atual), de níveis variados. Isso dá a distribuição de "pessoas diferentes" de verdade e permite ajustar os pesos sem decorar.
 2. **5 a 10 pares conhecidos de conta principal + smurf** (jogadores que assumem a smurf publicamente, ou contas de streamers), com 5 replays em cada conta. É o teste que importa: smurfs jogam contra adversários mais fracos, e isso pode mudar ritmo e APM.
 3. **Alguns jogadores com dois deuses diferentes**, para medir o quanto a impressão digital muda com a civilização.
