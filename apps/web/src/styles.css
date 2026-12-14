@@ -458,6 +458,21 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .history h3 { margin: 0 0 0.25rem; font-size: 1rem; }
 .history li { margin: 0.35rem 0; }
 
+/* Imagens para compartilhar nas redes */
+.share { margin-top: 1rem; }
+.share button.button.share-toggle { margin-top: 0; }
+.share-panel { margin-top: 1rem; }
+.share-grid { display: grid; grid-template-columns: 0.75fr 1.33fr 2.37fr; gap: 1rem; align-items: end; }
+.share-item { margin: 0; display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.share-item img { width: 100%; height: auto; display: block; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); }
+.share-item figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.25rem 0.75rem; font-size: 0.85rem; }
+.share-actions { margin-top: 1rem; }
+.share-actions button.button.secondary { margin-top: 0; }
+@media (max-width: 640px) {
+  .share-grid { grid-template-columns: 1fr 1fr; }
+  .share-wide { grid-column: 1 / -1; }
+}
+
 /* Resumo da partida (MatchReport) */
 .player-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin: 1rem 0; }
 .player-card { background: var(--bg); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 10px; padding: 1rem 1.1rem; }
