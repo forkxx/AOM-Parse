@@ -69,6 +69,8 @@ export interface SmurfReportData {
   civNames: Record<number, string>
   histories: Record<string, HistoryMatch[]>
   countries: Record<string, string>
+  /** Id do relatório salvo que esta análise continuou (mais contas ou mais replays), se houver. */
+  parent?: string
 }
 
 export function smurfReportTitle(d: SmurfReportData): string {
@@ -123,9 +125,15 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
   useEffect(() => {
     if (!pendingSave || busy) return
     setPendingSave(false)
-    if (entries.length) setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries })
-  }, [pendingSave, busy, entries, inputs, perProfile, suspects, civNames, histories, countries])
+    // Sem replays de alguma conta pedida, o relatório ficaria incompleto: espera o jogador enviar replays dela.
+    if (entries.length && !missing.length)
+      setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries, ...(parentId ? { parent: parentId } : {}) })
+  }, [pendingSave, busy, entries, inputs, perProfile, suspects, civNames, histories, countries]) // eslint-disable-line react-hooks/exhaustive-deps
   const saveState = useSaveReport(toSave, smurfReportTitle)
+  /** O relatório aberto (se veio de um link) vira o "anterior" de uma continuação. */
+  const parentId = savedId ?? saved?.parent
+  /** Contas pedidas que ainda não têm nenhum replay analisado. */
+  const missing = suspects.filter((key) => /^\d+$/.test(key) && !entries.some((e) => String(e.profileId) === key))
   const linkState: SaveState = toSave ? saveState : savedId ? { status: 'saved', id: savedId } : { status: 'idle' }
 
   function addEntries(next: Entry[]) {
@@ -371,7 +379,31 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         </ul>
       )}
 
-      {profiles.length > 0 && <SavedReportLink state={linkState} />}
+      {missing.length > 0 && !busy && (
+        <section className="notice warning no-replays">
+          <strong>
+            {missing.length === 1 ? `A conta ${missing[0]} não tem` : `As contas ${missing.join(', ')} não têm`}{' '}
+            replays para analisar
+          </strong>{' '}
+          (nem no nosso banco, nem no aomstats). Envie alguns replays dela no campo acima e o relatório é gerado e salvo
+          em seguida. Sem isso, ela fica de fora da comparação.
+        </section>
+      )}
+
+      {saved && !toSave && (
+        <p className="muted continue-hint">
+          Dá para continuar esta análise: cole mais contas ou envie mais replays. Um novo relatório é salvo com outro link,
+          e este continua valendo.
+        </p>
+      )}
+      {toSave?.parent && <p className="muted continue-hint">Continuação do relatório <a href={`#/relatorio/${toSave.parent}`}>{toSave.parent}</a>.</p>}
+      {saved?.parent && !toSave && (
+        <p className="muted continue-hint">
+          Continuação do relatório <a href={`#/relatorio/${saved.parent}`}>{saved.parent}</a>.
+        </p>
+      )}
+
+      {profiles.length > 0 && !missing.length && <SavedReportLink state={linkState} />}
 
       {profiles.length > 0 && (
         <>

@@ -115,3 +115,10 @@ histórico e o workflow mostra um aviso.
 Guardar os arquivos também (5 a 13 MB cada) permitiria reprocessar partidas antigas quando o parser melhorar. O lugar
 natural é o Cloudflare R2 (10 GB grátis, ~1.000 replays), mas ativar o R2 pede um cartão cadastrado na conta da
 Cloudflare. Fica para quando valer a pena, de preferência só para os casos suspeitos.
+
+### Sem replays e continuação
+
+- Se uma conta pedida no Smurf Detector não tem nenhum replay (nem no banco, nem no aomstats), a tela avisa e **não
+  salva o relatório** até o jogador enviar replays dela; com os replays, o relatório é gerado e salvo.
+- Um relatório salvo pode ser continuado: ao abrir o link, dá para colar mais contas ou enviar mais replays. A nova
+  análise é salva com **outro link** (campo `parent` aponta para o anterior), e o link antigo continua valendo.
