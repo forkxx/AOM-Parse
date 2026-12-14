@@ -10,9 +10,41 @@ jobs:
     steps:
       - run: |
           UA='aom-parse-collector (+https://github.com/forkxx/aom-parse)'
-          curl -sSL -A "$UA" https://aomstats.io/api -o api.html
-          grep -oE 'href="[^"]+"' api.html | sort -u | head -60
-          for u in $(grep -oE 'href="[^"]*(dump|db_dump|leaderboard)[^"]*"' api.html | sed 's/href="//;s/"$//' | sort -u | head -5); do
-            case "$u" in http*) full=$u;; *) full="https://aomstats.io$u";; esac
-            echo "== $full"; curl -sSL -A "$UA" "$full" | head -c 3000; echo
-          done
+          curl -sSL -A "$UA" https://aomstats.io/static/db_dumps/leaderboard_dump.csv.gz -o lb.csv.gz
+          curl -sSL -A "$UA" https://aomstats.io/static/db_dumps/2026-12-06_2026-12-12.csv.gz -o wk.csv.gz
+          ls -la *.gz
+          python3 - <<'PY'
+          import csv, gzip, collections, time, io, sys
+          csv.field_size_limit(10**9)
+          rows = list(csv.DictReader(io.TextIOWrapper(gzip.open('lb.csv.gz'), encoding='utf-8')))
+          print('colunas', list(rows[0].keys()))
+          print('exemplo', {k: rows[0][k] for k in rows[0] if k != 'social_link'})
+          print('linhas', len(rows))
+          lbs = collections.Counter(r['leaderboard_id'] for r in rows)
+          print('por ranking', lbs)
+          countries = collections.Counter(r['country'] for r in rows)
+          print('top paises', countries.most_common(12))
+          br = [r for r in rows if (r.get('country') or '').lower() == 'br']
+          ids = {r['profile_id'] for r in br}
+          print('BR linhas', len(br), 'perfis BR', len(ids))
+          print('BR por ranking', collections.Counter(r['leaderboard_id'] for r in br))
+          def ts(v):
+              try: return float(v)
+              except: pass
+              try:
+                  import datetime
+                  return datetime.datetime.fromisoformat(v.replace('Z','+00:00')).timestamp()
+              except: return 0
+          now = time.time()
+          for days in (7, 30, 90):
+              act = {r['profile_id'] for r in br if now - ts(r['lastmatchdate']) < days*86400}
+              print(f'BR ativos {days}d', len(act))
+          wk = collections.defaultdict(set)
+          n = 0
+          for r in csv.DictReader(io.TextIOWrapper(gzip.open('wk.csv.gz'), encoding='utf-8')):
+              n += 1
+              wk[r['match_id']].add(r['profile_id'])
+          brm = sum(1 for s in wk.values() if s & ids)
+          print('semana: linhas', n, 'partidas', len(wk), 'partidas com BR', brm, 'por dia', round(brm/7))
+          print('jogadores por partida BR', round(sum(len(s) for s in wk.values() if s & ids)/max(brm,1),2))
+          PY
