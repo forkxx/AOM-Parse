@@ -171,3 +171,32 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .history { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .history h3 { margin: 0 0 0.25rem; font-size: 1rem; }
 .history li { margin: 0.35rem 0; }
+
+/* Resumo da partida (MatchReport) */
+.player-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 1rem; margin: 1rem 0; }
+.player-card { background: var(--bg); border: 1px solid var(--border); border-top: 3px solid var(--accent); border-radius: 10px; padding: 1rem 1.1rem; }
+.player-card header { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+.player-card h3 { margin: 0; font-size: 1.1rem; }
+.player-card h4 { margin: 1rem 0 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); font-weight: 600; }
+.player-card .god { color: var(--muted); }
+.big-number { margin-top: 0.5rem; }
+.big-number strong { font-size: 1.8rem; }
+.big-number span { color: var(--muted); font-size: 0.9rem; }
+.ages, .plain { list-style: none; padding: 0; margin: 0; }
+.ages li, .plain li { padding: 0.15rem 0; }
+.time { display: inline-block; min-width: 3.2rem; color: var(--muted); font-variant-numeric: tabular-nums; font-family: ui-monospace, monospace; font-size: 0.9rem; }
+.chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.chips li { background: var(--panel); border: 1px solid var(--border); border-radius: 999px; padding: 0.2rem 0.65rem; font-size: 0.9rem; }
+.chips b { color: var(--accent); }
+.trade { margin: 0 !important; color: var(--text) !important; }
+.player-card details summary { cursor: pointer; color: var(--muted); margin-top: 1rem; }
+.chart { margin: 1rem 0; }
+.chart h4 { margin: 0 0 0.5rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+.chart svg { width: 100%; height: auto; display: block; }
+.chart svg text { fill: var(--muted); font-size: 11px; }
+.chart svg .grid { stroke: var(--border); }
+.legend { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; margin: 0.25rem 0 0 !important; color: var(--text) !important; font-size: 0.9rem; }
+.legend i { display: inline-block; width: 0.8rem; height: 0.8rem; border-radius: 3px; margin-right: 0.35rem; vertical-align: -1px; }
+.tech-details { margin-top: 1rem; }
+.tech-details > summary { cursor: pointer; color: var(--muted); }
+.capitalize { text-transform: capitalize; }

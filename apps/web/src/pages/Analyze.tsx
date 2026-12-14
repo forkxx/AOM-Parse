@@ -1,7 +1,8 @@
 import { useState, type DragEvent } from 'react'
-import { KNOWN_CIVS, readReplayOverview, walk, type ReplayOverview } from '@aom-parse/parser'
+import { KNOWN_CIVS, readReplay, walk, type Replay, type ReplayOverview } from '@aom-parse/parser'
+import { MatchReport } from '../MatchReport'
 
-type Result = { file: string; overview?: ReplayOverview; error?: string }
+type Result = { file: string; replay?: Replay; error?: string }
 
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
 
@@ -22,8 +23,8 @@ export function Analyze() {
     const next: Result[] = []
     for (const file of Array.from(files)) {
       try {
-        const overview = await readReplayOverview(new Uint8Array(await file.arrayBuffer()))
-        next.push({ file: file.name, overview })
+        const replay = await readReplay(new Uint8Array(await file.arrayBuffer()))
+        next.push({ file: file.name, replay })
       } catch (err) {
         next.push({ file: file.name, error: err instanceof Error ? err.message : String(err) })
       }
@@ -60,7 +61,7 @@ export function Analyze() {
         <article key={r.file} className="card result">
           <h2>{r.file}</h2>
           {r.error && <p className="error">Não foi possível ler: {r.error}</p>}
-          {r.overview && <Overview overview={r.overview} />}
+          {r.replay && <MatchReport replay={r.replay} />}
         </article>
       ))}
     </>
