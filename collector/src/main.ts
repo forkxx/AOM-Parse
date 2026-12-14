@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 import { aomstatsClient } from './aomstats.js'
 import { collect, DEFAULTS } from './collect.js'
 import { syncCountry } from './country.js'
-import { d1, findD1 } from './db.js'
+import { d1, d1Size, findD1 } from './db.js'
 
 const env = process.env
 const token = env.CLOUDFLARE_API_TOKEN
@@ -38,6 +38,11 @@ const extra = (env.EXTRA_PROFILES ?? '').split(/[\s,;]+/).filter(Boolean).map(Nu
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d)
 
 const started = Date.now()
+const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null
+await db.query('INSERT INTO runs (started_at, status, run_url) VALUES (?, ?, ?)', [Math.floor(started / 1000), 'running', runUrl])
+const [{ id: runId } = { id: null }] = await db.query('SELECT MAX(id) AS id FROM runs')
+// Execuções que morreram no meio (timeout do GitHub) ficam marcadas como erro.
+await db.query("UPDATE runs SET status = 'error', error_log = COALESCE(error_log, 'execução interrompida') WHERE status = 'running' AND id != ?", [runId as number])
 const country = (env.COUNTRY || 'br').toLowerCase()
 let countryLine = 'Dump do ranking: desligado'
 if (country !== 'none') {
@@ -54,14 +59,43 @@ if (country !== 'none') {
     console.log(countryLine)
   }
 }
-const report = await collect(db, aomstatsClient(1000), {
-  ...DEFAULTS,
-  seeds: [...tracked.contas.map((c) => (typeof c === 'number' ? c : c.id)), ...extra],
-  maxProfiles: num(env.MAX_PROFILES, DEFAULTS.maxProfiles),
-  maxReplays: num(env.MAX_REPLAYS, DEFAULTS.maxReplays),
-  deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
-  log: (line) => console.log(line),
-})
+let report: Awaited<ReturnType<typeof collect>>
+try {
+  report = await collect(db, aomstatsClient(1000), {
+    ...DEFAULTS,
+    seeds: [...tracked.contas.map((c) => (typeof c === 'number' ? c : c.id)), ...extra],
+    maxProfiles: num(env.MAX_PROFILES, DEFAULTS.maxProfiles),
+    maxReplays: num(env.MAX_REPLAYS, DEFAULTS.maxReplays),
+    deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
+    log: (line) => console.log(line),
+  })
+} catch (err) {
+  await db.query("UPDATE runs SET finished_at = ?, status = 'error', country = ?, error_log = ? WHERE id = ?", [
+    Math.floor(Date.now() / 1000),
+    countryLine,
+    String(err instanceof Error ? err.stack ?? err.message : err).slice(0, 2000),
+    runId as number,
+  ])
+  throw err
+}
+await db.query(
+  `UPDATE runs SET finished_at = ?, status = 'ok', profiles = ?, parsed = ?, fingerprints = ?, no_replay = ?, errors = ?,
+   opponents_added = ?, pending = ?, country = ?, db_bytes = ?, error_log = ? WHERE id = ?`,
+  [
+    Math.floor(Date.now() / 1000),
+    report.profiles,
+    report.parsed,
+    report.fingerprints,
+    report.noReplay,
+    report.errors,
+    report.opponentsAdded,
+    report.pending,
+    countryLine,
+    await d1Size(token, account, databaseId),
+    report.errorLines.length ? report.errorLines.join('\n') : null,
+    runId as number,
+  ],
+)
 
 const lines = [
   countryLine,

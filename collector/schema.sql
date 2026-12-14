@@ -65,3 +65,23 @@ CREATE TABLE IF NOT EXISTS reports (
   data TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS reports_created ON reports (created_at);
+
+-- Uma linha por execução do coletor, para a aba "Coletas" do site.
+-- status: 'running', 'ok' ou 'error'. db_bytes: tamanho do banco segundo a API da Cloudflare ao fim da execução.
+CREATE TABLE IF NOT EXISTS runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at INTEGER NOT NULL,
+  finished_at INTEGER,
+  status TEXT NOT NULL,
+  profiles INTEGER,
+  parsed INTEGER,
+  fingerprints INTEGER,
+  no_replay INTEGER,
+  errors INTEGER,
+  opponents_added INTEGER,
+  pending INTEGER,
+  country TEXT,
+  db_bytes INTEGER,
+  run_url TEXT,
+  error_log TEXT
+);

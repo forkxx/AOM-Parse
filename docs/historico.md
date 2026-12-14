@@ -62,6 +62,10 @@ execução só avisa e termina sem erro.
 | Download do aomstats | replays de 5 a 13 MB; por isso o limite de ~1.200 replays por dia (100 a cada 2 h) |
 | GitHub Actions | repositório público: minutos ilimitados |
 
+A aba **Coletas** do site (`#/coletas`, lida de `GET /history/collector`) mostra a coleta atual ou a última, a próxima,
+os totais do banco, a cobertura dos brasileiros ativos, o uso dos 5 GB grátis, as execuções recentes (tabela `runs`) e
+os erros recentes.
+
 Rodar localmente: `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run collect -w @aom-parse/collector`
 (variáveis opcionais em `collector/src/main.ts`).
 

@@ -41,6 +41,16 @@ export async function findD1(token: string, accountId: string, name: string): Pr
   return list.find((d) => d.name === name)?.uuid ?? null
 }
 
+/** Tamanho do banco em bytes (API da Cloudflare), ou null. */
+export async function d1Size(token: string, accountId: string, databaseId: string): Promise<number | null> {
+  try {
+    const info = await cf<{ file_size?: number }>(token, `/accounts/${accountId}/d1/database/${databaseId}`)
+    return typeof info.file_size === 'number' ? info.file_size : null
+  } catch {
+    return null
+  }
+}
+
 export function d1(token: string, accountId: string, databaseId: string): Db {
   return {
     async query(sql, params = []) {

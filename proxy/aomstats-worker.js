@@ -7,6 +7,7 @@
 //   GET  /history/profile/{id}?limit=N  últimas N partidas guardadas da conta, com a impressão digital de todos os
 //                                       jogadores de cada uma (para comparar mesmo depois que o aomstats apagar o replay)
 //   GET  /history/stats                 tamanho do banco
+//   GET  /history/collector             situação das coletas (aba "Coletas" do site)
 //   POST /history/track/{id}            pede ao coletor para acompanhar a conta (o Smurf Detector chama ao analisar)
 //
 // E os relatórios salvos pelo site (link permanente #/relatorio/<id>):
@@ -69,6 +70,36 @@ async function history(request, url, env) {
               (SELECT MAX(collected_at) FROM matches) AS last_collected`,
     ).first()
     return json(row, 200, 300)
+  }
+  if (url.pathname === '/history/collector' && request.method === 'GET') {
+    const [totals, sources, runs, errors] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT (SELECT COUNT(*) FROM matches WHERE status = 'parsed') AS replays,
+                (SELECT COUNT(*) FROM matches WHERE status = 'no_replay') AS no_replay,
+                (SELECT COUNT(*) FROM matches WHERE status = 'error') AS errors,
+                (SELECT COUNT(*) FROM fingerprints) AS fingerprints,
+                (SELECT COUNT(DISTINCT profile_id) FROM fingerprints) AS players,
+                (SELECT COUNT(*) FROM reports) AS reports,
+                (SELECT MIN(start) FROM matches WHERE status = 'parsed') AS oldest_match,
+                (SELECT MAX(start) FROM matches WHERE status = 'parsed') AS newest_match`,
+      ),
+      env.DB.prepare(
+        `SELECT source, COUNT(*) AS accounts, SUM(last_checked IS NOT NULL) AS checked,
+                SUM(EXISTS (SELECT 1 FROM fingerprints f WHERE f.profile_id = t.profile_id)) AS with_data
+         FROM tracked t GROUP BY source`,
+      ),
+      env.DB.prepare(
+        `SELECT id, started_at, finished_at, status, profiles, parsed, fingerprints, no_replay, errors, opponents_added,
+                pending, country, db_bytes, run_url, error_log
+         FROM runs ORDER BY id DESC LIMIT 15`,
+      ),
+      env.DB.prepare(`SELECT match_id, start, map, error, collected_at FROM matches WHERE status = 'error' ORDER BY collected_at DESC LIMIT 10`),
+    ])
+    return json(
+      { totals: totals.results[0], sources: sources.results, runs: runs.results, errors: errors.results, now: Math.floor(Date.now() / 1000) },
+      200,
+      60,
+    )
   }
   const track = url.pathname.match(/^\/history\/track\/(\d{1,12})$/)
   if (track && request.method === 'POST') {

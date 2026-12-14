@@ -5,9 +5,10 @@ import { Profile } from './pages/Profile'
 import { Docs } from './pages/Docs'
 import { SmurfDetector } from './pages/SmurfDetector'
 import { ReportView, Reports } from './pages/Reports'
+import { Collections } from './pages/Collections'
 import { InstallButton } from './InstallButton'
 import { ToastProvider } from './ui/Toast'
-import { IconEye, IconHome, IconUpload, IconUser } from './ui/icons'
+import { IconDatabase, IconEye, IconHome, IconUpload, IconUser } from './ui/icons'
 
 // Roteamento por hash: funciona em qualquer hospedagem estática sem configurar fallback.
 const routes = {
@@ -16,6 +17,7 @@ const routes = {
   perfil: { label: 'Perfil', Page: Profile },
   'smurf-detector': { label: 'Smurf Detector', Page: SmurfDetector },
   relatorios: { label: 'Relatórios', Page: Reports },
+  coletas: { label: 'Coletas', Page: Collections },
   docs: { label: 'Documentação', Page: Docs },
 } as const
 
@@ -26,12 +28,14 @@ const TABS: { route: Route; Icon: ComponentType }[] = [
   { route: 'analisar', Icon: IconUpload },
   { route: 'perfil', Icon: IconUser },
   { route: 'smurf-detector', Icon: IconEye },
+  { route: 'coletas', Icon: IconDatabase },
 ]
 const MOBILE_TABS: { route: Route; Icon: ComponentType; short: string }[] = [
   { route: '', Icon: IconHome, short: 'Início' },
   { route: 'analisar', Icon: IconUpload, short: 'Analisar' },
   { route: 'perfil', Icon: IconUser, short: 'Perfil' },
   { route: 'smurf-detector', Icon: IconEye, short: 'Smurf' },
+  { route: 'coletas', Icon: IconDatabase, short: 'Coletas' },
 ]
 
 const REPO = 'https://github.com/forkxx/aom-parse'
@@ -140,6 +144,9 @@ function Footer() {
             </li>
             <li>
               <a href="#/relatorios">Relatórios salvos</a>
+            </li>
+            <li>
+              <a href="#/coletas">Coletas</a>
             </li>
           </ul>
         </div>
