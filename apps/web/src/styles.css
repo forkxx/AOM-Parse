@@ -541,3 +541,6 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .small { font-size: 0.8rem; }
 .share-page + .share-page { margin-top: 1.5rem; }
 .share-page-title { margin: 0 0 0.6rem; font-size: 0.95rem; }
+.region-line { font-size: 0.9rem; }
+.region-ok { color: var(--win); }
+.region-bad { color: var(--error); font-weight: 600; }

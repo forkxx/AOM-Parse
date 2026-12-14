@@ -159,8 +159,21 @@ export interface StoredFingerprint {
   data: import('@aom-parse/parser').ReplayFingerprint
 }
 
+/** Região estimada pelo servidor das partidas (tabela regions; docs/regiao-pelo-servidor.md). */
+export interface RegionInfo {
+  country: string | null
+  flag_zone: import('@aom-parse/parser').Zone | null
+  zone: import('@aom-parse/parser').Zone | null
+  confidence: import('@aom-parse/parser').RegionConfidence
+  usable: number
+  informative: number
+  votes: Partial<Record<import('@aom-parse/parser').Zone, number>>
+  consistent: boolean | null
+}
+
 export interface StoredHistory {
   profileId: number
+  region?: RegionInfo | null
   matches: { match_id: number; start: number; map: string; duration: number | null; leaderboard: number | null; players: MatchPlayer[] }[]
   fingerprints: StoredFingerprint[]
 }
@@ -203,6 +216,7 @@ export interface DbSimilar {
   profile: (DbAccount & { civs: Record<string, number>; self_score: number | null }) | null
   computedAt: number | null
   compared: number | null
+  region?: RegionInfo | null
   similar: {
     rank: number
     other_id: number

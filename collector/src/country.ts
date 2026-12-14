@@ -105,3 +105,20 @@ export async function syncCountry(db: Db, opts: { country?: string; activeDays?:
   opts.log?.(`Dump do ranking (${lb.checksum}): ${players.length} jogadores de ${country.toUpperCase()} ativos acompanhados.`)
   return players.length
 }
+
+/** País de todo jogador do dump do ranking (profile_id → código de duas letras, minúsculo). */
+export function countryMap(csv: string): Map<number, string> {
+  const rows = parseCsv(csv)
+  const header = rows.next().value as string[] | undefined
+  const out = new Map<number, string>()
+  if (!header) return out
+  const cId = header.indexOf('profile_id')
+  const cCountry = header.indexOf('country')
+  if (cId < 0 || cCountry < 0) throw new Error('Dump do ranking sem profile_id ou country')
+  for (const r of rows) {
+    const id = Number(r[cId])
+    const cc = (r[cCountry] ?? '').trim().toLowerCase()
+    if (Number.isSafeInteger(id) && /^[a-z]{2}$/.test(cc)) out.set(id, cc)
+  }
+  return out
+}

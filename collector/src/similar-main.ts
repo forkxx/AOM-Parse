@@ -2,10 +2,12 @@
  * Entrada do cálculo diário (workflow "Calcular semelhanças"). Lê todas as impressões digitais da versão atual pela
  * API do D1, compara todas as contas e regrava as tabelas `profiles` e `similar`.
  */
-import { writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { gunzipSync } from 'fflate'
+import { countryMap } from './country.js'
 import { FINGERPRINT_VERSION, type ReplayFingerprint } from '@aom-parse/parser'
 import { d1, findD1 } from './db.js'
-import { computeSimilarity, similaritySql, type StoredRow } from './similarity.js'
+import { computeRegions, computeSimilarity, regionsSql, similaritySql, type StoredRow } from './similarity.js'
 
 const env = process.env
 const token = env.CLOUDFLARE_API_TOKEN
@@ -41,11 +43,24 @@ const t = Date.now()
 const result = computeSimilarity(rows)
 const compareSecs = Math.round((Date.now() - t) / 1000)
 const statements = similaritySql(result, Math.floor(Date.now() / 1000))
+
+// Região pelo servidor: precisa do país de todo jogador, do dump semanal do ranking (baixado pelo workflow, em cache).
+const dump = env.LEADERBOARD_DUMP
+let regionLine = 'Regiões: sem o dump do ranking (LEADERBOARD_DUMP)'
+if (dump && existsSync(dump)) {
+  const countries = countryMap(new TextDecoder().decode(gunzipSync(new Uint8Array(readFileSync(dump)))))
+  const regions = computeRegions(rows, countries)
+  statements.push(...regionsSql(regions))
+  const withEstimate = regions.filter((r) => r.zone).length
+  const mismatch = regions.filter((r) => r.consistent === false && r.confidence !== 'baixa').length
+  regionLine = `Regiões: ${regions.length} contas, ${withEstimate} com estimativa, ${mismatch} com confiança média/alta que não batem com a bandeira (${countries.size} países no dump)`
+}
 for (const sql of statements) await db.query(sql)
 const lines = [
   `Impressões digitais lidas: ${rows.length}`,
   `Contas: ${result.profiles.length} (${result.compared} com partidas suficientes para comparar)`,
   `Pares guardados: ${result.similar.length}`,
+  regionLine,
   `Tempo da comparação: ${compareSecs}s; ${statements.length} comandos gravados`,
 ]
 console.log(lines.join('\n'))

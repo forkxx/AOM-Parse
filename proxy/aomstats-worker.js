@@ -40,6 +40,16 @@ const json = (body, status = 200, cache = 0) =>
     headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': cache ? `public, max-age=${cache}` : 'no-store' },
   })
 
+/** Região estimada pelo servidor (tabela regions, calculada uma vez por dia), ou null. */
+async function regionOf(env, id) {
+  const r = await env.DB.prepare(
+    'SELECT country, flag_zone, zone, confidence, usable, informative, votes, consistent FROM regions WHERE profile_id = ?',
+  )
+    .bind(id)
+    .first()
+  return r ? { ...r, votes: r.votes ? JSON.parse(r.votes) : {}, consistent: r.consistent === null ? null : Boolean(r.consistent) } : null
+}
+
 async function history(request, url, env) {
   if (!env.DB) return json({ error: 'banco de histórico não configurado' }, 503)
   const profile = url.pathname.match(/^\/history\/profile\/(\d{1,12})$/)
@@ -65,7 +75,8 @@ async function history(request, url, env) {
       fingerprints = res.results.map((f) => ({ ...f, data: JSON.parse(f.data) }))
     }
     const tracked = await env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first()
-    return json({ profileId: id, tracked, matches: matches.map((m) => ({ ...m, players: JSON.parse(m.players) })), fingerprints }, 200, 300)
+    const region = await regionOf(env, id)
+    return json({ profileId: id, tracked, region, matches: matches.map((m) => ({ ...m, players: JSON.parse(m.players) })), fingerprints }, 200, 300)
   }
   if (url.pathname === '/history/stats' && request.method === 'GET') {
     const row = await env.DB.prepare(
@@ -163,6 +174,7 @@ async function history(request, url, env) {
         computedAt: meta.similarity_computed_at ?? null,
         compared: meta.similarity_compared ?? null,
         similar: rows.results,
+        region: await regionOf(env, id),
       },
       200,
       300,

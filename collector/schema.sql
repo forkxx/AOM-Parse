@@ -117,3 +117,17 @@ CREATE TABLE IF NOT EXISTS similar (
   together INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (profile_id, rank)
 );
+
+-- Região estimada de cada conta pelo servidor das partidas e o país dos outros jogadores (docs/regiao-pelo-servidor.md).
+-- Calculada junto com as semelhanças. votes: JSON {continente: votos fortes}.
+CREATE TABLE IF NOT EXISTS regions (
+  profile_id INTEGER PRIMARY KEY,
+  country TEXT,
+  flag_zone TEXT,
+  zone TEXT,
+  confidence TEXT NOT NULL,
+  usable INTEGER NOT NULL,
+  informative INTEGER NOT NULL,
+  votes TEXT,
+  consistent INTEGER
+);

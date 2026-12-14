@@ -31,12 +31,14 @@ import {
   trackProfile,
   uploadFingerprints,
   type Match,
+  type RegionInfo,
   type StoredFingerprint,
 } from '../aomstats'
 import { PairGauge, PairKeys, PairRadar, radarData } from '../SmurfVisuals'
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
+import { regionRow } from '../RegionEvidence'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -72,6 +74,7 @@ export interface SmurfReportData {
   civNames: Record<number, string>
   histories: Record<string, HistoryMatch[]>
   countries: Record<string, string>
+  regions?: Record<string, RegionInfo | null>
   /** Id do relatório salvo que esta análise continuou (mais contas ou mais replays), se houver. */
   parent?: string
 }
@@ -95,6 +98,8 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
   const [histories, setHistories] = useState<Record<string, HistoryMatch[]>>(saved?.histories ?? {})
   /** País do perfil, quando o aomstats manda o campo (vem da API da Relic). */
   const [countries, setCountries] = useState<Record<string, string>>(saved?.countries ?? {})
+  /** Região estimada pelo servidor de cada conta (do banco), por profileId. */
+  const [regions, setRegions] = useState<Record<string, RegionInfo | null>>(saved?.regions ?? {})
   /** Pede para salvar o resultado assim que a análise terminar e o estado estiver atualizado. */
   const [pendingSave, setPendingSave] = useState(false)
   const [toSave, setToSave] = useState<SmurfReportData | null>(null)
@@ -131,8 +136,8 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     setPendingSave(false)
     // Sem replays de alguma conta pedida, o relatório ficaria incompleto: espera o jogador enviar replays dela.
     if (entries.length && !missing.length)
-      setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries, ...(parentId ? { parent: parentId } : {}) })
-  }, [pendingSave, busy, entries, inputs, perProfile, suspects, civNames, histories, countries]) // eslint-disable-line react-hooks/exhaustive-deps
+      setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries, regions, ...(parentId ? { parent: parentId } : {}) })
+  }, [pendingSave, busy, entries, inputs, perProfile, suspects, civNames, histories, countries, regions]) // eslint-disable-line react-hooks/exhaustive-deps
   const saveState = useSaveReport(toSave, smurfReportTitle)
   /** O relatório aberto (se veio de um link) vira o "anterior" de uma continuação. */
   const parentId = savedId ?? saved?.parent
@@ -166,6 +171,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
           ),
           fetchStoredHistory(id, Math.max(perProfile, 20)),
         ])
+        if (stored) setRegions((r) => ({ ...r, [String(id)]: stored.region ?? null }))
         if (fetched.error && !stored?.fingerprints.length) throw fetched.error
         if (fetched.error) say({ kind: 'error', text: `Perfil ${id}: ${describe(fetched.error)} Usando só o histórico guardado.` })
         const rows = fetched.rows
@@ -311,6 +317,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     setEntries([])
     setHistories({})
     setCountries({})
+    setRegions({})
     setSuspects([])
     setLog([])
     setPair(null)
@@ -482,6 +489,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
               civName={civName}
               histories={histories}
               countries={countries}
+              regions={regions}
             />
           )}
         </>
@@ -712,6 +720,7 @@ function PairDetail({
   civName,
   histories,
   countries,
+  regions,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
@@ -719,6 +728,7 @@ function PairDetail({
   civName: (id: number) => string
   histories: Record<string, HistoryMatch[]>
   countries: Record<string, string>
+  regions: Record<string, RegionInfo | null>
 }) {
   const c = compareProfiles(a, b, civName)
   const v = verdict(c, a, b, profiles, civName)
@@ -777,7 +787,7 @@ function PairDetail({
         </details>
       ))}
 
-      <SetupEvidence a={a} b={b} countries={countries} />
+      <SetupEvidence a={a} b={b} countries={countries} regions={regions} />
       <HistoryEvidence a={a} b={b} histories={histories} />
       <PairShare a={a} b={b} score={c.score} title={v.title} strength={v.cls} notes={v.notes} groups={groups} profiles={profiles} countries={countries} />
     </section>
@@ -869,10 +879,23 @@ function SummaryShare({ targets, civName, replays }: { targets: ProfileFingerpri
 }
 
 /** Conexão e configuração gravadas no replay (e país, se o aomstats mandar). Fora da nota. */
-function SetupEvidence({ a, b, countries }: { a: ProfileFingerprint; b: ProfileFingerprint; countries: Record<string, string> }) {
+function SetupEvidence({
+  a,
+  b,
+  countries,
+  regions,
+}: {
+  a: ProfileFingerprint
+  b: ProfileFingerprint
+  countries: Record<string, string>
+  regions: Record<string, RegionInfo | null>
+}) {
   const rows = compareSetup(a, b)
-  const ca = countries[a.key]
-  const cb = countries[b.key]
+  const ra = regions[a.key]
+  const rb = regions[b.key]
+  const ca = countries[a.key] ?? ra?.country?.toUpperCase()
+  const cb = countries[b.key] ?? rb?.country?.toUpperCase()
+  if (ra !== undefined || rb !== undefined) rows.splice(1, 0, regionRow(ra, rb))
   if (ca || cb) rows.unshift({ label: 'País do perfil', a: ca ?? '—', b: cb ?? '—', match: ca && cb ? ca === cb : null })
   const mark = (m: boolean | null) => (m === null ? '—' : m ? 'bate' : 'não bate')
   return (
@@ -880,8 +903,9 @@ function SetupEvidence({ a, b, countries }: { a: ProfileFingerprint; b: ProfileF
       <h3>Conexão e configuração</h3>
       <p className="muted">
         Do cabeçalho do replay. Não existe ping, IP nem hardware no replay. O servidor é escolhido para os dois jogadores
-        da partida, então só pesa em muitas partidas. O idioma do jogo só aparece nos replays que a própria conta gravou.
-        Não entra na nota.
+        da partida, então só pesa em muitas partidas. A "região estimada pelo servidor" cruza o servidor de cada partida
+        com o país dos outros jogadores (veja <a href="https://github.com/forkxx/aom-parse/blob/main/docs/regiao-pelo-servidor.md">como funciona</a>).
+        O idioma do jogo só aparece nos replays que a própria conta gravou. Não entra na nota.
       </p>
       <table className="players compact">
         <thead>

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
+import { RegionLine } from './RegionEvidence'
 
 /**
  * Smurf Detector pelo banco (padrão; docs/analise-pelo-banco.md): busca um jogador entre as contas guardadas e mostra
@@ -135,6 +136,8 @@ function DbResult({
           conta.
         </p>
       )}
+
+      {t.storedReplays > 0 && <RegionLine r={t.region} />}
 
       {t.storedReplays === 0 ? (
         <p className="notice warning no-replays">

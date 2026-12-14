@@ -3,7 +3,15 @@
  * por conta e compara todas as contas entre si, com o mesmo código do site. Gera o SQL que substitui as tabelas
  * `profiles` e `similar`.
  */
-import { aggregateFingerprints, compareProfiles, selfSimilarity, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
+import {
+  aggregateFingerprints,
+  compareProfiles,
+  estimateRegion,
+  selfSimilarity,
+  type ProfileFingerprint,
+  type RegionEstimate,
+  type ReplayFingerprint,
+} from '@aom-parse/parser'
 
 export interface StoredRow {
   match_id: number
@@ -120,5 +128,57 @@ export function similaritySql(result: ReturnType<typeof computeSimilarity>, now:
   }
   out.push(`INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_computed_at', '${now}');`)
   out.push(`INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_compared', '${result.compared}');`)
+  return out
+}
+
+export interface RegionRow extends RegionEstimate {
+  profileId: number
+  country: string | null
+}
+
+/**
+ * Região estimada de cada conta (servidor de cada partida × país dos outros jogadores da partida). `countries` vem do
+ * dump semanal do ranking do aomstats. Usa todas as partidas guardadas da conta.
+ */
+export function computeRegions(rows: StoredRow[], countries: Map<number, string>): RegionRow[] {
+  const byMatch = new Map<number, StoredRow[]>()
+  for (const r of rows) byMatch.set(r.match_id, [...(byMatch.get(r.match_id) ?? []), r])
+  const byProfile = new Map<number, { server: string | null; others: (string | null)[] }[]>()
+  for (const players of byMatch.values()) {
+    const server = players.find((p) => p.data.setup?.server)?.data.setup?.server ?? null
+    for (const p of players) {
+      const others = players.filter((o) => o.profile_id !== p.profile_id).map((o) => countries.get(o.profile_id) ?? null)
+      byProfile.set(p.profile_id, [...(byProfile.get(p.profile_id) ?? []), { server, others }])
+    }
+  }
+  return [...byProfile].map(([profileId, matches]) => {
+    const country = countries.get(profileId) ?? null
+    return { profileId, country, ...estimateRegion(matches, country) }
+  })
+}
+
+export function regionsSql(regions: RegionRow[]): string[] {
+  const out = ['DELETE FROM regions;']
+  for (let i = 0; i < regions.length; i += 300) {
+    const chunk = regions.slice(i, i + 300)
+    out.push(
+      `INSERT INTO regions (profile_id, country, flag_zone, zone, confidence, usable, informative, votes, consistent) VALUES\n${chunk
+        .map(
+          (r) =>
+            `(${[
+              r.profileId,
+              q(r.country),
+              q(r.flagZone),
+              q(r.zone),
+              q(r.confidence),
+              r.usable,
+              r.informative,
+              q(JSON.stringify(r.votes)),
+              r.consistent === null ? 'NULL' : r.consistent ? 1 : 0,
+            ].join(', ')})`,
+        )
+        .join(',\n')};`,
+    )
+  }
   return out
 }
