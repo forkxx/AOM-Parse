@@ -14,8 +14,9 @@
 - [x] Envelope RG e localização do log de comandos
 - [x] Fixtures reais (3 replays ranqueados, build 608707)
 - [ ] Leitor de XMB e tradução de IDs (unidades, tecnologias, poderes)
-- [ ] Log de comandos: lotes por tick, cabeçalho comum de comando, seleção do lote
-- [ ] Todos os tipos de comando conhecidos pelo restoration, mais registro de desconhecidos sem abortar
+- [x] Log de comandos: lotes por tick, cabeçalho comum de comando, seleção do lote (`src/commands.ts`, portado do restoration)
+- [x] Todos os tipos de comando conhecidos pelo restoration; um tipo desconhecido para a leitura e devolve o que foi lido até ali
+- [x] Payloads confirmados nos fixtures: tecla do grupo de controle (37), bit de Shift e de clique no chão no primeiro byte de pré-argumento
 - [ ] Tabela de layouts por build
 - [ ] Teste de oráculo contra o restoration
 - [ ] Publicar `@aom-parse/parser` no npm
@@ -35,6 +36,15 @@
 - [x] Proxy publicado em `aom-parse-proxy.smurfdoforkao.workers.dev` e ligado ao site
 - [ ] Página do jogador: evolução das métricas ao longo das partidas, comparação entre jogadores
 - [ ] Contato com o autor do aomstats.io sobre integração
+
+## Smurf Detector
+
+- [x] Aba SMURF DETECTOR (`#/smurf-detector`): cruza contas do aomstats.io ou replays enviados e compara hábitos
+- [x] Impressão digital por jogador (`src/fingerprint.ts`): grupos de controle, uso de grupos (inferido), mix de comandos, ritmo/APM, Shift e filas, cliques, abertura, deuses
+- [x] Similaridade por grupo de métricas, nota ponderada, ranking contra todos os jogadores carregados e referência "ele mesmo"
+- [ ] Calibrar pesos e limiares com muitos replays (pares conhecidos de smurf/conta principal)
+- [ ] Usar os nomes das unidades/tecnologias (XMB) para comparar ordem de construção e composição dos grupos
+- [ ] Banco de impressões digitais para buscar "com quem esta conta mais se parece" sem precisar informar os suspeitos
 
 ## Fase 4: comunidade
 

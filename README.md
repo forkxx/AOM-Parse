@@ -2,7 +2,7 @@
 
 Analisador de replays de **Age of Mythology: Retold** (`.mythrec`) focado na **estrutura de comandos** de cada jogador: o que foi feito, quando, com quais unidades e, principalmente, **como** foi feito (atalhos, grupos de controle, filas, ritmo de ações). A ideia é oferecer para AoM Retold o que o [w3gjs](https://github.com/PBug90/w3gjs) e o [wc3stats](https://wc3stats.com) oferecem para Warcraft 3.
 
-> Status: **fase 0 (fundação)**. Este repositório contém a documentação, o esqueleto do site e um pacote de parser que já descompacta o replay e lê a árvore de cabeçalho. A decodificação dos comandos é o próximo passo (veja o [roadmap](docs/roadmap.md)).
+> Status: o parser já descompacta o replay, lê o cabeçalho e **decodifica o log de comandos**. O site tem a aba **SMURF DETECTOR**, que compara os hábitos de contas diferentes. Veja o [roadmap](docs/roadmap.md).
 
 ## O que o projeto vai fazer
 

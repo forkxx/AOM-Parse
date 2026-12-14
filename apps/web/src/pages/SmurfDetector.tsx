@@ -1,0 +1,543 @@
+import { useMemo, useState, type DragEvent } from 'react'
+import {
+  GROUP_SPECS,
+  KNOWN_CIVS,
+  compareProfiles,
+  fingerprintReplay,
+  groupByProfile,
+  rankAgainst,
+  readReplay,
+  type Comparison,
+  type Level,
+  type ProfileFingerprint,
+  type ReplayFingerprint,
+} from '@aom-parse/parser'
+import { parseProfileId } from '../profileId'
+import { BlockedError, downloadReplay, fetchMatchRows, groupMatches } from '../aomstats'
+
+/** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
+type Entry = ReplayFingerprint & { source: string }
+
+type Status = { kind: 'info' | 'error'; text: string }
+
+const LEVEL_LABEL: Record<Level, string> = {
+  direto: 'medido',
+  inferido: 'inferido',
+  cabeçalho: 'cabeçalho',
+}
+
+const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
+
+/** Limiares provisórios, calibrados nos replays de teste (veja o texto "Como ler o resultado"). */
+const STRONG = 0.62
+const MODERATE = 0.54
+
+export function SmurfDetector() {
+  const [input, setInput] = useState('')
+  const [perProfile, setPerProfile] = useState(8)
+  const [entries, setEntries] = useState<Entry[]>([])
+  const [suspects, setSuspects] = useState<string[]>([])
+  const [civNames, setCivNames] = useState<Record<number, string>>({})
+  const [log, setLog] = useState<Status[]>([])
+  const [busy, setBusy] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [pair, setPair] = useState<[string, string] | null>(null)
+
+  const ids = [...new Set(input.split(/[\s,;]+/).map(parseProfileId).filter((x): x is number => x !== null))]
+  const civName = (id: number) => civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`
+
+  const profiles = useMemo(() => groupByProfile(entries), [entries])
+  const byKey = useMemo(() => new Map(profiles.map((p) => [p.key, p])), [profiles])
+  const targets = (suspects.length ? suspects : profiles.filter((p) => p.replays.length >= 1).map((p) => p.key))
+    .map((k) => byKey.get(k))
+    .filter((p): p is ProfileFingerprint => p !== undefined)
+
+  const say = (s: Status) => setLog((l) => [...l, s])
+
+  function addEntries(next: Entry[]) {
+    setEntries((old) => {
+      const seen = new Set(old.map((e) => `${e.source}|${e.profileId ?? e.name}`))
+      return [...old, ...next.filter((e) => !seen.has(`${e.source}|${e.profileId ?? e.name}`))]
+    })
+  }
+
+  async function analyzeProfiles() {
+    if (!ids.length) return
+    setBusy(true)
+    setLog([])
+    setSuspects((s) => [...new Set([...s, ...ids.map(String)])])
+    const seenMatches = new Set(entries.map((e) => e.source))
+    for (const id of ids) {
+      try {
+        say({ kind: 'info', text: `Perfil ${id}: buscando partidas…` })
+        const matches = groupMatches(await fetchMatchRows(id)).filter((m) => m.replays.length > 0)
+        const chosen = matches.slice(0, perProfile)
+        if (!chosen.length) {
+          say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats.` })
+          continue
+        }
+        let ok = 0
+        for (const m of chosen) {
+          const source = `match:${m.id}`
+          if (seenMatches.has(source)) {
+            ok++
+            continue
+          }
+          seenMatches.add(source)
+          try {
+            const replay = await readReplay(await downloadReplay(m.replays[0]!))
+            // Aprende os nomes dos deuses: o aomstats diz o nome, o replay diz o id.
+            const learned: Record<number, string> = {}
+            for (const p of replay.players) {
+              const god = m.players.find((x) => x.profileId === p.profileId)?.god
+              if (god && !/^\d+$/.test(god)) learned[p.civId] = god
+            }
+            setCivNames((c) => ({ ...c, ...learned }))
+            addEntries(fingerprintReplay(replay).map((f) => ({ ...f, source })))
+            if (replay.commands.error) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commands.error}).` })
+            ok++
+          } catch (err) {
+            say({ kind: 'error', text: `Partida ${m.id}: ${describe(err)}` })
+            if (err instanceof BlockedError) break
+          }
+        }
+        say({ kind: 'info', text: `Perfil ${id}: ${ok} de ${chosen.length} replays analisados.` })
+      } catch (err) {
+        say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
+      }
+    }
+    setBusy(false)
+  }
+
+  async function handleFiles(files: FileList | null) {
+    if (!files?.length) return
+    setBusy(true)
+    setLog([])
+    const next: Entry[] = []
+    for (const file of Array.from(files)) {
+      try {
+        const replay = await readReplay(new Uint8Array(await file.arrayBuffer()))
+        const source = `file:${replay.seed ?? ''}:${replay.envelope.ticks}:${replay.map}`
+        next.push(...fingerprintReplay(replay).map((f) => ({ ...f, source })))
+        if (replay.commands.error) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commands.error}).` })
+      } catch (err) {
+        say({ kind: 'error', text: `${file.name}: ${describe(err)}` })
+      }
+    }
+    addEntries(next)
+    say({ kind: 'info', text: `${files.length} arquivo(s) lido(s).` })
+    setBusy(false)
+  }
+
+  function onDrop(e: DragEvent) {
+    e.preventDefault()
+    setDragging(false)
+    void handleFiles(e.dataTransfer.files)
+  }
+
+  function reset() {
+    setEntries([])
+    setSuspects([])
+    setLog([])
+    setPair(null)
+  }
+
+  const pairA = pair && byKey.get(pair[0])
+  const pairB = pair && byKey.get(pair[1])
+
+  return (
+    <>
+      <h1>Smurf Detector</h1>
+      <p>
+        Cruza perfis diferentes e compara os <strong>hábitos</strong> de cada jogador nos replays: quais teclas de
+        grupo de controle ele usa, quanto usa Shift, o ritmo de ações, o tipo de comando que mais dá, como clica. Quanto
+        mais os hábitos baterem, maior a chance de as contas serem da mesma pessoa.
+      </p>
+
+      <section className="notice smurf-caveat">
+        <strong>Uma semelhança é um indício, não uma prova.</strong> O replay não grava as teclas apertadas, só os
+        comandos que chegam ao jogo. Algumas métricas são medidas de verdade (o Ctrl+N e o Shift aparecem no comando),
+        outras são deduzidas a partir de padrões. Jogadores do mesmo nível, que copiam a mesma build, podem parecer
+        parecidos. Use o resultado para investigar, nunca para acusar sozinho.
+      </section>
+
+      <h2>1. Escolha as contas</h2>
+      <p className="muted">
+        Cole os links do aomstats.io das contas suspeitas (uma por linha). O site baixa as últimas partidas de cada uma.
+        Os adversários dessas partidas também entram na análise, como base de comparação.
+      </p>
+      <textarea
+        className="text"
+        rows={3}
+        placeholder={'https://aomstats.io/profile/1077740313\nhttps://aomstats.io/profile/1073767491'}
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+      />
+      <div className="row smurf-controls">
+        <label className="muted">
+          Replays por conta{' '}
+          <select value={perProfile} onChange={(e) => setPerProfile(Number(e.target.value))}>
+            {[3, 5, 8, 12, 20].map((n) => (
+              <option key={n} value={n}>
+                {n}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button className="button" disabled={!ids.length || busy} onClick={() => void analyzeProfiles()}>
+          {busy ? 'Analisando…' : ids.length > 1 ? `Cruzar ${ids.length} contas` : 'Analisar conta'}
+        </button>
+        {entries.length > 0 && (
+          <button className="button secondary" disabled={busy} onClick={reset}>
+            Limpar tudo
+          </button>
+        )}
+      </div>
+
+      <label
+        className={`dropzone${dragging ? ' active' : ''}`}
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDragging(true)
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={onDrop}
+      >
+        <input type="file" accept=".mythrec,.gz" multiple onChange={(e) => void handleFiles(e.target.files)} />
+        {busy ? 'Lendo…' : 'Ou arraste replays (.mythrec / .mythrec.gz). Cada jogador vira um perfil, pelo id da conta.'}
+      </label>
+
+      {log.length > 0 && (
+        <ul className="smurf-log">
+          {log.map((s, i) => (
+            <li key={i} className={s.kind === 'error' ? 'error' : 'muted'}>
+              {s.text}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {profiles.length > 0 && (
+        <>
+          <h2>2. Contas analisadas</h2>
+          <ProfilesTable profiles={profiles} suspects={suspects} civName={civName} />
+
+          {targets.length >= 2 && (
+            <>
+              <h2>3. Quem se parece com quem</h2>
+              <p className="muted">Clique em um par para ver o que bateu e o que não bateu.</p>
+              <Matrix targets={targets} civName={civName} onPick={(a, b) => setPair([a, b])} selected={pair} />
+            </>
+          )}
+
+          <h2>{targets.length >= 2 ? '4' : '3'}. Mais parecidos com cada conta</h2>
+          <p className="muted">
+            Comparação com todos os jogadores já carregados, inclusive os adversários. A linha "ele mesmo" mostra quanto
+            os replays da própria conta se parecem entre si: é a referência do que é "mesma pessoa".
+          </p>
+          <div className="smurf-rankings">
+            {(suspects.length ? targets : targets.slice(0, 6)).map((t) => (
+              <RankingCard key={t.key} target={t} profiles={profiles} civName={civName} onPick={(b) => setPair([t.key, b])} />
+            ))}
+          </div>
+
+          {pairA && pairB && <PairDetail a={pairA} b={pairB} profiles={profiles} civName={civName} />}
+        </>
+      )}
+
+      <WhatIsMeasured />
+    </>
+  )
+}
+
+function describe(err: unknown): string {
+  if (err instanceof BlockedError)
+    return 'o navegador não conseguiu falar com o aomstats.io (CORS ou rede). Baixe os replays e arraste aqui.'
+  return err instanceof Error ? err.message : String(err)
+}
+
+function profileLabel(p: ProfileFingerprint) {
+  return p.name
+}
+
+function ProfilesTable({
+  profiles,
+  suspects,
+  civName,
+}: {
+  profiles: ProfileFingerprint[]
+  suspects: string[]
+  civName: (id: number) => string
+}) {
+  const sorted = [...profiles].sort(
+    (a, b) => Number(suspects.includes(b.key)) - Number(suspects.includes(a.key)) || b.replays.length - a.replays.length,
+  )
+  return (
+    <table className="players">
+      <thead>
+        <tr>
+          <th>Conta</th>
+          <th>Replays</th>
+          <th>Deuses</th>
+          <th>eAPM</th>
+          <th>Ctrl+N/min</th>
+        </tr>
+      </thead>
+      <tbody>
+        {sorted.map((p) => (
+          <tr key={p.key}>
+            <td>
+              {suspects.includes(p.key) && <span className="badge">suspeita</span>}{' '}
+              {p.profileId ? <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a> : p.name}
+            </td>
+            <td>{p.replays.length}</td>
+            <td>
+              {[...p.civs]
+                .sort((a, b) => b[1] - a[1])
+                .map(([id, n]) => `${civName(id)}${n > 1 ? ` ×${n}` : ''}`)
+                .join(', ')}
+            </td>
+            <td>{Math.round(p.features.eapm)}</td>
+            <td>{p.features.cgAssignPerMin.toFixed(1).replace('.', ',')}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}
+
+function scoreClass(s: number) {
+  return s >= STRONG ? 'strong' : s >= MODERATE ? 'moderate' : 'weak'
+}
+
+function Matrix({
+  targets,
+  civName,
+  onPick,
+  selected,
+}: {
+  targets: ProfileFingerprint[]
+  civName: (id: number) => string
+  onPick: (a: string, b: string) => void
+  selected: [string, string] | null
+}) {
+  return (
+    <div className="matrix-wrap">
+      <table className="matrix">
+        <thead>
+          <tr>
+            <th />
+            {targets.map((t) => (
+              <th key={t.key}>{profileLabel(t)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {targets.map((a) => (
+            <tr key={a.key}>
+              <th>{profileLabel(a)}</th>
+              {targets.map((b) => {
+                if (a.key === b.key) return <td key={b.key} className="diag">—</td>
+                const s = compareProfiles(a, b, civName).score
+                const isSel = selected && selected[0] === a.key && selected[1] === b.key
+                return (
+                  <td key={b.key}>
+                    <button className={`cell ${scoreClass(s)}${isSel ? ' selected' : ''}`} onClick={() => onPick(a.key, b.key)}>
+                      {pct(s)}
+                    </button>
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function RankingCard({
+  target,
+  profiles,
+  civName,
+  onPick,
+}: {
+  target: ProfileFingerprint
+  profiles: ProfileFingerprint[]
+  civName: (id: number) => string
+  onPick: (key: string) => void
+}) {
+  const { ranked, selfScore } = rankAgainst(target, profiles, civName)
+  const rows: { key: string; label: string; score: number; self?: boolean }[] = ranked
+    .slice(0, 5)
+    .map((r) => ({ key: r.profile.key, label: `${r.profile.name} (${r.profile.replays.length})`, score: r.score }))
+  if (selfScore !== null) rows.push({ key: target.key, label: 'ele mesmo', score: selfScore, self: true })
+  rows.sort((x, y) => y.score - x.score)
+  return (
+    <article className="card">
+      <h3>
+        {target.name} <span className="muted">· {target.replays.length} replay(s)</span>
+      </h3>
+      {rows.length === 0 && <p className="muted">Ainda não há outros jogadores para comparar.</p>}
+      <ul className="bars">
+        {rows.map((r) => (
+          <li key={r.key + (r.self ? '-self' : '')}>
+            {r.self ? (
+              <span className="bar-label muted">{r.label}</span>
+            ) : (
+              <button className="linklike bar-label" onClick={() => onPick(r.key)}>
+                {r.label}
+              </button>
+            )}
+            <span className="bar">
+              <span className={`fill ${r.self ? 'self' : scoreClass(r.score)}`} style={{ width: pct(r.score) }} />
+            </span>
+            <span className="bar-value">{pct(r.score)}</span>
+          </li>
+        ))}
+      </ul>
+    </article>
+  )
+}
+
+function verdict(c: Comparison, a: ProfileFingerprint, b: ProfileFingerprint, profiles: ProfileFingerprint[], civName: (id: number) => string) {
+  const ra = rankAgainst(a, profiles, civName)
+  const rb = rankAgainst(b, profiles, civName)
+  const topA = ra.ranked[0]?.profile.key === b.key
+  const topB = rb.ranked[0]?.profile.key === a.key
+  const selfRefs = [ra.selfScore, rb.selfScore].filter((x): x is number => x !== null)
+  const selfRef = selfRefs.length ? selfRefs.reduce((x, y) => x + y, 0) / selfRefs.length : null
+  const fewReplays = a.replays.length < 3 || b.replays.length < 3
+  const fewPeople = profiles.length < 6
+
+  let title: string
+  let cls: string
+  if (c.score >= STRONG && (topA || topB)) {
+    title = 'Hábitos muito parecidos'
+    cls = 'strong'
+  } else if (c.score >= MODERATE) {
+    title = 'Hábitos parecidos em parte'
+    cls = 'moderate'
+  } else {
+    title = 'Hábitos diferentes'
+    cls = 'weak'
+  }
+  const notes: string[] = []
+  if (topA && topB) notes.push(`Um é o jogador mais parecido com o outro entre os ${profiles.length} carregados.`)
+  else if (topA) notes.push(`${b.name} é quem mais se parece com ${a.name} entre os ${profiles.length} carregados.`)
+  else if (topB) notes.push(`${a.name} é quem mais se parece com ${b.name} entre os ${profiles.length} carregados.`)
+  if (selfRef !== null)
+    notes.push(
+      `Para comparar: os replays de uma mesma conta se parecem ${pct(selfRef)} entre si${
+        c.score >= selfRef ? ', e este par chega a esse nível.' : '.'
+      }`,
+    )
+  if (fewReplays) notes.push('Poucos replays em pelo menos uma das contas: o resultado é instável. Use 5 ou mais por conta.')
+  if (fewPeople) notes.push('Poucos jogadores carregados para comparar. Com mais contas a base de referência fica melhor.')
+  return { title, cls, notes }
+}
+
+function PairDetail({
+  a,
+  b,
+  profiles,
+  civName,
+}: {
+  a: ProfileFingerprint
+  b: ProfileFingerprint
+  profiles: ProfileFingerprint[]
+  civName: (id: number) => string
+}) {
+  const c = compareProfiles(a, b, civName)
+  const v = verdict(c, a, b, profiles, civName)
+  const groups = [...c.groups].sort((x, y) => (y.similarity ?? -1) - (x.similarity ?? -1))
+  return (
+    <section className="card pair">
+      <h2>
+        {a.name} × {b.name}
+      </h2>
+      <p className={`verdict ${v.cls}`}>
+        <strong>{pct(c.score)}</strong> · {v.title}
+      </p>
+      <ul className="muted">
+        {v.notes.map((n) => (
+          <li key={n}>{n}</li>
+        ))}
+      </ul>
+
+      {groups.map((g) => (
+        <details key={g.id} className="group">
+          <summary>
+            <span className="bar-label">
+              {g.label} <span className={`badge level-${g.level}`}>{LEVEL_LABEL[g.level]}</span>
+            </span>
+            <span className="bar">
+              <span className="fill group-fill" style={{ width: pct(g.similarity) }} />
+            </span>
+            <span className="bar-value">{pct(g.similarity)}</span>
+          </summary>
+          <p className="muted">
+            {g.description} Peso {g.weight}.
+          </p>
+          <table className="players compact">
+            <thead>
+              <tr>
+                <th>Métrica</th>
+                <th>{a.name}</th>
+                <th>{b.name}</th>
+                <th>Bate</th>
+              </tr>
+            </thead>
+            <tbody>
+              {g.components.map((x) => (
+                <tr key={x.label}>
+                  <td>{x.label}</td>
+                  <td>{x.a}</td>
+                  <td>{x.b}</td>
+                  <td>{pct(x.similarity)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      ))}
+    </section>
+  )
+}
+
+function WhatIsMeasured() {
+  return (
+    <section className="card measured">
+      <h2>Como funciona</h2>
+      <p>
+        Para cada jogador de cada replay o site extrai uma "impressão digital" de hábitos e junta os replays da mesma
+        conta. Dois perfis são comparados grupo a grupo; cada grupo vira uma nota de 0% a 100% e a nota final é a média
+        ponderada.
+      </p>
+      <ul>
+        {GROUP_SPECS.map((g) => (
+          <li key={g.id}>
+            <strong>{g.label}</strong> <span className={`badge level-${g.level}`}>{LEVEL_LABEL[g.level]}</span> (peso{' '}
+            {g.weight}): {g.description}
+          </li>
+        ))}
+        <li>
+          <strong>Deuses escolhidos</strong> <span className="badge level-cabeçalho">cabeçalho</span> (peso 1): deuses
+          maiores jogados. Muitos jogadores usam os deuses do momento, então pesa pouco.
+        </li>
+      </ul>
+      <h3>Como ler o resultado</h3>
+      <p>
+        Nos replays de teste, partidas diferentes do mesmo jogador ficaram entre 63% e 74% parecidas, e jogadores
+        diferentes entre 32% e 51%. Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par
+        também é o mais parecido um do outro) e de "parecido em parte" a partir de {pct(MODERATE)}. Esses limiares são
+        provisórios: foram calibrados com poucos replays e vão mudar com mais dados.
+      </p>
+      <h3>O que o replay não mostra</h3>
+      <p>
+        Teclas remapeadas, movimento de câmera, cliques que não viram comando e a tecla usada para selecionar um grupo
+        não ficam no replay. O "uso dos grupos" é deduzido de ordens dadas exatamente às unidades de um grupo salvo.
+      </p>
+    </section>
+  )
+}

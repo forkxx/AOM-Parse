@@ -3,6 +3,7 @@ import { Home } from './pages/Home'
 import { Analyze } from './pages/Analyze'
 import { Profile } from './pages/Profile'
 import { Docs } from './pages/Docs'
+import { SmurfDetector } from './pages/SmurfDetector'
 import { InstallButton } from './InstallButton'
 
 // Roteamento por hash: funciona em qualquer hospedagem estática sem configurar fallback.
@@ -10,6 +11,7 @@ const routes = {
   '': { label: 'Início', Page: Home },
   analisar: { label: 'Analisar replay', Page: Analyze },
   perfil: { label: 'Perfil AOM Stats', Page: Profile },
+  'smurf-detector': { label: 'SMURF DETECTOR', Page: SmurfDetector },
   docs: { label: 'Documentação', Page: Docs },
 } as const
 
