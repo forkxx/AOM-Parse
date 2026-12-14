@@ -48,6 +48,15 @@ const MIX_EXCLUDED = new Set([16, 35, 37])
 /** Grupos de controle: teclas 1..9 e 0. Índice 0..8 = teclas 1..9, índice 9 = tecla 0. */
 export const CONTROL_GROUP_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'] as const
 
+/** Rótulos dos pares de comandos seguidos. */
+export const BIGRAM_LABELS = MIX_CATEGORIES.flatMap((a) => MIX_CATEGORIES.map((b) => `${a} → ${b}`))
+
+/** Rótulos de cgRoleKeys. */
+export const ROLE_KEY_LABELS = [
+  ...CONTROL_GROUP_KEYS.map((k) => `${k}: 1 entidade`),
+  ...CONTROL_GROUP_KEYS.map((k) => `${k}: várias`),
+]
+
 /** Faixas de intervalo entre ações (segundos). A primeira é "mesmo tick". */
 export const INTERVAL_BINS = ['mesmo tick', '≤0,25s', '≤0,5s', '≤1s', '≤2s', '≤4s', '≤8s', '>8s'] as const
 const INTERVAL_LIMITS = [0, 0.25, 0.5, 1, 2, 4, 8, Infinity]
@@ -57,6 +66,15 @@ export const APM_CURVE_MINUTES = 15
 export interface Features {
   /** Ctrl+N: distribuição das teclas usadas para criar/alterar grupos. Direto. */
   cgAssignKeys: number[] | null
+  /**
+   * Ctrl+N por tecla e tamanho: índices 0..9 = grupo com 1 entidade (quase sempre uma construção ou herói),
+   * 10..19 = grupo com várias (exército, aldeões). Direto.
+   */
+  cgRoleKeys: number[] | null
+  /** Ctrl+N nos primeiros 5 minutos, por tecla: a rotina de abertura. Direto. null fora de trechos iniciais. */
+  cgOpeningKeys: number[] | null
+  /** Segundo do primeiro Ctrl+N. Direto. */
+  cgFirstSec: number | null
   /** Ctrl+N por minuto. Direto. */
   cgAssignPerMin: number
   /** Comandos dados a unidades/construções que formam um grupo salvo, por tecla. Inferido. */
@@ -64,6 +82,8 @@ export interface Features {
   /** Fração dos comandos (mover/treinar/pesquisar) dados a um grupo salvo. Inferido. */
   cgCommandFrac: number | null
   mix: number[]
+  /** Pares de comandos seguidos (categoria → categoria), em 13×13. Direto. */
+  bigrams: number[] | null
   eapm: number
   /** eAPM por minuto (minutos 0..14), só o formato. */
   apmCurve: number[]
@@ -87,7 +107,7 @@ export interface Features {
   /** Pontos de encontro por construção. Direto. */
   rallyPerBuild: number | null
   /** Ações no primeiro minuto. Direto. */
-  firstMinuteActions: number
+  firstMinuteActions: number | null
   /** Segundo da primeira pesquisa (quase sempre o avanço de era). Direto, mas depende do deus. */
   firstResearchSec: number | null
 }
@@ -134,16 +154,32 @@ const sameSet = (a: number[], b: number[]) => {
   return b.every((x) => s.has(x))
 }
 
-/** Extrai a impressão digital de um jogador (id 1..12) a partir dos comandos do replay. */
-export function fingerprintPlayer(ctx: ReplayContext, log: CommandLog, playerId: number): ReplayFingerprint | null {
+export interface TickWindow {
+  from: number
+  to: number
+}
+
+/**
+ * Extrai a impressão digital de um jogador (id 1..12) a partir dos comandos do replay. `window` limita as estatísticas
+ * a um trecho da partida (em ticks); os grupos de controle continuam sendo acompanhados desde o início.
+ */
+export function fingerprintPlayer(
+  ctx: ReplayContext,
+  log: CommandLog,
+  playerId: number,
+  window?: TickWindow,
+): ReplayFingerprint | null {
   const player = ctx.players.find((p) => p.id === playerId)
   if (!player) return null
   const cmds = log.commands.filter((c) => c.player === playerId)
   if (cmds.length === 0) return null
+  const inWindow = (c: GameCommand) => !window || (c.tick >= window.from && c.tick < window.to)
 
   const lastTick = cmds[cmds.length - 1]!.tick
-  const minutes = Math.max(1, lastTick / TICKS_PER_SECOND / 60)
-  const actions = cmds.filter((c) => c.eapm && !MIX_EXCLUDED.has(c.type))
+  const startTick = window ? window.from : 0
+  const endTick = window ? Math.min(window.to, lastTick) : lastTick
+  const minutes = Math.max(1, (endTick - startTick) / TICKS_PER_SECOND / 60)
+  const actions = cmds.filter((c) => inWindow(c) && c.eapm && !MIX_EXCLUDED.has(c.type))
 
   // Grupos de controle: um "Ctrl+N" = todos os eventos do mesmo grupo no mesmo tick.
   const groups = new Map<number, Set<number>>()
@@ -151,11 +187,17 @@ export function fingerprintPlayer(ctx: ReplayContext, log: CommandLog, playerId:
   const useKeys = new Array(10).fill(0)
   let assignEvents = 0
   let lastAssign = ''
+  const assignSizes: { key: number; size: number }[] = []
+  const openingKeys = new Array(10).fill(0)
+  let firstAssign: number | null = null
+  const OPENING_TICKS = 5 * 60 * TICKS_PER_SECOND
   let groupable = 0
   let viaGroup = 0
 
   // Ritmo e hábitos.
   const mix = new Array(MIX_CATEGORIES.length).fill(0)
+  const bigrams = new Array(MIX_CATEGORIES.length ** 2).fill(0)
+  let prevCat = -1
   const curve = new Array(APM_CURVE_MINUTES).fill(0)
   const intervals = new Array(INTERVAL_BINS.length).fill(0)
   let prevTick = -1
@@ -186,24 +228,31 @@ export function fingerprintPlayer(ctx: ReplayContext, log: CommandLog, playerId:
       for (const u of c.units) add ? set.add(u) : set.delete(u)
       groups.set(key, set)
       const id = `${c.tick}:${key}`
-      if (add && id !== lastAssign) {
+      if (add && id !== lastAssign && inWindow(c)) {
         assignEvents++
         assignKeys[key]++
         lastAssign = id
+        assignSizes.push({ key, size: 0 })
+        if (c.tick < OPENING_TICKS) openingKeys[key]++
+        if (firstAssign === null) firstAssign = c.tick / TICKS_PER_SECOND
       }
+      if (add && id === lastAssign) assignSizes[assignSizes.length - 1]!.size += c.units.length
       continue
     }
-    if (MIX_EXCLUDED.has(c.type)) continue
+    if (MIX_EXCLUDED.has(c.type) || !inWindow(c)) continue
 
-    mix[MIX_INDEX[c.type] ?? MIX_CATEGORIES.length - 1]++
+    const cat = MIX_INDEX[c.type] ?? MIX_CATEGORIES.length - 1
+    mix[cat]++
+    if (prevCat >= 0) bigrams[prevCat * MIX_CATEGORIES.length + cat]++
+    prevCat = cat
 
     if (c.eapm) {
-      const minute = Math.floor(c.tick / TICKS_PER_SECOND / 60)
+      const minute = Math.floor((c.tick - startTick) / TICKS_PER_SECOND / 60)
       if (minute < APM_CURVE_MINUTES) curve[minute]++
       if (c.tick < 60 * TICKS_PER_SECOND) firstMinute++
       if (prevTick >= 0) {
         const dt = (c.tick - prevTick) / TICKS_PER_SECOND
-        intervals[INTERVAL_LIMITS.findIndex((lim, j) => (j === 0 ? dt === 0 : dt <= lim))]++
+        intervals[INTERVAL_LIMITS.findIndex((lim, j) => (j === 0 ? dt === 0 : dt <= lim + 1e-9))]++
       }
       prevTick = c.tick
     }
@@ -211,12 +260,23 @@ export function fingerprintPlayer(ctx: ReplayContext, log: CommandLog, playerId:
     // Comando dado a um grupo salvo (inferido): mesmas unidades de algum grupo, ou a construção de um grupo.
     if ((c.type === 0 || c.type === 1 || c.type === 2) && c.units.length > 0) {
       groupable++
+      // Unidades mortas continuam no grupo salvo, então a comparação exata falharia com o tempo. Usa a maior
+      // sobreposição (Jaccard) acima de 0,6.
+      let bestKey = -1
+      let best = 0.6
       for (const [key, set] of groups) {
-        if (set.size > 0 && sameSet(c.units, [...set])) {
-          viaGroup++
-          useKeys[key]++
-          break
+        if (set.size === 0) continue
+        let inter = 0
+        for (const u of c.units) if (set.has(u)) inter++
+        const jac = inter / (set.size + c.units.length - inter)
+        if (jac >= best) {
+          best = jac
+          bestKey = key
         }
+      }
+      if (bestKey >= 0) {
+        viaGroup++
+        useKeys[bestKey]++
       }
     }
 
@@ -268,10 +328,19 @@ export function fingerprintPlayer(ctx: ReplayContext, log: CommandLog, playerId:
     commandCount: actions.length,
     features: {
       cgAssignKeys: normalize(assignKeys),
+      cgRoleKeys: normalize(
+        assignSizes.reduce((acc, e) => {
+          acc[e.key + (e.size > 1 ? 10 : 0)]++
+          return acc
+        }, new Array(20).fill(0)),
+      ),
+      cgOpeningKeys: startTick === 0 ? normalize(openingKeys) : null,
+      cgFirstSec: startTick === 0 ? firstAssign : null,
       cgAssignPerMin: assignEvents / minutes,
       cgUseKeys: normalize(useKeys),
       cgCommandFrac: ratio(viaGroup, groupable),
       mix: normalize(mix) ?? mix,
+      bigrams: normalize(bigrams),
       eapm: actions.length / minutes,
       apmCurve: curve.slice(0, curveMinutes),
       intervals: normalize(intervals) ?? intervals,
@@ -285,8 +354,9 @@ export function fingerprintPlayer(ctx: ReplayContext, log: CommandLog, playerId:
       groundFrac: ratio(ground, tasks),
       repeatFrac: ratio(repeats, tasks),
       rallyPerBuild: ratio(rallies, builds),
-      firstMinuteActions: firstMinute,
-      firstResearchSec: firstResearch,
+      // A abertura só faz sentido quando o trecho começa no início da partida.
+      firstMinuteActions: startTick === 0 ? firstMinute : null,
+      firstResearchSec: startTick === 0 ? firstResearch : null,
     },
   }
 }
@@ -305,12 +375,25 @@ export interface ProfileFingerprint {
   features: Features
 }
 
-function avgDist(xs: (number[] | null)[]): number[] | null {
-  const present = xs.filter((x): x is number[] => x !== null)
-  if (!present.length) return null
-  const len = Math.max(...present.map((x) => x.length))
+/**
+ * Peso de cada replay no perfil: partidas longas mostram mais hábitos, mas cada uma vale no máximo 20 minutos para
+ * não dominar as outras; partidas de menos de 3 minutos (desistência cedo, queda) valem pouco.
+ */
+export function replayWeight(minutes: number): number {
+  return minutes < 3 ? 0.2 : Math.min(minutes, 20)
+}
+
+function avgDist(xs: (number[] | null)[], ws: number[]): number[] | null {
+  let total = 0
+  let len = 0
+  xs.forEach((x, i) => {
+    if (!x) return
+    total += ws[i]!
+    len = Math.max(len, x.length)
+  })
+  if (!total) return null
   const out = new Array(len).fill(0)
-  for (const x of present) x.forEach((v, i) => (out[i] += v / present.length))
+  xs.forEach((x, i) => x?.forEach((v, j) => (out[j] += (v * ws[i]!) / total)))
   return out
 }
 
@@ -324,10 +407,20 @@ function avgCurve(xs: number[][]): number[] {
   return out
 }
 
-const avgScalar = (xs: (number | null)[]) => mean(xs.filter((x): x is number => x !== null))
+function avgScalar(xs: (number | null)[], ws: number[]): number | null {
+  let total = 0
+  let sum = 0
+  xs.forEach((x, i) => {
+    if (x === null) return
+    total += ws[i]!
+    sum += x * ws[i]!
+  })
+  return total ? sum / total : null
+}
 
 export function aggregateFingerprints(key: string, replays: ReplayFingerprint[]): ProfileFingerprint {
   const f = replays.map((r) => r.features)
+  const ws = replays.map((r) => replayWeight(r.minutes))
   const civs = new Map<number, number>()
   for (const r of replays) civs.set(r.civId, (civs.get(r.civId) ?? 0) + 1)
   const last = replays[replays.length - 1]
@@ -338,26 +431,30 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
     replays,
     civs,
     features: {
-      cgAssignKeys: avgDist(f.map((x) => x.cgAssignKeys)),
-      cgAssignPerMin: avgScalar(f.map((x) => x.cgAssignPerMin)) ?? 0,
-      cgUseKeys: avgDist(f.map((x) => x.cgUseKeys)),
-      cgCommandFrac: avgScalar(f.map((x) => x.cgCommandFrac)),
-      mix: avgDist(f.map((x) => x.mix)) ?? [],
-      eapm: avgScalar(f.map((x) => x.eapm)) ?? 0,
+      cgAssignKeys: avgDist(f.map((x) => x.cgAssignKeys), ws),
+      cgRoleKeys: avgDist(f.map((x) => x.cgRoleKeys), ws),
+      cgOpeningKeys: avgDist(f.map((x) => x.cgOpeningKeys), ws),
+      cgFirstSec: avgScalar(f.map((x) => x.cgFirstSec), ws),
+      cgAssignPerMin: avgScalar(f.map((x) => x.cgAssignPerMin), ws) ?? 0,
+      cgUseKeys: avgDist(f.map((x) => x.cgUseKeys), ws),
+      cgCommandFrac: avgScalar(f.map((x) => x.cgCommandFrac), ws),
+      mix: avgDist(f.map((x) => x.mix), ws) ?? [],
+      bigrams: avgDist(f.map((x) => x.bigrams), ws),
+      eapm: avgScalar(f.map((x) => x.eapm), ws) ?? 0,
       apmCurve: avgCurve(f.map((x) => x.apmCurve)),
-      intervals: avgDist(f.map((x) => x.intervals)) ?? [],
-      shiftTask: avgScalar(f.map((x) => x.shiftTask)),
-      shiftBuild: avgScalar(f.map((x) => x.shiftBuild)),
-      trainBurst: avgScalar(f.map((x) => x.trainBurst)),
-      autoqueuePerMin: avgScalar(f.map((x) => x.autoqueuePerMin)) ?? 0,
-      prequeuePerMin: avgScalar(f.map((x) => x.prequeuePerMin)) ?? 0,
-      unitsPerTask: avgScalar(f.map((x) => x.unitsPerTask)),
-      singleUnitFrac: avgScalar(f.map((x) => x.singleUnitFrac)),
-      groundFrac: avgScalar(f.map((x) => x.groundFrac)),
-      repeatFrac: avgScalar(f.map((x) => x.repeatFrac)),
-      rallyPerBuild: avgScalar(f.map((x) => x.rallyPerBuild)),
-      firstMinuteActions: avgScalar(f.map((x) => x.firstMinuteActions)) ?? 0,
-      firstResearchSec: avgScalar(f.map((x) => x.firstResearchSec)),
+      intervals: avgDist(f.map((x) => x.intervals), ws) ?? [],
+      shiftTask: avgScalar(f.map((x) => x.shiftTask), ws),
+      shiftBuild: avgScalar(f.map((x) => x.shiftBuild), ws),
+      trainBurst: avgScalar(f.map((x) => x.trainBurst), ws),
+      autoqueuePerMin: avgScalar(f.map((x) => x.autoqueuePerMin), ws) ?? 0,
+      prequeuePerMin: avgScalar(f.map((x) => x.prequeuePerMin), ws) ?? 0,
+      unitsPerTask: avgScalar(f.map((x) => x.unitsPerTask), ws),
+      singleUnitFrac: avgScalar(f.map((x) => x.singleUnitFrac), ws),
+      groundFrac: avgScalar(f.map((x) => x.groundFrac), ws),
+      repeatFrac: avgScalar(f.map((x) => x.repeatFrac), ws),
+      rallyPerBuild: avgScalar(f.map((x) => x.rallyPerBuild), ws),
+      firstMinuteActions: avgScalar(f.map((x) => x.firstMinuteActions), ws),
+      firstResearchSec: avgScalar(f.map((x) => x.firstResearchSec), ws),
     },
   }
 }
@@ -390,6 +487,21 @@ export function distSimilarity(p: number[], q: number[]): number {
   return 1 - Math.sqrt(Math.max(0, Math.min(1, js)))
 }
 
+/** Cosseno entre dois vetores (usado para as teclas de grupo, como no identificador de hotkeys do SC2). */
+export function cosineSimilarity(p: number[], q: number[]): number {
+  let dot = 0
+  let na = 0
+  let nb = 0
+  for (let i = 0; i < Math.max(p.length, q.length); i++) {
+    const a = p[i] ?? 0
+    const b = q[i] ?? 0
+    dot += a * b
+    na += a * a
+    nb += b * b
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0
+}
+
 /** Similaridade do formato de duas curvas, só nos minutos que as duas têm. */
 function curveSimilarity(a: number[], b: number[]): number | null {
   const len = Math.min(a.length, b.length)
@@ -403,6 +515,8 @@ const scalarSimilarity = (a: number, b: number, scale: number) => Math.exp(-Math
 
 export interface ComponentResult {
   label: string
+  /** Peso dentro do grupo. 0 = só informativo, não entra na nota. */
+  weight: number
   a: string
   b: string
   /** 0..1, ou null quando um dos lados não tem dado. */
@@ -441,10 +555,20 @@ function topKeys(dist: number[] | null, labels: readonly string[], n = 3): strin
 
 type Spec = {
   label: string
-  compute: (a: Features, b: Features) => ComponentResult
+  weight?: number
+  compute: (a: Features, b: Features) => Omit<ComponentResult, 'weight'>
 }
 
-function dist(label: string, get: (f: Features) => number[] | null, labels: readonly string[]): Spec {
+/** Mostra a métrica, mas com outro peso (0 = não entra na nota). */
+const weighted = (weight: number, spec: Spec): Spec => ({ ...spec, weight })
+
+function dist(
+  label: string,
+  get: (f: Features) => number[] | null,
+  labels: readonly string[],
+  missingIsDifferent = true,
+  metric: (p: number[], q: number[]) => number = distSimilarity,
+): Spec {
   return {
     label,
     compute: (a, b) => {
@@ -454,7 +578,9 @@ function dist(label: string, get: (f: Features) => number[] | null, labels: read
         label,
         a: topKeys(da, labels),
         b: topKeys(db, labels),
-        similarity: da && db ? distSimilarity(da, db) : null,
+        // Um lado sem dado nenhum (ex.: nunca usa grupos) e o outro com dado é uma diferença real, não ausência de
+        // informação. Os dois sem dado não dizem nada.
+        similarity: da && db ? metric(da, db) : (da || db) && missingIsDifferent ? 0 : null,
       }
     },
   }
@@ -500,9 +626,12 @@ export const GROUP_SPECS: GroupSpec[] = [
     level: 'direto',
     weight: 3,
     description:
-      'Quais teclas o jogador usa para criar grupos (Ctrl+N) e com que frequência. O replay grava cada Ctrl+N, então isto é medido de verdade.',
+      'Quais teclas o jogador usa para criar grupos (Ctrl+N), o que vai em cada uma, a rotina dos primeiros minutos e a frequência. O replay grava cada Ctrl+N, então isto é medido de verdade. Na pesquisa, é o sinal que mais identifica um jogador.',
     specs: [
-      dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS),
+      dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity),
+      dist('Tecla × o que vai no grupo', (f) => f.cgRoleKeys, ROLE_KEY_LABELS, true, cosineSimilarity),
+      weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, cosineSimilarity)),
+      weighted(0.5, scalar('Primeiro Ctrl+N (s)', (f) => f.cgFirstSec, 0.5, (x) => num(x, 0), log1p)),
       scalar('Ctrl+N por minuto', (f) => f.cgAssignPerMin, 0.5, (x) => num(x), log1p),
     ],
   },
@@ -512,9 +641,9 @@ export const GROUP_SPECS: GroupSpec[] = [
     level: 'inferido',
     weight: 2,
     description:
-      'Ordens dadas exatamente às unidades ou construções de um grupo salvo, como se o jogador tivesse apertado a tecla do grupo antes. A tecla em si não fica no replay; é deduzida.',
+      'Ordens dadas às unidades ou construções de um grupo salvo (pelo menos 60% em comum), como se o jogador tivesse apertado a tecla do grupo antes. A tecla em si não fica no replay; é deduzida.',
     specs: [
-      dist('Grupo que recebe as ordens', (f) => f.cgUseKeys, CONTROL_GROUP_KEYS),
+      dist('Grupo que recebe as ordens', (f) => f.cgUseKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity),
       scalar('Ordens dadas via grupo', (f) => f.cgCommandFrac, 0.15, pct),
     ],
   },
@@ -525,7 +654,10 @@ export const GROUP_SPECS: GroupSpec[] = [
     // Quase todo mundo tem um mix parecido (muito mover/coletar), então discrimina pouco.
     weight: 1,
     description: 'Proporção de cada tipo de comando (mover, treinar, construir, pesquisar, ponto de encontro, poderes...).',
-    specs: [dist('Tipos de comando mais usados', (f) => f.mix, MIX_CATEGORIES)],
+    specs: [
+      dist('Tipos de comando mais usados', (f) => f.mix, MIX_CATEGORIES),
+      dist('Sequências de dois comandos', (f) => f.bigrams, BIGRAM_LABELS),
+    ],
   },
   {
     id: 'ritmo',
@@ -538,6 +670,8 @@ export const GROUP_SPECS: GroupSpec[] = [
       scalar('eAPM médio', (f) => f.eapm, 0.25, (x) => num(x, 0), Math.log),
       {
         label: 'Formato da curva de APM',
+        // Depende muito do andamento de cada partida (lutas, avanço de era).
+        weight: 0.5,
         compute: (a, b) => ({
           label: 'Formato da curva de APM',
           a: `${a.apmCurve.length} min`,
@@ -545,14 +679,16 @@ export const GROUP_SPECS: GroupSpec[] = [
           similarity: curveSimilarity(a.apmCurve, b.apmCurve),
         }),
       },
-      dist('Intervalo entre ações', (f) => f.intervals, INTERVAL_BINS),
+      // O ritmo fino entre ações é o mais próximo de "keystroke dynamics" que o replay permite.
+      weighted(2, dist('Intervalo entre ações', (f) => f.intervals, INTERVAL_BINS)),
     ],
   },
   {
     id: 'filas',
     label: 'Shift e filas',
     level: 'direto',
-    weight: 2,
+    // Separou pouco nos testes (diferença média de 0,06 entre mesma pessoa e pessoas diferentes).
+    weight: 1,
     description:
       'Uso de Shift para enfileirar ordens e construções (o replay grava o Shift no próprio comando), treino em rajada, fila automática e pré-fila de tecnologias.',
     specs: [
@@ -571,9 +707,11 @@ export const GROUP_SPECS: GroupSpec[] = [
     description:
       'Tamanho das seleções que recebem ordens, clique no chão vs. em alvo, repetição de ordens para a mesma seleção ("spam de clique", inferido) e pontos de encontro por construção.',
     specs: [
-      scalar('Unidades por ordem (média log)', (f) => f.unitsPerTask, 0.5, (x) => (x === null ? '—' : num(2 ** x))),
-      scalar('Ordens para 1 unidade', (f) => f.singleUnitFrac, 0.1, pct),
-      scalar('Clique no chão', (f) => f.groundFrac, 0.1, pct),
+      // Tamanho do exército e quantidade de lutas mudam estas três de partida para partida; nos testes elas
+      // separaram pior do que o acaso. Aparecem na tela, mas não entram na nota.
+      weighted(0, scalar('Unidades por ordem', (f) => f.unitsPerTask, 0.5, (x) => (x === null ? '—' : num(2 ** x)))),
+      weighted(0, scalar('Ordens para 1 unidade', (f) => f.singleUnitFrac, 0.1, pct)),
+      weighted(0, scalar('Clique no chão', (f) => f.groundFrac, 0.1, pct)),
       scalar('Ordem repetida em até 2s', (f) => f.repeatFrac, 0.08, pct),
       scalar('Pontos de encontro por construção', (f) => f.rallyPerBuild, 0.5, (x) => num(x), log1p),
     ],
@@ -597,17 +735,27 @@ const CIV_WEIGHT = 1
 
 export type CivNamer = (civId: number) => string
 
-export function compareProfiles(a: ProfileFingerprint, b: ProfileFingerprint, civName: CivNamer = (id) => `#${id}`): Comparison {
+export function compareProfiles(
+  a: ProfileFingerprint,
+  b: ProfileFingerprint,
+  civName: CivNamer = (id) => `#${id}`,
+): Comparison {
   const groups: GroupResult[] = GROUP_SPECS.map((g) => {
-    const components = g.specs.map((s) => s.compute(a.features, b.features))
-    const sims = components.map((c) => c.similarity).filter((s): s is number => s !== null)
+    const components = g.specs.map((s) => ({ ...s.compute(a.features, b.features), weight: s.weight ?? 1 }))
+    let wsum = 0
+    let total = 0
+    for (const c of components) {
+      if (c.similarity === null || c.weight === 0) continue
+      wsum += c.weight
+      total += c.weight * c.similarity
+    }
     return {
       id: g.id,
       label: g.label,
       level: g.level,
       weight: g.weight,
       description: g.description,
-      similarity: mean(sims),
+      similarity: wsum ? total / wsum : null,
       components,
     }
   })
@@ -627,7 +775,7 @@ export function compareProfiles(a: ProfileFingerprint, b: ProfileFingerprint, ci
     description: 'Deuses maiores jogados. Muitos jogadores usam os mesmos deuses do momento, então pesa pouco.',
     similarity: distSimilarity(ca.dist, cb.dist),
     components: [
-      { label: 'Deuses', a: topKeys(ca.dist, civLabels), b: topKeys(cb.dist, civLabels), similarity: distSimilarity(ca.dist, cb.dist) },
+      { label: 'Deuses', weight: 1, a: topKeys(ca.dist, civLabels), b: topKeys(cb.dist, civLabels), similarity: distSimilarity(ca.dist, cb.dist) },
     ],
   })
 

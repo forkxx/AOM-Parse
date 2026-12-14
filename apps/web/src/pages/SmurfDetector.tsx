@@ -2,6 +2,10 @@ import { useMemo, useState, type DragEvent } from 'react'
 import {
   GROUP_SPECS,
   KNOWN_CIVS,
+  accountSignals,
+  comparePairHistory,
+  type AccountSignals,
+  type HistoryMatch,
   compareProfiles,
   fingerprintReplay,
   groupByProfile,
@@ -29,8 +33,8 @@ const LEVEL_LABEL: Record<Level, string> = {
 const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
 
 /** Limiares provisórios, calibrados nos replays de teste (veja o texto "Como ler o resultado"). */
-const STRONG = 0.62
-const MODERATE = 0.54
+const STRONG = 0.65
+const MODERATE = 0.56
 
 export function SmurfDetector() {
   const [inputs, setInputs] = useState<string[]>(['', ''])
@@ -38,6 +42,8 @@ export function SmurfDetector() {
   const [entries, setEntries] = useState<Entry[]>([])
   const [suspects, setSuspects] = useState<string[]>([])
   const [civNames, setCivNames] = useState<Record<number, string>>({})
+  /** Histórico do aomstats de cada conta buscada (por profileId). */
+  const [histories, setHistories] = useState<Record<string, HistoryMatch[]>>({})
   const [log, setLog] = useState<Status[]>([])
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -81,7 +87,18 @@ export function SmurfDetector() {
     for (const id of ids) {
       try {
         say({ kind: 'info', text: `Perfil ${id}: buscando partidas…` })
-        const matches = groupMatches(await fetchMatchRows(id)).filter((m) => m.replays.length > 0)
+        const all = groupMatches(await fetchMatchRows(id))
+        setHistories((h) => ({
+          ...h,
+          [String(id)]: all.map((m) => ({
+            matchId: m.id,
+            start: m.start,
+            duration: m.duration,
+            win: m.players.find((p) => p.profileId === id)?.win ?? null,
+            players: m.players.map((p) => p.profileId),
+          })),
+        }))
+        const matches = all.filter((m) => m.replays.length > 0)
         const chosen = matches.slice(0, perProfile)
         if (!chosen.length) {
           say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats.` })
@@ -148,6 +165,7 @@ export function SmurfDetector() {
 
   function reset() {
     setEntries([])
+    setHistories({})
     setSuspects([])
     setLog([])
     setPair(null)
@@ -256,7 +274,7 @@ export function SmurfDetector() {
       {profiles.length > 0 && (
         <>
           <h2>2. Contas analisadas</h2>
-          <ProfilesTable profiles={profiles} suspects={suspects} civName={civName} />
+          <ProfilesTable profiles={profiles} suspects={suspects} civName={civName} histories={histories} />
 
           {targets.length >= 2 && (
             <>
@@ -277,7 +295,9 @@ export function SmurfDetector() {
             ))}
           </div>
 
-          {pairA && pairB && <PairDetail a={pairA} b={pairB} profiles={profiles} civName={civName} />}
+          {pairA && pairB && (
+            <PairDetail a={pairA} b={pairB} profiles={profiles} civName={civName} histories={histories} />
+          )}
         </>
       )}
 
@@ -308,11 +328,14 @@ function ProfilesTable({
   profiles,
   suspects,
   civName,
+  histories,
 }: {
   profiles: ProfileFingerprint[]
   suspects: string[]
   civName: (id: number) => string
+  histories: Record<string, HistoryMatch[]>
 }) {
+  const hasHistory = Object.keys(histories).length > 0
   const sorted = [...profiles].sort(
     (a, b) => Number(suspects.includes(b.key)) - Number(suspects.includes(a.key)) || b.replays.length - a.replays.length,
   )
@@ -325,6 +348,7 @@ function ProfilesTable({
           <th>Deuses</th>
           <th>eAPM</th>
           <th>Ctrl+N/min</th>
+          {hasHistory && <th title="Partidas de até 6 min perdidas, no histórico do aomstats">Derrotas curtas</th>}
         </tr>
       </thead>
       <tbody>
@@ -343,10 +367,24 @@ function ProfilesTable({
             </td>
             <td>{Math.round(p.features.eapm)}</td>
             <td>{p.features.cgAssignPerMin.toFixed(1).replace('.', ',')}</td>
+            {hasHistory && <td>{shortLosses(histories[p.key])}</td>}
           </tr>
         ))}
       </tbody>
     </table>
+  )
+}
+
+function shortLosses(matches: HistoryMatch[] | undefined) {
+  if (!matches) return ''
+  const s = accountSignals(matches)
+  if (s.shortLossFrac === null) return '—'
+  const flag = s.shortLossFrac > 0.2 && (s.longWinRate ?? 0) > 0.6
+  return (
+    <span title={`Vitórias em partidas longas: ${pct(s.longWinRate)}`} className={flag ? 'error' : undefined}>
+      {pct(s.shortLossFrac)}
+      {flag && ' ⚠'}
+    </span>
   )
 }
 
@@ -486,11 +524,13 @@ function PairDetail({
   b,
   profiles,
   civName,
+  histories,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
   profiles: ProfileFingerprint[]
   civName: (id: number) => string
+  histories: Record<string, HistoryMatch[]>
 }) {
   const c = compareProfiles(a, b, civName)
   const v = verdict(c, a, b, profiles, civName)
@@ -534,8 +574,11 @@ function PairDetail({
             </thead>
             <tbody>
               {g.components.map((x) => (
-                <tr key={x.label}>
-                  <td>{x.label}</td>
+                <tr key={x.label} className={x.weight === 0 ? 'muted' : undefined}>
+                  <td>
+                    {x.label}
+                    {x.weight === 0 && ' (só informativo, não entra na nota)'}
+                  </td>
                   <td>{x.a}</td>
                   <td>{x.b}</td>
                   <td>{pct(x.similarity)}</td>
@@ -545,7 +588,67 @@ function PairDetail({
           </table>
         </details>
       ))}
+
+      <HistoryEvidence a={a} b={b} histories={histories} />
     </section>
+  )
+}
+
+const fmtDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+
+/** Indícios do histórico do aomstats: não entram na nota, porque vêm de outra fonte e têm outro peso. */
+function HistoryEvidence({
+  a,
+  b,
+  histories,
+}: {
+  a: ProfileFingerprint
+  b: ProfileFingerprint
+  histories: Record<string, HistoryMatch[]>
+}) {
+  const ha = histories[a.key]
+  const hb = histories[b.key]
+  if (!ha || !hb || a.profileId == null || b.profileId == null) {
+    return (
+      <p className="muted history">
+        Busque as duas contas pelo link do aomstats para ver também os indícios do histórico de partidas (horários e
+        partidas simultâneas).
+      </p>
+    )
+  }
+  const sa: AccountSignals = accountSignals(ha)
+  const sb: AccountSignals = accountSignals(hb)
+  const r = comparePairHistory({ profileId: a.profileId, matches: ha, signals: sa }, { profileId: b.profileId, matches: hb, signals: sb })
+  return (
+    <div className="history">
+      <h3>Histórico de partidas (aomstats)</h3>
+      <p className="muted">Estes indícios não entram na nota acima; servem para confirmar ou descartar.</p>
+      <ul>
+        <li>
+          {r.overlapping.length > 0 ? (
+            <>
+              <strong className="error">{r.overlapping.length} partida(s) ao mesmo tempo.</strong> Exemplo:{' '}
+              {fmtDate.format(new Date(r.overlapping[0]![0].start * 1000))}. Uma pessoa não joga duas partidas de uma vez,
+              então isso pesa contra serem a mesma pessoa (a não ser que a conta seja compartilhada).
+            </>
+          ) : (
+            <>Nenhuma partida simultânea entre as {ha.length} e {hb.length} partidas listadas. É o esperado se forem a mesma pessoa, mas acontece também por acaso.</>
+          )}
+        </li>
+        {r.together.length > 0 && (
+          <li>
+            As duas contas estiveram na mesma partida {r.together.length} vez(es). Smurfs às vezes jogam contra a própria
+            conta para manipular o rating; também pode ser só coincidência de fila.
+          </li>
+        )}
+        <li>
+          Horário em que jogam:{' '}
+          {r.hourSimilarity === null
+            ? 'poucas partidas para comparar (mínimo de 5 em cada conta).'
+            : `${pct(r.hourSimilarity)} parecido (distribuição pelas 24 horas do dia, no seu fuso).`}
+        </li>
+      </ul>
+    </div>
   )
 }
 
@@ -572,15 +675,20 @@ function WhatIsMeasured() {
       </ul>
       <h3>Como ler o resultado</h3>
       <p>
-        Nos replays de teste, partidas diferentes do mesmo jogador ficaram entre 63% e 74% parecidas, e jogadores
-        diferentes entre 32% e 51%. Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par
+        Nos replays de teste, partidas diferentes do mesmo jogador ficaram entre 73% e 80% parecidas (77% a 82% quando
+        o perfil junta duas partidas), e jogadores diferentes entre 32% e 53%. Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par
         também é o mais parecido um do outro) e de "parecido em parte" a partir de {pct(MODERATE)}. Esses limiares são
         provisórios: foram calibrados com poucos replays e vão mudar com mais dados.
       </p>
       <h3>O que o replay não mostra</h3>
       <p>
         Teclas remapeadas, movimento de câmera, cliques que não viram comando e a tecla usada para selecionar um grupo
-        não ficam no replay. O "uso dos grupos" é deduzido de ordens dadas exatamente às unidades de um grupo salvo.
+        não ficam no replay. O "uso dos grupos" é deduzido de ordens dadas às unidades de um grupo salvo.
+      </p>
+      <p>
+        O algoritmo passou por 20 ciclos de auditoria. O relatório, com a pesquisa sobre como se identificam smurfs e
+        jogadores e o que mudou em cada ciclo, está em{' '}
+        <a href="https://github.com/forkxx/aom-parse/blob/main/docs/smurf-detector.md">docs/smurf-detector.md</a>.
       </p>
     </section>
   )

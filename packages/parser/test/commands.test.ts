@@ -4,6 +4,7 @@ import {
   aggregateFingerprints,
   compareProfiles,
   distSimilarity,
+  fingerprintPlayer,
   fingerprintReplay,
   groupByProfile,
   rankAgainst,
@@ -61,6 +62,35 @@ describe('impressão digital e similaridade', () => {
     const ranking = rankAgainst(nexusProfile, profiles)
     expect(ranking.selfScore).not.toBeNull()
     expect(ranking.selfScore!).toBeGreaterThan(ranking.ranked[0]!.score)
+  })
+
+  it('perfil com duas partidas reconhece a terceira (deixa-um-fora)', async () => {
+    const all: ReplayFingerprint[] = []
+    for (const f of files) all.push(...fingerprintReplay(await readReplay(load(f))))
+    const nexus = all.filter((f) => f.name === 'Nexus')
+    const others = all.filter((f) => f.name !== 'Nexus').map((f, i) => aggregateFingerprints(`o${i}`, [f]))
+    for (let i = 0; i < nexus.length; i++) {
+      const profile = aggregateFingerprints('nexus', nexus.filter((_, j) => j !== i))
+      const same = compareProfiles(profile, aggregateFingerprints('held', [nexus[i]!])).score
+      const best = Math.max(...others.map((o) => compareProfiles(profile, o).score))
+      expect(same).toBeGreaterThan(0.65)
+      expect(best).toBeLessThan(0.56)
+    }
+  })
+
+  it('só os 6 primeiros minutos já separam o mesmo jogador dos outros', async () => {
+    const all: ReplayFingerprint[] = []
+    for (const f of files) {
+      const r = await readReplay(load(f))
+      for (const p of r.players) all.push(fingerprintPlayer(r, r.commands, p.id, { from: 0, to: 6 * 60 * 20 })!)
+    }
+    const single = all.map((f, i) => aggregateFingerprints(`${f.name}#${i}`, [f]))
+    const same: number[] = []
+    const diff: number[] = []
+    for (let i = 0; i < single.length; i++)
+      for (let j = i + 1; j < single.length; j++)
+        (all[i]!.name === all[j]!.name ? same : diff).push(compareProfiles(single[i]!, single[j]!).score)
+    expect(Math.min(...same)).toBeGreaterThan(Math.max(...diff))
   })
 
   it('lê a tecla de cada Ctrl+N', async () => {
