@@ -1,0 +1,195 @@
+import { useState } from 'react'
+import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
+
+/**
+ * Smurf Detector pelo banco (padrão; docs/analise-pelo-banco.md): busca um jogador entre as contas guardadas e mostra
+ * as mais parecidas com ele entre todas, calculadas uma vez por dia.
+ */
+
+const STRONG = 0.7
+const MODERATE = 0.6
+const MIN_REPLAYS = 3
+
+const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
+const cls = (s: number) => (s >= STRONG ? 'strong' : s >= MODERATE ? 'moderate' : 'weak')
+const day = (unix: number) => new Date(unix * 1000).toLocaleDateString('pt-BR')
+
+export function SmurfDbSearch({
+  onCompare,
+  onLive,
+  busy,
+}: {
+  /** Compara duas contas em detalhe (carrega as impressões digitais delas na análise abaixo). */
+  onCompare: (ids: number[]) => void
+  /** Analisa a conta ao vivo (aomstats + banco), para quando o banco ainda não tem o suficiente. */
+  onLive: (id: number) => void
+  busy: boolean
+}) {
+  const [q, setQ] = useState('')
+  const [results, setResults] = useState<DbAccount[] | null>(null)
+  const [target, setTarget] = useState<DbSimilar | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function search() {
+    const term = q.trim().match(/profile\/(\d+)/)?.[1] ?? q.trim()
+    if (!term) return
+    setLoading(true)
+    setError(null)
+    setTarget(null)
+    try {
+      const { results } = await searchDb(term)
+      setResults(results)
+      if (results.length === 1) await pick(results[0]!.profile_id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  async function pick(id: number) {
+    setLoading(true)
+    setError(null)
+    try {
+      setTarget(await similarInDb(id))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  return (
+    <section className="db-search">
+      <h2>Buscar no banco</h2>
+      <p className="muted">
+        Procure um jogador pelo nome, id ou link do aomstats. O resultado são as contas mais parecidas com ele entre todas
+        as que o nosso banco guarda (veja a aba <a href="#/coletas">Coletas</a>), mesmo as que o aomstats já apagou.
+      </p>
+      <form
+        className="row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          void search()
+        }}
+      >
+        <input className="text" placeholder="Nome, id ou https://aomstats.io/profile/…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <button className={`button${loading ? ' loading' : ''}`} type="submit" disabled={!q.trim() || loading}>
+          {loading ? 'Buscando…' : 'Buscar'}
+        </button>
+      </form>
+      {error && <p className="notice error">Não deu para buscar no banco: {error}</p>}
+
+      {results && !target && (
+        results.length === 0 ? (
+          <p className="notice warning">
+            Nenhuma conta com esse nome ou id no banco ainda. Use "Comparar contas específicas" abaixo para analisar ao vivo,
+            ou envie replays dela.
+          </p>
+        ) : (
+          <ul className="report-list">
+            {results.map((r) => (
+              <li key={r.profile_id}>
+                <button className="linklike" onClick={() => void pick(r.profile_id)}>
+                  {r.name ?? r.profile_id}
+                </button>
+                <span className="muted">
+                  perfil {r.profile_id} · {r.replays} partida(s) no banco
+                </span>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+
+      {target && <DbResult t={target} onCompare={onCompare} onLive={onLive} busy={busy} onBack={() => setTarget(null)} />}
+    </section>
+  )
+}
+
+function DbResult({
+  t,
+  onCompare,
+  onLive,
+  onBack,
+  busy,
+}: {
+  t: DbSimilar
+  onCompare: (ids: number[]) => void
+  onLive: (id: number) => void
+  onBack: () => void
+  busy: boolean
+}) {
+  const name = t.name ?? String(t.profileId)
+  const few = t.storedReplays < MIN_REPLAYS
+  const notComputed = !few && (!t.profile || t.similar.length === 0)
+  return (
+    <article className="card db-result">
+      <h3>
+        {name} <span className="muted">· perfil {t.profileId} · {t.storedReplays} partida(s) no banco</span>
+      </h3>
+      {t.profile?.self_score != null && (
+        <p className="muted">
+          Ele com ele mesmo: <strong>{pct(t.profile.self_score)}</strong>. É a referência do que é "mesma pessoa" para esta
+          conta.
+        </p>
+      )}
+
+      {t.storedReplays === 0 ? (
+        <p className="notice warning no-replays">
+          <strong>Não há replays desta conta no banco.</strong> Envie alguns replays dela no campo "Enviar replays" abaixo
+          (eles também entram no banco) ou analise ao vivo pelo aomstats.
+        </p>
+      ) : few ? (
+        <p className="notice warning">
+          <strong>Poucas partidas no banco ({t.storedReplays}).</strong> A comparação com o banco precisa de pelo menos{' '}
+          {MIN_REPLAYS}. Envie mais replays dela ou analise ao vivo.
+        </p>
+      ) : notComputed ? (
+        <p className="notice info">
+          <strong>Banco em formação.</strong> Esta conta entrou depois do último cálculo
+          {t.computedAt ? ` (${day(t.computedAt)})` : ''}; a lista de parecidas sai no próximo, uma vez por dia. Enquanto
+          isso, analise ao vivo.
+        </p>
+      ) : null}
+
+      {t.similar.length > 0 && (
+        <>
+          <p className="muted">
+            Mais parecidas entre {t.compared?.toLocaleString('pt-BR') ?? '?'} contas do banco (cálculo de{' '}
+            {t.computedAt ? day(t.computedAt) : '?'}). Clique em uma para comparar em detalhe.
+          </p>
+          <ul className="bars db-bars">
+            {t.similar.slice(0, 15).map((s) => (
+              <li key={s.other_id}>
+                <button className="linklike bar-label" disabled={busy} onClick={() => onCompare([t.profileId, s.other_id])}>
+                  {s.name ?? s.other_id} <span className="muted">({s.replays ?? '?'})</span>
+                  {s.together > 0 && <span className="muted"> · jogaram juntos {s.together}×</span>}
+                  {s.uploads ? <span className="muted"> · {s.uploads} enviada(s)</span> : null}
+                </button>
+                <span className="bar">
+                  <span className={`fill ${cls(s.score)}`} style={{ width: pct(s.score) }} />
+                </span>
+                <span className="bar-value">{pct(s.score)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">
+            "Jogaram juntos" conta contra serem a mesma pessoa. A nota usa os mesmos limiares da calibração: 70% ou mais é
+            muito parecido, 60% a 70% é parecido em parte.
+          </p>
+        </>
+      )}
+
+      <div className="row">
+        <button className="button secondary" disabled={busy} onClick={() => onLive(t.profileId)}>
+          Analisar ao vivo (aomstats + banco)
+        </button>
+        <button className="linklike" onClick={onBack}>
+          Voltar à busca
+        </button>
+      </div>
+    </article>
+  )
+}

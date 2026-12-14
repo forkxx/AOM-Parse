@@ -130,6 +130,16 @@ async function parseAndStore(db: Db, client: AomstatsClient, m: Match, file: str
   // As impressões digitais primeiro: se algo falhar no meio, a partida não fica marcada como processada.
   await insertMany(db, 'INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows)
   await saveMatch(db, m, 'parsed', now, { replayFile: file, build: replay.build?.number ?? null, summary })
+  const guid = replay.settings?.gameGuid
+  if (guid) {
+    // Se a partida já tinha vindo de um replay enviado pelo site (id negativo), fica só a versão do coletor.
+    const [old] = await db.query('SELECT match_id FROM match_guids WHERE guid = ?', [guid])
+    if (old && Number(old.match_id) < 0) {
+      await db.query('DELETE FROM fingerprints WHERE match_id = ?', [Number(old.match_id)])
+      await db.query('DELETE FROM matches WHERE match_id = ?', [Number(old.match_id)])
+    }
+    await db.query('INSERT OR REPLACE INTO match_guids (guid, match_id) VALUES (?, ?)', [guid, m.id])
+  }
   return rows.length
 }
 
