@@ -203,4 +203,34 @@ describe('coletor', () => {
     })
     expect([...m.entries()]).toEqual([[1, { url: 'c', size: 700 }]])
   })
+
+  it('processa de novo as partidas lidas por uma versão do parser com erro no build delas', async () => {
+    const db = memoryDb()
+    const old = await fakeMatch(50, 'kii-afim-3v3-build595758.mythrec', NOW - 200 * 86400)
+    const lost = await fakeMatch(51, 'kii-afim-3v3-build595758.mythrec', NOW - 210 * 86400)
+    const insert = db.raw.prepare(
+      "INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, build, collected_at) VALUES (?, ?, 'x', 900, 2, ?, 'worldsedge', 'parsed', ?, ?)",
+    )
+    insert.run(50, old.start, JSON.stringify(old.players), 595758, NOW - 86400)
+    insert.run(51, lost.start, JSON.stringify(lost.players), 595758, NOW - 86400)
+    insert.run(52, lost.start, JSON.stringify(lost.players), 650000, NOW - 86400) // build novo: não muda
+    db.raw.exec("INSERT INTO fingerprints (match_id, slot, profile_id, name, version, data) VALUES (50, 99, 1, 'velho', 1, '{}')")
+    const we = fakeWe({ 50: 'kii-afim-3v3-build595758.mythrec' })
+    const r = await collect(db, fakeClient({}), { ...opts([]), worldsEdge: we })
+    expect(r.reparsed).toBe(1)
+    expect(we.lookups[0]).toEqual([50, 51])
+    const slots = db.raw.prepare('SELECT slot FROM fingerprints WHERE match_id = 50').all() as { slot: number }[]
+    expect(slots.length).toBeGreaterThan(1)
+    expect(slots.map((x) => x.slot)).not.toContain(99)
+    const parser = db.raw.prepare('SELECT match_id, version, note FROM match_parser ORDER BY match_id').all()
+    expect(parser).toMatchObject([
+      { match_id: 50, version: 2, note: null },
+      { match_id: 51, version: 1, note: 'Sem replay para reprocessar em nenhuma fonte' },
+    ])
+    expect((db.raw.prepare('SELECT status FROM matches WHERE match_id = 51').get() as { status: string }).status).toBe('parsed')
+
+    const r2 = await collect(db, fakeClient({}), { ...opts([]), worldsEdge: we })
+    expect(r2.reparsed).toBe(0)
+    expect(we.lookups).toHaveLength(1)
+  })
 })

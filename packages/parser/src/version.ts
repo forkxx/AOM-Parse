@@ -1,0 +1,27 @@
+/**
+ * Versão do parser. Suba sempre que uma correção mudar o que é lido de replays já processados, e registre em
+ * `PARSER_CHANGES` quais builds do jogo foram afetados: o coletor (collector/) baixa e processa de novo as partidas
+ * guardadas com uma versão anterior.
+ */
+export const PARSER_VERSION = 2
+
+export interface ParserChange {
+  version: number
+  /** Só replays de builds menores que este foram afetados (sem o campo: todos). */
+  buildsBefore?: number
+  note: string
+}
+
+export const PARSER_CHANGES: ParserChange[] = [
+  {
+    version: 2,
+    buildsBefore: 601511,
+    note: 'prequeueTech com 13 bytes antes do build 601511; o parser antigo descartava o resto da partida',
+  },
+]
+
+/** Uma partida lida com `version` (desconhecida = 1) do build `build` precisa ser processada de novo? */
+export function needsReparse(version: number | null | undefined, build: number | null | undefined): boolean {
+  const v = version ?? 1
+  return PARSER_CHANGES.some((c) => c.version > v && (c.buildsBefore == null || (build != null && build < c.buildsBefore)))
+}

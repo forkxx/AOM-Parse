@@ -3,7 +3,15 @@
  * impressão digital de cada jogador. Assim o Smurf Detector compara com o histórico mesmo depois que um patch do jogo
  * faz o aomstats apagar os replays.
  */
-import { FINGERPRINT_VERSION, fingerprintReplay, readReplay, summarizeReplay } from '@aom-parse/parser'
+import {
+  FINGERPRINT_VERSION,
+  fingerprintReplay,
+  needsReparse,
+  PARSER_CHANGES,
+  PARSER_VERSION,
+  readReplay,
+  summarizeReplay,
+} from '@aom-parse/parser'
 import type { AomstatsClient, Match } from './aomstats.js'
 import { insertMany, type Db, type Param } from './db.js'
 import { WE_BATCH, type WeReplay, type WorldsEdgeClient } from './worldsedge.js'
@@ -30,6 +38,8 @@ export interface CollectOptions {
   worldsEdge?: WorldsEdgeClient
   /** Partidas antigas "sem replay" (de antes da World's Edge) procuradas de novo por execução. */
   backlog?: number
+  /** Partidas processadas por uma versão antiga do parser (com erro corrigido depois) baixadas de novo por execução. */
+  reparse?: number
   now?: () => number
   log?: (line: string) => void
 }
@@ -45,6 +55,8 @@ export interface CollectReport {
   pending: number
   /** Replays que vieram da World's Edge (não estavam no aomstats). */
   worldsEdge: number
+  /** Partidas processadas de novo por causa de uma correção do parser. */
+  reparsed: number
   /** As primeiras mensagens de erro (para a aba "Coletas"). */
   errorLines: string[]
 }
@@ -56,6 +68,7 @@ export const DEFAULTS = {
   noReplayAfterSecs: 2 * 86400,
   opponentRecheckSecs: 20 * 3600,
   backlog: 300,
+  reparse: 100,
 } as const
 
 /** Erro gravado em partidas sem replay em nenhuma das fontes. Linhas "sem replay" com erro vazio são de antes da
@@ -146,7 +159,17 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
   }
   // As impressões digitais primeiro: se algo falhar no meio, a partida não fica marcada como processada.
   await insertMany(db, 'INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows)
+  // Num reprocessamento, jogadores que a versão antiga leu e a nova não lê mais saem.
+  await db.query(
+    `DELETE FROM fingerprints WHERE match_id = ?${rows.length ? ` AND slot NOT IN (${rows.map(() => '?').join(', ')})` : ''}`,
+    [m.id, ...rows.map((r) => r[1]!)],
+  )
   await saveMatch(db, m, 'parsed', now, { replayFile: file, build: replay.build?.number ?? null, summary })
+  await db.query('INSERT OR REPLACE INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, NULL, NULL)', [
+    m.id,
+    PARSER_VERSION,
+    now,
+  ])
   const guid = replay.settings?.gameGuid
   if (guid) {
     // Se a partida já tinha vindo de um replay enviado pelo site (id negativo), fica só a versão do coletor.
@@ -183,6 +206,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     opponentsAdded: 0,
     pending: 0,
     worldsEdge: 0,
+    reparsed: 0,
     errorLines: [],
   }
   const fail = (line: string) => {
@@ -259,6 +283,48 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     log(`Perfil ${profileId}${me ? ` (${me.name})` : ''}: ${matches.length} partidas, ${fresh} replays novos.`)
   }
 
+  const fromRow = (r: Record<string, unknown>, replays: string[]): Match => {
+    let players: Match['players'] = []
+    try {
+      players = JSON.parse(String(r.players)) as Match['players']
+    } catch {}
+    return {
+      id: Number(r.match_id),
+      start: Number(r.start),
+      map: String(r.map ?? ''),
+      duration: r.duration == null ? null : Number(r.duration),
+      leaderboard: Number(r.leaderboard),
+      players,
+      replays,
+    }
+  }
+
+  // Partidas processadas por uma versão do parser que lia errado o build delas: baixa e processa de novo (antes de
+  // tudo, são poucas). Os replays enviados pelo site (id negativo) não têm de onde ser baixados.
+  const reparse = new Map<number, number>() // match_id → versão com que foi processada
+  const reparseQueue: Match[] = []
+  const reparseLimit = opts.reparse ?? DEFAULTS.reparse
+  if (reparseLimit > 0 && PARSER_CHANGES.length) {
+    const before = PARSER_CHANGES.every((c) => c.buildsBefore != null) ? Math.max(...PARSER_CHANGES.map((c) => c.buildsBefore!)) : null
+    const rows = await db.query(
+      `SELECT m.match_id, m.start, m.map, m.duration, m.leaderboard, m.players, m.replay_file, m.build, p.version
+       FROM matches m LEFT JOIN match_parser p ON p.match_id = m.match_id
+       WHERE m.status = 'parsed' AND m.match_id > 0 AND COALESCE(p.version, 1) < ? AND COALESCE(p.note_version, 0) < ?
+         ${before == null ? '' : 'AND m.build < ?'}
+       ORDER BY m.start DESC LIMIT ?`,
+      [PARSER_VERSION, PARSER_VERSION, ...(before == null ? [] : [before]), reparseLimit],
+    )
+    for (const r of rows) {
+      const version = r.version == null ? null : Number(r.version)
+      if (!needsReparse(version, r.build == null ? null : Number(r.build))) continue
+      const file = String(r.replay_file ?? '')
+      const m = fromRow(r, file && file !== 'worldsedge' && file !== 'upload' ? [file] : [])
+      candidates.delete(m.id)
+      reparse.set(m.id, version ?? 1)
+      reparseQueue.push(m)
+    }
+  }
+
   // Partidas antigas marcadas "sem replay" antes da World's Edge existir no coletor (erro vazio): procura de novo.
   if (we && (opts.backlog ?? DEFAULTS.backlog) > 0) {
     const rows = await db.query(
@@ -268,26 +334,14 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     )
     for (const r of rows) {
       const id = Number(r.match_id)
-      if (candidates.has(id)) continue
-      let players: Match['players'] = []
-      try {
-        players = JSON.parse(String(r.players)) as Match['players']
-      } catch {}
-      candidates.set(id, {
-        id,
-        start: Number(r.start),
-        map: String(r.map ?? ''),
-        duration: r.duration == null ? null : Number(r.duration),
-        leaderboard: Number(r.leaderboard),
-        players,
-        replays: [],
-      })
+      if (!candidates.has(id) && !reparse.has(id)) candidates.set(id, fromRow(r, []))
     }
   }
 
-  const queue = [...candidates.values()].sort(
-    (a, b) => downloadPriority(a) - downloadPriority(b) || b.start - a.start,
-  )
+  const queue = [
+    ...reparseQueue,
+    ...[...candidates.values()].sort((a, b) => downloadPriority(a) - downloadPriority(b) || b.start - a.start),
+  ]
 
   // Consultas à World's Edge em lotes: ao chegar numa partida sem resposta, pergunta por ela e pelas próximas da fila.
   const weFound = new Map<number, WeReplay | null>()
@@ -306,6 +360,14 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     if (!r) return null
     if (r.size > MAX_REPLAY_BYTES) throw new Error(`Replay grande demais na World's Edge (${Math.round(r.size / 1048576)} MB)`)
     return we!.download(r.url)
+  }
+
+  /** Partida que não deu para reprocessar: mantém a leitura antiga e só tenta de novo numa versão nova do parser. */
+  async function keepOld(m: Match, note: string): Promise<void> {
+    await db.query(
+      'INSERT OR REPLACE INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, ?, ?)',
+      [m.id, reparse.get(m.id) ?? 1, now(), note, PARSER_VERSION],
+    )
   }
 
   let downloads = 0
@@ -330,9 +392,11 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
           report.worldsEdge++
         }
       } else {
-        bytes = await fromWorldsEdge(i)
+        bytes = we ? await fromWorldsEdge(i) : null
         if (!bytes) {
-          if (now() - m.start > opts.noReplayAfterSecs) {
+          if (reparse.has(m.id)) {
+            await keepOld(m, 'Sem replay para reprocessar em nenhuma fonte')
+          } else if (now() - m.start > opts.noReplayAfterSecs) {
             await saveMatch(db, m, 'no_replay', now(), { error: NO_REPLAY_ERROR })
             report.noReplay++
           }
@@ -343,7 +407,14 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
       }
       report.fingerprints += await parseAndStore(db, bytes, m, file, now())
       report.parsed++
+      if (reparse.has(m.id)) report.reparsed++
     } catch (err) {
+      if (reparse.has(m.id)) {
+        // Reprocessamento que falhou: fica a leitura antiga, com a nota.
+        log(`Partida ${m.id} (reprocessar): ${describe(err)}`)
+        await keepOld(m, describe(err).slice(0, 500)).catch(() => {})
+        continue
+      }
       fail(`Partida ${m.id}: ${describe(err)}`)
       await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500) }).catch(() => {})
     }

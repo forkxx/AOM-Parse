@@ -131,3 +131,14 @@ CREATE TABLE IF NOT EXISTS regions (
   votes TEXT,
   consistent INTEGER
 );
+
+-- Versão do parser (PARSER_VERSION do pacote do parser) com que cada partida foi processada. Sem linha = versão 1.
+-- Quando uma correção do parser afeta builds antigos, o coletor baixa e processa de novo essas partidas; se o replay
+-- não existe mais em nenhuma fonte, `note` explica e a partida não é tentada de novo até a próxima versão.
+CREATE TABLE IF NOT EXISTS match_parser (
+  match_id INTEGER PRIMARY KEY,
+  version INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL,
+  note TEXT,
+  note_version INTEGER
+);
