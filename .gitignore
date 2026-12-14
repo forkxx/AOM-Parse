@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+# Replays locais de teste (fixtures oficiais ficam em packages/parser/fixtures)
+*.mythrec
+*.mythrec.gz
+!packages/parser/fixtures/**
