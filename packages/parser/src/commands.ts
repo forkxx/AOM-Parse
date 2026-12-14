@@ -104,7 +104,8 @@ export const COMMAND_NAMES: Readonly<Record<number, string>> = {
   13: 'marketBuySell',
   14: 'ungarrison',
   16: 'resign',
-  18: 'unknown18',
+  // Inferido na calibração de dez/2026: unidades + id de uma construção do próprio jogador (centro urbano, torre...).
+  18: 'garrison',
   19: 'tribute',
   23: 'finishUnitTransform',
   25: 'setUnitStance',

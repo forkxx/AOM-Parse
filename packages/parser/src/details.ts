@@ -34,6 +34,18 @@ export type CommandDetail =
   | { kind: 'marketBuySell'; resourceId: number; resource: string; action: 'buy' | 'sell'; quantity: number }
   | { kind: 'ungarrison'; buildings: number[]; protoId: number; proto: string | null }
   | { kind: 'resign'; resigningPlayer: number }
+  /** Inferido: unidades entram na construção `buildingId` (do próprio jogador; 0..11 = construções iniciais). */
+  | { kind: 'garrison'; units: number[]; buildingId: number }
+  /** Sino da cidade: `units` traz os centros urbanos. */
+  | { kind: 'townBell'; townCenters: number[] }
+  /** Exploração automática: um evento por batedor, numerados 1, 2, 3... */
+  | { kind: 'autoScoutEvent'; scout: number | null; sequence: number; at: Vec3 | null }
+  /** Cheat do lobby personalizado. O significado de `code` e `arg` é incerto (100/2 e 100/4 no único replay com cheats). */
+  | { kind: 'cheat'; code: number; arg: number }
+  /** Mover construção atlante (Time Shift) para o ponto `to`. */
+  | { kind: 'timeShift'; building: number | null; to: Vec3 | null }
+  /** Aldeões procuram abrigo (tecla de "buscar abrigo"). */
+  | { kind: 'seekShelter'; units: number[] }
   | { kind: 'tribute'; toPlayer: number; resourceId: number; resource: string; amount: number }
   | { kind: 'finishUnitTransform'; protoId: number; proto: string | null }
   | { kind: 'startUnitTransform'; protoId: number; proto: string | null }
@@ -138,6 +150,18 @@ export function commandDetail(c: GameCommand, tables?: GameTables): CommandDetai
       }
       case 16:
         return { kind: 'resign', resigningPlayer: i32(8) }
+      case 18:
+        return { kind: 'garrison', units: c.units, buildingId: i32(8) }
+      case 34:
+        return { kind: 'townBell', townCenters: c.units }
+      case 35:
+        return { kind: 'autoScoutEvent', scout: c.units[0] ?? null, sequence: i32(4), at: c.vectors[0] ?? null }
+      case 44:
+        return { kind: 'cheat', code: i32(8), arg: i32(12) }
+      case 68:
+        return { kind: 'timeShift', building: c.units[0] ?? null, to: c.vectors[0] ?? null }
+      case 71:
+        return { kind: 'seekShelter', units: c.units }
       case 19: {
         // -1, -1, destinatário, recurso, quantidade (float), taxa (float, incerto), u8
         const resourceId = i32(12)

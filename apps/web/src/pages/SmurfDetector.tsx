@@ -36,9 +36,12 @@ const LEVEL_LABEL: Record<Level, string> = {
 
 const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
 
-/** Limiares provisórios, calibrados nos replays de teste (veja o texto "Como ler o resultado"). */
-const STRONG = 0.65
-const MODERATE = 0.56
+/**
+ * Limiares da calibração de dez/2026 com 21 replays reais (veja "Como ler o resultado" e docs/smurf-detector.md):
+ * nenhum dos 629 pares de pessoas diferentes chegou a 70%, e 95% ficaram abaixo de 60%.
+ */
+const STRONG = 0.7
+const MODERATE = 0.6
 
 export function SmurfDetector() {
   const [inputs, setInputs] = useState<string[]>(['', ''])
@@ -683,7 +686,8 @@ function SetupEvidence({ a, b, countries }: { a: ProfileFingerprint; b: ProfileF
       <h3>Conexão e configuração</h3>
       <p className="muted">
         Do cabeçalho do replay. Não existe ping, IP nem hardware no replay. O servidor é escolhido para os dois jogadores
-        da partida, então só pesa em muitas partidas. Não entra na nota.
+        da partida, então só pesa em muitas partidas. O idioma do jogo só aparece nos replays que a própria conta gravou.
+        Não entra na nota.
       </p>
       <table className="players compact">
         <thead>
@@ -790,18 +794,20 @@ function WhatIsMeasured() {
       </ul>
       <h3>Como ler o resultado</h3>
       <p>
-        Nos replays de teste, partidas diferentes do mesmo jogador ficaram entre 73% e 80% parecidas (77% a 82% quando
-        o perfil junta duas partidas), e jogadores diferentes entre 32% e 53%. Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par
-        também é o mais parecido um do outro) e de "parecido em parte" a partir de {pct(MODERATE)}. Esses limiares são
-        provisórios: foram calibrados com poucos replays e vão mudar com mais dados.
+        Na calibração com 21 replays reais (37 contas, de 1v1 a 3v3), as duas contas confirmadas da mesma pessoa ficaram
+        75% parecidas. Os 629 pares de pessoas diferentes ficaram em média 44%, 95% deles abaixo de 60% e nenhum acima
+        de 69%. Por isso o site chama de "muito parecido" a partir de {pct(STRONG)} (quando o par também é o mais
+        parecido um do outro) e de "parecido em parte" a partir de {pct(MODERATE)}. A amostra ainda é pequena (um só par
+        confirmado de contas), então a nota é um indício, não uma prova.
       </p>
       <h3>O que o replay não mostra</h3>
       <p>
-        Teclas remapeadas, movimento de câmera, cliques que não viram comando e a tecla usada para selecionar um grupo
-        não ficam no replay. O "uso dos grupos" é deduzido de ordens dadas às unidades de um grupo salvo.
+        Teclas remapeadas, movimento de câmera e cliques que não viram comando não ficam no replay. A seleção só fica
+        gravada para quem gravou o replay: só dele dá para deduzir quando ele chamou um grupo (grupo "Seleção"). Dos
+        outros jogadores, o "uso dos grupos" é deduzido de ordens dadas às unidades de um grupo salvo.
       </p>
       <p>
-        O algoritmo passou por 20 ciclos de auditoria. O relatório, com a pesquisa sobre como se identificam smurfs e
+        O algoritmo passou por 20 ciclos de auditoria e por uma calibração com smurfs reais. O relatório, com a pesquisa sobre como se identificam smurfs e
         jogadores e o que mudou em cada ciclo, está em{' '}
         <a href="https://github.com/forkxx/aom-parse/blob/main/docs/smurf-detector.md">docs/smurf-detector.md</a>.
       </p>

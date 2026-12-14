@@ -123,7 +123,7 @@ Lista do restoration `v0.6.0`:
 | 26 | changeDiplomacy | 75 | prebuyGodPower |
 | 34 | townBell | | |
 
-Tipos com tamanho conhecido mas **conteúdo ainda não decodificado**: 18, 39, 55, 73, 78. Um tipo desconhecido faz o restoration falhar; o nosso parser deve **registrar o comando como desconhecido e seguir**, sempre que o tamanho puder ser determinado.
+Tipos com tamanho conhecido mas **conteúdo ainda não decodificado**: 39, 55, 73, 78. O 18 foi deduzido na calibração de dez/2026 (veja abaixo). Um tipo desconhecido faz o restoration falhar; o nosso parser deve **registrar o comando como desconhecido e seguir**, sempre que o tamanho puder ser determinado.
 
 ### Pontos de atenção para hotkeys
 
@@ -186,6 +186,27 @@ achados.
 - Envelope: `u32 21 @6`, `u32 1 @18`, `u32 24 @31` e bytes fixos ao redor (36 bytes, iguais nos 3 replays).
 - O separador de 37 bytes entre o zlib e o log e o último `u32` do arquivo (não é CRC32 do arquivo nem do log).
 - Payload: alcance em task (sempre 1.0), rotação em build (sempre -1), float ±1 e int32 @8 em useProtoPower, os 33 bytes finais de taunt, o int32 de repair (12).
-- Tipos sem ocorrência nos testes (tribute 19, cheat 44, timeShift 68, seekShelter 71, prebuyGodPower 75 e os opacos 18, 39, 55, 73, 78): só o tamanho é conhecido; os campos de tribute e prebuyGodPower em `details.ts` são hipóteses.
+- Tipos sem ocorrência nos testes (tribute 19, prebuyGodPower 75 e os opacos 39, 55, 78; o 73 apareceu uma vez sem dar para decodificar): só o tamanho é conhecido; os campos de tribute e prebuyGodPower em `details.ts` são hipóteses. Cheat, timeShift, seekShelter e o 18 foram lidos na calibração (abaixo).
 - Cabeçalho: `J1/KB` (2,2 MB), `J1/W1..W9` (1,6 MB), `J1/TM` (0,7 MB), as grades do terreno (formato conhecido pelo restoration, não lido aqui), o resto de `J1/PL` e ~100 nós pequenos de `J1` (4 bytes cada).
-- O significado do float de `PL/BP/P2 @24` e da "versão" `GT`, `R3` e `MM`.
+- A "versão" `GT`, `R3` e `MM`.
+
+## Calibração de dez/2026 (21 replays, 1v1 a 3v3)
+
+Os 21 replays do Max (20 do build 608707 e 1 do 606844, de 2 a 6 jogadores, lobbies ranqueados e personalizados) foram todos lidos sem erro. O que eles ensinaram:
+
+- **`PL/BP/P2 @24` é o id do perfil Relic**, não um float: 1077740313 (Nexus) lido como float dá 2,9533. É da conta, não do PC. Agora `SnapshotPlayer.profileId`.
+- **`J1/RN` (linha de geração do mapa)**: duas strings, o nome do mapa e `0/<mapa>.xs/<semente>/<n>/` seguido de `<time>/<civ>/<cor>` para cada jogador (time base 1). É o **time real** da partida: em lobbies sem trava de times o `gameplayerNteamid` vem -1 para todos (3v3 de oasis e yellow river, 1v1 de elysium). Ver `mapscript.ts`; `ReplayPlayer.team` usa o RN quando o lobby grava -1.
+- **Vagas vazias**: lobbies personalizados gravam "Player 7..12" ou "Jogador 3..12" com `gameplayerNid = -1`. Não são jogadores e saem da lista.
+- **Idioma de quem gravou**: português, inglês, espanhol, italiano e francês apareceram ("Madre Natura", "Mère Nature"...). O idioma é de quem gravou, então muda de replay para replay da mesma partida.
+- **Partida reiniciada**: um 3v3 de yellow river tem só 60 lotes (3 s) e 12 desistências. Lê normal; o Smurf Detector ignora jogadores com menos de 3 min ou 100 ações.
+- **Comandos vistos pela primeira vez** (nenhum tributo em 21 replays):
+
+| Tipo | Nome | Payload e lista de unidades |
+| --- | --- | --- |
+| 18 | garrison (inferido) | unidades + int32 @8 = id de uma construção do próprio jogador (0..11 são as construções iniciais, como o centro urbano). Aparece logo depois de desguarnecer |
+| 34 | townBell | sem payload; `units` traz o id do centro urbano |
+| 35 | autoScoutEvent | `-1, n, -1`, um evento por batedor (n = 1, 2, 3), com o ponto no vetor |
+| 44 | cheat | `-1, -1, código, argumento` (100/2 e 100/4 no único replay com cheats; significado incerto) |
+| 68 | timeShift | construção atlante em `units`, destino no vetor; payload fixo `0, 0, -1.0, -1.0, 0, 0` |
+| 71 | seekShelter | aldeões em `units`; payload `-1, -1, 0` |
+| 73 | ? | 1 ocorrência: uma unidade, payload `-1, -1`, pré-argumento com 5. Continua opaco |

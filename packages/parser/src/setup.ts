@@ -13,6 +13,11 @@ export interface PlayerSetup {
   assetPack: boolean | null
   autoTrain: boolean | null
   gamepad: boolean | null
+  /**
+   * Idioma do jogo, só quando esta conta gravou o replay (vem do nome traduzido da natureza no snapshot, ex. "pt").
+   * É da instalação de quem gravou; dos outros jogadores o replay não diz nada.
+   */
+  language?: string | null
 }
 
 /** Extrai a região do servidor do endereço do PlayFab Party (base64 com o host "*.<região>.cloudapp.azure.com"). */
@@ -70,6 +75,28 @@ export interface SetupRow {
 
 type SetupKey = 'assetPack' | 'autoTrain' | 'gamepad'
 
+/** Nomes dos idiomas deduzidos do snapshot. */
+export const LANGUAGE_NAMES: Readonly<Record<string, string>> = {
+  pt: 'português',
+  en: 'inglês',
+  es: 'espanhol',
+  fr: 'francês',
+  de: 'alemão',
+  it: 'italiano',
+  pl: 'polonês',
+  ru: 'russo',
+  tr: 'turco',
+  zh: 'chinês',
+  ja: 'japonês',
+  ko: 'coreano',
+}
+
+export function languageCounts(p: ProfileFingerprint): Map<string, number> {
+  const out = new Map<string, number>()
+  for (const r of p.replays) if (r.setup?.language) out.set(r.setup.language, (out.get(r.setup.language) ?? 0) + 1)
+  return out
+}
+
 function majority(p: ProfileFingerprint, key: SetupKey): { value: boolean | null; text: string } {
   const vals = p.replays.map((r) => r.setup?.[key]).filter((v): v is boolean => typeof v === 'boolean')
   if (!vals.length) return { value: null, text: '—' }
@@ -105,6 +132,20 @@ export function compareSetup(a: ProfileFingerprint, b: ProfileFingerprint): Setu
     // Com poucas partidas (ou partidas jogadas uma contra a outra) o servidor em comum não diz nada. Compara a região
     // mais frequente só quando cada conta tem pelo menos 3 partidas.
     match: total(sa) >= 3 && total(sb) >= 3 ? top(sa) === top(sb) : null,
+  })
+  const la = languageCounts(a)
+  const lb = languageCounts(b)
+  const langText = (m: Map<string, number>) =>
+    [...m]
+      .sort((x, y) => y[1] - x[1])
+      .map(([l, n]) => `${LANGUAGE_NAMES[l] ?? l} ×${n}`)
+      .join(', ') || 'sem replay gravado pela conta'
+  rows.push({
+    label: 'Idioma do jogo (replays gravados pela conta)',
+    a: langText(la),
+    b: langText(lb),
+    // Idioma é traço fraco (muita gente no mesmo país), mas um idioma diferente em todas as gravações pesa contra.
+    match: total(la) && total(lb) ? top(la) === top(lb) : null,
   })
   const labels: [SetupKey, string][] = [
     ['assetPack', 'Pacote de texturas HD'],
