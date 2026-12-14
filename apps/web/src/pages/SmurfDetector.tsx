@@ -33,7 +33,7 @@ const STRONG = 0.62
 const MODERATE = 0.54
 
 export function SmurfDetector() {
-  const [input, setInput] = useState('')
+  const [inputs, setInputs] = useState<string[]>(['', ''])
   const [perProfile, setPerProfile] = useState(8)
   const [entries, setEntries] = useState<Entry[]>([])
   const [suspects, setSuspects] = useState<string[]>([])
@@ -43,7 +43,18 @@ export function SmurfDetector() {
   const [dragging, setDragging] = useState(false)
   const [pair, setPair] = useState<[string, string] | null>(null)
 
-  const ids = [...new Set(input.split(/[\s,;]+/).map(parseProfileId).filter((x): x is number => x !== null))]
+  const ids = [...new Set(inputs.flatMap(idsIn))]
+
+  /** Atualiza um campo. Se colarem vários links de uma vez, cada um vira uma linha. */
+  function setInputAt(i: number, value: string) {
+    const parts = value.split(/[\s,;]+/).filter(Boolean)
+    const many = parts.length > 1 && parts.every((p) => parseProfileId(p) !== null)
+    setInputs((old) => {
+      const next = [...old]
+      next.splice(i, 1, ...(many ? parts : [value]))
+      return next
+    })
+  }
   const civName = (id: number) => civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`
 
   const profiles = useMemo(() => groupByProfile(entries), [entries])
@@ -163,16 +174,41 @@ export function SmurfDetector() {
 
       <h2>1. Escolha as contas</h2>
       <p className="muted">
-        Cole os links do aomstats.io das contas suspeitas (uma por linha). O site baixa as últimas partidas de cada uma.
-        Os adversários dessas partidas também entram na análise, como base de comparação.
+        Cole o link do aomstats.io (ou o número do perfil) de cada conta suspeita, um por campo. Use "+ Adicionar
+        conta" para cruzar quantas quiser. O site baixa as últimas partidas de cada uma, e os adversários dessas
+        partidas também entram na análise, como base de comparação.
       </p>
-      <textarea
-        className="text"
-        rows={3}
-        placeholder={'https://aomstats.io/profile/1077740313\nhttps://aomstats.io/profile/1073767491'}
-        value={input}
-        onChange={(e) => setInput(e.target.value)}
-      />
+      <div className="account-list">
+        {inputs.map((value, i) => {
+          const id = idsIn(value)[0]
+          return (
+            <div key={i} className="account-row">
+              <span className="account-num">{i + 1}</span>
+              <input
+                className="text"
+                placeholder={i === 0 ? 'https://aomstats.io/profile/1077740313' : 'Link ou número de outra conta'}
+                value={value}
+                onChange={(e) => setInputAt(i, e.target.value)}
+              />
+              <span className={`account-status ${value && !id ? 'error' : 'muted'}`}>
+                {!value ? '' : id ? `perfil ${id}` : 'link não reconhecido'}
+              </span>
+              {inputs.length > 1 && (
+                <button
+                  className="linklike remove"
+                  aria-label={`Remover conta ${i + 1}`}
+                  onClick={() => setInputs((old) => old.filter((_, j) => j !== i))}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
+          )
+        })}
+        <button className="linklike add-account" onClick={() => setInputs((old) => [...old, ''])}>
+          + Adicionar conta
+        </button>
+      </div>
       <div className="row smurf-controls">
         <label className="muted">
           Replays por conta{' '}
@@ -185,7 +221,7 @@ export function SmurfDetector() {
           </select>
         </label>
         <button className="button" disabled={!ids.length || busy} onClick={() => void analyzeProfiles()}>
-          {busy ? 'Analisando…' : ids.length > 1 ? `Cruzar ${ids.length} contas` : 'Analisar conta'}
+          {busy ? 'Analisando…' : ids.length > 1 ? `Cruzar ${ids.length} contas` : ids.length === 1 ? 'Analisar 1 conta' : 'Cole pelo menos um link'}
         </button>
         {entries.length > 0 && (
           <button className="button secondary" disabled={busy} onClick={reset}>
@@ -248,6 +284,14 @@ export function SmurfDetector() {
       <WhatIsMeasured />
     </>
   )
+}
+
+/** Ids de perfil em um texto (aceita vários links separados por espaço, vírgula ou quebra de linha). */
+function idsIn(text: string): number[] {
+  return text
+    .split(/[\s,;]+/)
+    .map(parseProfileId)
+    .filter((x): x is number => x !== null)
 }
 
 function describe(err: unknown): string {
