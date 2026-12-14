@@ -160,3 +160,11 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .measured li { margin: 0.4rem 0; color: var(--muted); }
 .measured li strong { color: var(--text); }
 .fill.group-fill { background: var(--accent); }
+.account-list { display: flex; flex-direction: column; gap: 0.5rem; }
+.account-row { display: grid; grid-template-columns: 1.5rem 1fr 9rem 1.5rem; gap: 0.6rem; align-items: center; }
+.account-num { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.account-status { font-size: 0.85rem; }
+.linklike.remove { color: var(--muted); font-size: 1rem; }
+.linklike.remove:hover { color: var(--error); }
+.add-account { align-self: flex-start; margin-left: 2.1rem; font-weight: 600; }
+@media (max-width: 600px) { .account-row { grid-template-columns: 1.5rem 1fr 1.5rem; } .account-status { display: none; } }
