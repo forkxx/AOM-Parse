@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { readReplayOverview, type ReplayOverview } from '@aom-parse/parser'
+import { readReplay, readReplayOverview, type ReplayOverview } from '@aom-parse/parser'
 import { parseProfileId } from '../profileId'
 import { BlockedError, downloadReplay, fetchLeaderboardRows, groupMatches, LEADERBOARDS, replayLink, type Match, type MatchRow } from '../aomstats'
 import { duration, Overview } from './Analyze'
@@ -56,7 +56,8 @@ export function Profile() {
     setReplays((r) => ({ ...r, [file]: { status: 'loading' } }))
     let next: ReplayState
     try {
-      const overview = await readReplayOverview(await downloadReplay(file))
+      const bytes = await downloadReplay(file)
+      const overview = await readReplay(bytes).catch(() => readReplayOverview(bytes))
       next = { status: 'done', overview }
     } catch (err) {
       next = { status: 'error', message: err instanceof Error ? err.message : String(err), blocked: err instanceof BlockedError }

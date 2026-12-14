@@ -1,7 +1,17 @@
-import { useState, type DragEvent } from 'react'
-import { KNOWN_CIVS, readReplayOverview, walk, type ReplayOverview } from '@aom-parse/parser'
+import { useCallback, useMemo, useState, type DragEvent } from 'react'
+import {
+  KNOWN_CIVS,
+  fingerprintPlayer,
+  readReplay,
+  readReplayOverview,
+  walk,
+  type Replay,
+  type ReplayOverview,
+} from '@aom-parse/parser'
+import { ShareReport } from '../share/ShareReport'
+import { drawReplayReport, prettyMap, type ReplayCardData } from '../share/replayReport'
 
-type Result = { file: string; overview?: ReplayOverview; error?: string }
+type Result = { file: string; overview?: ReplayOverview | Replay; error?: string }
 
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
 
@@ -22,7 +32,9 @@ export function Analyze() {
     const next: Result[] = []
     for (const file of Array.from(files)) {
       try {
-        const overview = await readReplayOverview(new Uint8Array(await file.arrayBuffer()))
+        const bytes = new Uint8Array(await file.arrayBuffer())
+        // O replay inteiro dá as estatísticas do relatório; se os comandos falharem, fica só o cabeçalho.
+        const overview = await readReplay(bytes).catch(() => readReplayOverview(bytes))
         next.push({ file: file.name, overview })
       } catch (err) {
         next.push({ file: file.name, error: err instanceof Error ? err.message : String(err) })
@@ -72,6 +84,11 @@ export function Overview({ overview }: { overview: ReplayOverview }) {
   walk(overview.header, (n, depth) => rows.push({ token: n.token, path: n.path, length: n.length, depth }))
 
   const { envelope, build } = overview
+  const data = useMemo(() => cardData(overview), [overview])
+  const draw = useCallback<Parameters<typeof ShareReport>[0]['draw']>(
+    (ctx, f, assets) => drawReplayReport(ctx, f, data, assets),
+    [data],
+  )
 
   return (
     <>
@@ -125,6 +142,30 @@ export function Overview({ overview }: { overview: ReplayOverview }) {
           {rows.map((r) => `${'  '.repeat(r.depth)}${r.token}  ${r.length.toLocaleString('pt-BR')} bytes`).join('\n')}
         </pre>
       </details>
+      <ShareReport draw={draw} fileName={`replay-${prettyMap(overview.map)}`} />
     </>
   )
+}
+
+/** Dados do relatório para redes sociais: cabeçalho e, quando os comandos foram lidos, as estatísticas. */
+function cardData(overview: ReplayOverview | Replay): ReplayCardData {
+  const commands = 'commands' in overview ? overview.commands : null
+  return {
+    map: overview.map,
+    durationSecs: overview.envelope.durationSecs,
+    build: overview.build?.number ?? null,
+    players: overview.players.map((p) => {
+      const fp = commands ? fingerprintPlayer(overview, commands, p.id) : null
+      return {
+        name: p.name,
+        god: KNOWN_CIVS[p.civId] ?? null,
+        team: p.team,
+        eapm: fp ? fp.features.eapm : null,
+        cgPerMin: fp ? fp.features.cgAssignPerMin : null,
+        shift: fp?.features.shiftTask ?? null,
+        firstResearchSec: fp?.features.firstResearchSec ?? null,
+        apmCurve: fp?.features.apmCurve ?? null,
+      }
+    }),
+  }
 }
