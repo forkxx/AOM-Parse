@@ -9,10 +9,11 @@
                  └────────┼──────────────────────────────────────────────────────┘
                           │ perfil AOM Stats
                           ▼
-                 ┌──────── backend leve (fase 3) ────────┐
-                 │  apps/api: resolve partidas do perfil, │──▶ API Relic Link (getReplayFiles)
-                 │  baixa replays, cache em object storage│──▶ dumps do aomstats.io
-                 └────────────────────────────────────────┘
+                 ┌──────────── aomstats.io ─────────────┐
+                 │  /api/profile/{id}/matches            │
+                 │  /static/replays/{arquivo}.mythrec.gz │
+                 └───────────────────────────────────────┘
+                   (direto do navegador; proxy opcional em proxy/ se CORS bloquear)
 ```
 
 ## Módulos
@@ -22,7 +23,7 @@
 | `packages/parser` | Bytes → estrutura: descompressão, árvore do cabeçalho, XMB, metadados, log de comandos. Sem dependências de DOM ou Node. | Descompressão e árvore do cabeçalho prontas |
 | `packages/analysis` | Comandos → métricas: grupos de controle, seleção, hotkeys inferidas, APM/eAPM, ordem de construção | A criar (fase 2) |
 | `apps/web` | Site: upload, página do replay, página do jogador, documentação | Esqueleto pronto |
-| `apps/api` | Busca de replays por perfil, cache, fila de processamento | A criar (fase 3) |
+| `proxy/` | Proxy opcional (Cloudflare Worker) para o aomstats.io, só se o CORS bloquear o navegador | Pronto, não publicado |
 
 A separação entre `parser` e `analysis` segue o w3gjs: o parser entrega **fatos** do arquivo e a análise entrega **interpretações**. Isso permite testar o parser contra o restoration byte a byte e evoluir as heurísticas de hotkeys sem mexer no parser.
 

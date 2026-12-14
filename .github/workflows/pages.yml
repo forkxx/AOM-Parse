@@ -32,6 +32,8 @@ jobs:
       - run: npm run build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          # Opcional: URL do proxy do aomstats (variável do repositório AOMSTATS_PROXY), veja docs/fontes-de-dados.md
+          VITE_AOMSTATS_PROXY: ${{ vars.AOMSTATS_PROXY }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/web/dist
