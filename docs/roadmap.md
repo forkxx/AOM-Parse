@@ -31,7 +31,8 @@
 
 - [x] Fonte dos replays: o próprio aomstats.io (`/api/profile/{id}/matches` + `/static/replays/{arquivo}`), veja [fontes de dados](fontes-de-dados.md)
 - [x] Página "Perfil AOM Stats": lista as partidas e analisa o replay de cada uma no navegador
-- [ ] Confirmar CORS do aomstats.io no site publicado; se bloquear, publicar o proxy `proxy/aomstats-worker.js`
+- [x] CORS do aomstats.io: bloqueado no navegador
+- [ ] Publicar o proxy `proxy/aomstats-worker.js` na Cloudflare e ligar o site a ele
 - [ ] Página do jogador: evolução das métricas ao longo das partidas, comparação entre jogadores
 - [ ] Contato com o autor do aomstats.io sobre integração
 
@@ -43,7 +44,7 @@
 
 ## Questões em aberto
 
-1. **CORS do aomstats.io.** Os replays vêm do aomstats.io; falta confirmar se o navegador pode buscá-los direto do GitHub Pages ou se precisamos do proxy.
+1. **Proxy do aomstats.io.** O aomstats não libera CORS, então dependemos de um Cloudflare Worker (gratuito). Vale pedir ao autor do aomstats para liberar CORS e dispensar o proxy.
 2. **Seleção no replay.** O lote grava a seleção mesmo quando não há comando no tick? Isso define a precisão de "selecionar grupo N".
 3. **Replays antigos.** Até quantos patches para trás vale a pena suportar?
 4. **Hospedagem.** GitHub Pages (simples, já configurado no workflow) ou Cloudflare Pages (melhor se o backend for em Workers)?

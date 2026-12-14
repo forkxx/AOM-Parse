@@ -35,13 +35,13 @@ URL do perfil (profile_id)
 
 O `profile_id` do AOM Stats é o mesmo id de perfil da Relic Link.
 
-### CORS
+### CORS e proxy
 
-Tudo roda no navegador, então o aomstats.io precisa responder com `Access-Control-Allow-Origin` para o site no GitHub Pages conseguir ler as respostas. Isso **ainda não foi confirmado**. Se o navegador bloquear:
+Tudo roda no navegador, e **o aomstats.io não libera CORS** (confirmado em dezembro de 2026 no site publicado: o navegador bloqueia a leitura das respostas). Por isso o site passa por um proxy pequeno, [`proxy/aomstats-worker.js`](../proxy/aomstats-worker.js), publicado como Cloudflare Worker (plano gratuito). Ele só repassa `GET` em `/api/...` e `/static/replays/...` e adiciona `Access-Control-Allow-Origin`.
 
-- o site mostra um aviso com o link direto do replay, para baixar e arrastar em "Analisar replay";
-- a solução automática é um proxy pequeno: [`proxy/aomstats-worker.js`](../proxy/aomstats-worker.js) (Cloudflare Worker, plano gratuito). Basta publicá-lo e fazer o build do site com `VITE_AOMSTATS_PROXY=https://<worker>.workers.dev`;
-- alternativa sem conta externa: pedir ao autor do aomstats para liberar CORS nesses dois caminhos.
+- Publicação: workflow **Deploy proxy** (`.github/workflows/proxy.yml`), a cada mudança em `proxy/` na main ou manualmente. Usa os secrets do repositório `CLOUDFLARE_API_TOKEN` (token com o modelo "Edit Cloudflare Workers") e `CLOUDFLARE_ACCOUNT_ID`. Sem eles, o workflow só avisa e não faz nada.
+- O site usa a URL do proxy definida em `apps/web/src/aomstats.ts` (pode ser trocada no build com `VITE_AOMSTATS_PROXY`). Sem proxy, ele cai no aviso com link direto do replay.
+- Alternativa sem proxy: pedir ao autor do aomstats para liberar CORS nesses caminhos.
 
 ## 3. API da Relic Link / World's Edge
 
