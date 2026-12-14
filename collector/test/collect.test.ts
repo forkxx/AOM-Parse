@@ -88,10 +88,10 @@ describe('coletor', () => {
     expect(client.downloads).toHaveLength(1)
   })
 
-  it('respeita o limite de replays por execução, baixa o 1v1 ranqueado primeiro e deixa o resto para depois', async () => {
+  it('respeita o limite de replays por execução, baixa 1v1 (inclusive Custom) antes de equipes e deixa o resto para depois', async () => {
     const db = memoryDb()
-    const a = { ...(await fakeMatch(10, 'oasis-odi-vs-fux.mythrec', NOW - 60)), leaderboard: 0 }
-    const b = { ...(await fakeMatch(11, 'tundra-fux-vs-tsu.mythrec', NOW - 7200)), leaderboard: 1 }
+    const a = { ...(await fakeMatch(10, 'alfheim-2v2-gdm-zapata.mythrec', NOW - 60)), leaderboard: 2 }
+    const b = { ...(await fakeMatch(11, 'tundra-fux-vs-tsu.mythrec', NOW - 7200)), leaderboard: 0 }
     const seed = 555
     const client = fakeClient({ [seed]: [a, b] })
     const r = await collect(db, client, opts([seed], { maxReplays: 1 }))

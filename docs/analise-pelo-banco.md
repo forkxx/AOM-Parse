@@ -60,7 +60,7 @@ Worker /history/*                       ▼
 A coleta é contínua; o que muda é o tamanho da base. Enquanto o primeiro cálculo diário não tiver rodado, ou se o
 jogador buscado tiver menos de 3 partidas guardadas, a tela avisa ("banco em formação: N contas, M partidas") e oferece
 o modo de hoje (colar links e comparar ao vivo). A primeira coleta grande (os ~2.700 brasileiros ativos) leva alguns
-dias, porque cada execução baixa no máximo 100 replays.
+dias, porque cada execução baixa no máximo 150 replays.
 
 ## Onde está no código
 

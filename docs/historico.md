@@ -43,7 +43,7 @@ e manualmente (Actions → Coletar histórico → Run workflow, com ids extras o
    `COUNTRY_ACTIVE_DAYS` mudam isso).
 3. Lista as partidas recentes (três rankings) de até 200 contas: semente e site sempre; brasileiros e adversários
    depois de 20 h sem verificação e só se jogaram nos últimos 45 dias. Usa no máximo metade do tempo da execução.
-4. Baixa até 100 replays novos, **1v1 ranqueada primeiro**, depois equipes e o resto, das mais recentes para as mais
+4. Baixa até 150 replays novos, **partidas 1v1 primeiro (ranqueadas ou Custom)**, depois equipes ranqueadas e por último equipes Custom, das mais recentes para as mais
    antigas; roda o parser e grava o resumo e as impressões digitais de todos os jogadores. O que não couber fica para a
    próxima execução.
 5. Partidas sem replay há mais de 2 dias viram `no_replay` e não são olhadas de novo.
@@ -59,7 +59,7 @@ execução só avisa e termina sem erro.
 | Contas brasileiras no ranking do aomstats | 31.183 (1.369 ativas em 7 dias, 2.747 em 30 dias, 5.331 em 90 dias) |
 | Partidas com pelo menos um brasileiro | ~1.550 por dia (de ~6.500 no total), ~3,4 jogadores por partida |
 | Espaço no D1 | ~15 KB por partida → ~700 MB por mês se todas fossem guardadas; os 5 GB grátis duram ~7 meses |
-| Download do aomstats | replays de 5 a 13 MB; por isso o limite de ~1.200 replays por dia (100 a cada 2 h) |
+| Download do aomstats | replays de 5 a 13 MB; por isso o limite de ~1.800 replays por dia (150 a cada 2 h) |
 | GitHub Actions | repositório público: minutos ilimitados |
 
 A aba **Coletas** do site (`#/coletas`, lida de `GET /history/collector`) mostra a coleta atual ou a última, a próxima,

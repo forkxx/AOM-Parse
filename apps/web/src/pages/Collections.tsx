@@ -45,7 +45,7 @@ const REPO = 'https://github.com/forkxx/aom-parse'
 /** Limite de armazenamento do D1 grátis. */
 const DB_LIMIT = 5 * 1024 ** 3
 /** Replays baixados por execução (collector/src/collect.ts). */
-const REPLAYS_PER_RUN = 100
+const REPLAYS_PER_RUN = 150
 
 const SOURCE_LABEL: Record<string, string> = {
   seed: 'Contas fixas (lista do projeto)',
@@ -220,7 +220,7 @@ function CollectionsBody({ status, next }: { status: CollectorStatus; next: Date
       </div>
       {pendingNow > 0 && (
         <p className="muted">
-          Fila: {n(pendingNow)} replays novos esperando (cada coleta baixa até {REPLAYS_PER_RUN}, com o 1v1 ranqueado
+          Fila: {n(pendingNow)} replays novos esperando (cada coleta baixa até {REPLAYS_PER_RUN}, com as partidas 1v1, ranqueadas ou Custom,
           primeiro).
         </p>
       )}
