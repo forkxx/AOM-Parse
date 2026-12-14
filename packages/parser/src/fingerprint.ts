@@ -810,6 +810,12 @@ export const GROUP_SPECS: GroupSpec[] = [
   },
 ]
 
+/**
+ * Parecença usada para um grupo sem dado nos dois perfis: a nota média de pessoas diferentes na calibração de dez/2026
+ * (36 replays, 1.889 pares de contas: 43%).
+ */
+export const MISSING_GROUP_PRIOR = 0.43
+
 /** Peso do grupo "deuses" (cabeçalho). */
 const CIV_WEIGHT = 1
 
@@ -820,8 +826,13 @@ export function compareProfiles(
   b: ProfileFingerprint,
   civName: CivNamer = (id) => `#${id}`,
 ): Comparison {
+  // Nenhum dos dois usa Ctrl+N: "0 por minuto" dos dois lados dava 100% nos grupos de controle, o sinal de maior peso.
+  // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
+  const neitherUsesGroups = a.features.cgAssignKeys === null && b.features.cgAssignKeys === null
   const groups: GroupResult[] = GROUP_SPECS.map((g) => {
     const components = g.specs.map((s) => ({ ...s.compute(a.features, b.features), weight: s.weight ?? 1 }))
+    if (neitherUsesGroups && (g.id === 'grupos' || g.id === 'uso-grupos'))
+      for (const c of components) c.similarity = null
     let wsum = 0
     let total = 0
     for (const c of components) {
@@ -862,9 +873,14 @@ export function compareProfiles(
   let wsum = 0
   let total = 0
   for (const g of groups) {
-    if (g.similarity === null) continue
+    // Grupo sem dado nos dois lados (ex.: nenhum dos dois usa Ctrl+N) não é prova de nada. Antes ele saía da média, e
+    // a nota ficava só com os grupos fracos: em 4v4, pares de pessoas diferentes que nunca usam grupos chegavam a 84%.
+    // Agora ele entra com a parecença típica de pessoas diferentes. A seleção fica de fora: ela é vazia por definição
+    // para quem não gravou o replay.
+    const sim = g.similarity ?? (g.id === 'selecao' ? null : MISSING_GROUP_PRIOR)
+    if (sim === null) continue
     wsum += g.weight
-    total += g.weight * g.similarity
+    total += g.weight * sim
   }
   return { score: wsum ? total / wsum : 0, groups }
 }

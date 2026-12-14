@@ -14,7 +14,8 @@ import {
  * Achados da calibração de dez/2026 com 21 replays reais (veja docs/smurf-detector.md). As fixtures são 4 dos 21:
  * - yellow-river-3v3-reinicio: 3v3 com times -1 no lobby, reiniciada depois de 3 s;
  * - elysium-iamklaus-vs-torenboron: 1v1 personalizado com cheats e vagas vazias "Jogador 3..12";
- * - blue-lagoon-2v2-zapata-br e alfheim-2v2-gdm-zapata: as duas contas do Zapata, cada uma gravando o próprio replay.
+ * - blue-lagoon-2v2-zapata-br e alfheim-2v2-gdm-zapata: as duas contas do Zapata, cada uma gravando o próprio replay;
+ * - nile-shallows-4v4-tributos: 4v4 com 11 tributos e quatro jogadores que nunca usam Ctrl+N.
  */
 const cache = new Map<string, Promise<Replay>>()
 const load = (name: string) => {
@@ -134,5 +135,29 @@ describe('Smurf Detector com as duas contas do Zapata', () => {
         if (a === b || (a === br && b === gdm) || (a === gdm && b === br)) continue
         expect(compareProfiles(a, b).score).toBeLessThan(pair.score)
       }
+  })
+})
+
+describe('4v4 com tributos', () => {
+  it('tributo: quem manda vem do cabeçalho do comando, e o destinatário é sempre do mesmo time', async () => {
+    const r = await load('nile-shallows-4v4-tributos.mythrec')
+    const tributes = r.commands.commands.filter((c) => c.type === 19)
+    expect(tributes).toHaveLength(11)
+    expect(tributes[0]!.player).toBe(1)
+    expect(commandDetail(tributes[0]!)).toEqual({ kind: 'tribute', toPlayer: 7, resourceId: 2, resource: 'food', amount: 600, tax: 120 })
+    const team = (id: number) => r.players.find((p) => p.id === id)!.team
+    for (const t of tributes) {
+      const d = commandDetail(t) as { toPlayer: number; amount: number; tax: number }
+      expect(team(d.toPlayer)).toBe(team(t.player))
+      expect(d.tax).toBeCloseTo(d.amount * 0.2)
+    }
+  })
+
+  it('dois jogadores que nunca usam Ctrl+N não ficam parecidos só por isso', async () => {
+    const r = await load('nile-shallows-4v4-tributos.mythrec')
+    const ps = fingerprintReplay(r).map((f) => aggregateFingerprints(f.name, [f]))
+    const none = ps.filter((p) => p.features.cgAssignKeys === null)
+    expect(none.map((p) => p.name).sort()).toEqual(['Charley', 'Gønny', 'Kaian.costa', 'Sagii'])
+    for (const a of none) for (const b of none) if (a !== b) expect(compareProfiles(a, b).score).toBeLessThan(0.6)
   })
 })

@@ -46,7 +46,8 @@ export type CommandDetail =
   | { kind: 'timeShift'; building: number | null; to: Vec3 | null }
   /** Aldeões procuram abrigo (tecla de "buscar abrigo"). */
   | { kind: 'seekShelter'; units: number[] }
-  | { kind: 'tribute'; toPlayer: number; resourceId: number; resource: string; amount: number }
+  /** Tributo: quem manda é `GameCommand.player`; `tax` é a taxa cobrada (20% sem a tecnologia de cunhagem). */
+  | { kind: 'tribute'; toPlayer: number; resourceId: number; resource: string; amount: number; tax: number }
   | { kind: 'finishUnitTransform'; protoId: number; proto: string | null }
   | { kind: 'startUnitTransform'; protoId: number; proto: string | null }
   | { kind: 'setUnitStance'; stance: number }
@@ -163,9 +164,10 @@ export function commandDetail(c: GameCommand, tables?: GameTables): CommandDetai
       case 71:
         return { kind: 'seekShelter', units: c.units }
       case 19: {
-        // -1, -1, destinatário, recurso, quantidade (float), taxa (float, incerto), u8
-        const resourceId = i32(12)
-        return { kind: 'tribute', toPlayer: i32(8), resourceId, resource: RESOURCE_NAMES[resourceId] ?? 'unknown', amount: f32(16) }
+        // -1, -1, recurso, destinatário, quantidade (float), taxa (float), u8 1. Confirmado com 14 tributos (dez/2026):
+        // os destinatários são sempre do time de quem manda, e a taxa é 20% da quantidade.
+        const resourceId = i32(8)
+        return { kind: 'tribute', toPlayer: i32(12), resourceId, resource: RESOURCE_NAMES[resourceId] ?? 'unknown', amount: f32(16), tax: f32(20) }
       }
       case 23:
         return { kind: 'finishUnitTransform', protoId: i32(8), proto: name(tables?.protos, i32(8)) }
