@@ -104,6 +104,7 @@ const lines = [
   `Contas verificadas: ${report.profiles}`,
   `Replays guardados: ${report.parsed} (${report.fingerprints} impressões digitais)`,
   `Replays da World's Edge (fora do aomstats): ${report.worldsEdge}`,
+  `Reprocessadas por correção do parser: ${report.reparsed}`,
   `Partidas sem replay: ${report.noReplay}`,
   `Adversários novos acompanhados: ${report.opponentsAdded}`,
   `Replays para a próxima execução: ${report.pending}`,

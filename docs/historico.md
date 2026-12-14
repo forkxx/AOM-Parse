@@ -53,7 +53,12 @@ e manualmente (Actions → Coletar histórico → Run workflow, com ids extras o
    antigas marcadas `no_replay` antes disso (com `error` vazio) são procuradas de novo, 300 por execução.
 6. Partidas sem replay em nenhuma das duas fontes há mais de 2 dias viram `no_replay` (com `error` = "Sem replay no
    aomstats nem na World's Edge") e não são olhadas de novo.
-7. Adversários e aliados das contas `seed` e `site` passam a ser acompanhados (até 1.500).
+7. **Correções do parser:** cada partida processada grava a versão do parser em `match_parser`. Quando uma correção
+   muda a leitura de builds antigos, sobe `PARSER_VERSION` e entra uma linha em `PARSER_CHANGES`
+   (`packages/parser/src/version.ts`); o coletor baixa de novo (aomstats ou World's Edge) e reprocessa até 100 dessas
+   partidas por execução, antes das novas. Se o replay não existe mais, fica a leitura antiga com uma nota em
+   `match_parser.note`. Versão 2: builds antes do 601511 (o `prequeueTech` tinha 13 bytes e o resto da partida se perdia).
+8. Adversários e aliados das contas `seed` e `site` passam a ser acompanhados (até 1.500).
 
 Tudo roda em série, com 1 s entre requisições e nova tentativa espaçada em 429/5xx. Sem a permissão do D1 no token, a
 execução só avisa e termina sem erro.
