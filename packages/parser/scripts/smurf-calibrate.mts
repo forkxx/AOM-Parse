@@ -151,3 +151,12 @@ for (const acc of accounts) {
 console.log(`CONTA×CONTA  pessoas diferentes: ${accDiff.length} pares, média ${f3(mean(accDiff))}, p90 ${f3(pctl(accDiff, 0.9))}, p95 ${f3(pctl(accDiff, 0.95))}, p99 ${f3(pctl(accDiff, 0.99))}, máx ${f3(Math.max(...accDiff))}`)
 console.log(known.join('\n'))
 console.log('  pares de pessoas diferentes mais parecidos: ' + accDiffTop.sort((x, y) => y.s - x.s).slice(0, 5).map((x) => `${x.tag} ${f3(x.s)}`).join(', '))
+
+// 4. Regra da tela: "muito parecido" = nota ≥ limiar e cada conta é a mais parecida da outra.
+const best = new Map(accounts.map((a) => [a, accounts.filter((b) => b !== a).map((b) => ({ b, s: compareProfiles(fullProfiles.get(a)!, fullProfiles.get(b)!).score })).sort((x, y) => y.s - x.s)[0]!]))
+const mutual: { tag: string; s: number; same: boolean }[] = []
+for (const a of accounts) {
+  const m = best.get(a)!
+  if (a < m.b && best.get(m.b)!.b === a) mutual.push({ tag: `${nameOf.get(a)} × ${nameOf.get(m.b)}`, s: m.s, same: person(a) === person(m.b) })
+}
+console.log('PARES MÚTUOS (cada um é o mais parecido do outro): ' + mutual.sort((x, y) => y.s - x.s).map((m) => `${m.same ? '✔' : '✘'} ${m.tag} ${f3(m.s)}`).join(', '))

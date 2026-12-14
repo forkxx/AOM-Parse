@@ -5,7 +5,8 @@
       1076507196
     ],
     "Cafeína": [
-      1073826862
+      1073826862,
+      1077568185
     ],
     "Zapata": [
       1073749124,
@@ -17,9 +18,6 @@
     ]
   },
   "naoConfirmados": {
-    "_sobre": "Suspeitos sem confirmação: ficam fora do AUC (nem 'mesma pessoa' nem 'diferentes') e aparecem à parte.",
-    "Cafeína?": [
-      1075246976
-    ]
+    "_sobre": "Suspeitos sem confirmação: ficam fora do AUC (nem 'mesma pessoa' nem 'diferentes') e aparecem à parte."
   }
 }
