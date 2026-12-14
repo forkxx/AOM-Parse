@@ -107,4 +107,37 @@ describe('Worker /history', () => {
     expect((await worker.fetch(new Request('https://x/reports?kind=x', { method: 'POST', body }), env)).status).toBe(400)
     expect((await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: 'oi' }), env)).status).toBe(400)
   })
+  it('busca, semelhantes e envio de replay pelo site', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const env = { DB: d1Binding(raw) }
+    const { fingerprintReplay, readReplay, FINGERPRINT_VERSION } = await import('@aom-parse/parser')
+    const replay = await readReplay(fixture('oasis-odi-vs-fux.mythrec'))
+    const prints = fingerprintReplay(replay).map((data, i) => ({ slot: replay.players[i]!.id, data }))
+    const body = JSON.stringify({ guid: replay.settings!.gameGuid, version: FINGERPRINT_VERSION, map: replay.map, fingerprints: prints })
+    const up = () => worker.fetch(new Request('https://x/history/upload', { method: 'POST', body }), env)
+    const first = await (await up()).json()
+    expect(first.status).toBe('saved')
+    expect(first.matchId).toBeLessThan(0)
+    expect((await (await up()).json()).status).toBe('exists')
+    expect(raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 2 })
+    expect((await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: '{"guid":"x"}' }), env)).status).toBe(400)
+
+    // Antes do cálculo diário, a busca cai nas impressões digitais guardadas.
+    const name = prints[0]!.data.name
+    const found = await (await worker.fetch(new Request(`https://x/history/search?q=${encodeURIComponent(name.slice(0, 4))}`), env)).json()
+    expect(found.results[0]).toMatchObject({ profile_id: prints[0]!.data.profileId, replays: 1 })
+    expect(found.computedAt).toBeNull()
+
+    const { computeSimilarity, similaritySql } = await import('../src/similarity.js')
+    const rows = prints.map((p) => ({ match_id: first.matchId, profile_id: p.data.profileId!, start: 1, upload: true, data: p.data }))
+    for (const sql of similaritySql(computeSimilarity(rows, { minReplays: 1, maxReplays: 30, top: 5 }), 77)) raw.exec(sql)
+    const sim = await (await worker.fetch(new Request(`https://x/history/similar/${prints[0]!.data.profileId}`), env)).json()
+    expect(sim.computedAt).toBe(77)
+    expect(sim.profile).toMatchObject({ replays: 1, uploads: 1 })
+    expect(sim.similar).toHaveLength(1)
+    expect(sim.similar[0]).toMatchObject({ other_id: prints[1]!.data.profileId, together: 1 })
+    const byId = await (await worker.fetch(new Request(`https://x/history/search?q=${prints[1]!.data.profileId}`), env)).json()
+    expect(byId.results).toHaveLength(1)
+  })
 })

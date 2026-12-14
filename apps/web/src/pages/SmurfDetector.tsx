@@ -28,12 +28,14 @@ import {
   fetchStoredHistory,
   groupMatches,
   trackProfile,
+  uploadFingerprints,
   type Match,
   type StoredFingerprint,
 } from '../aomstats'
 import { PairGauge, PairKeys, PairRadar } from '../SmurfVisuals'
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
+import { SmurfDbSearch } from '../SmurfDbSearch'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -100,7 +102,8 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
   const [dragging, setDragging] = useState(false)
   const [pair, setPair] = useState<[string, string] | null>(null)
 
-  const ids = [...new Set(inputs.flatMap(idsIn))]
+  const idsFromInputs = [...new Set(inputs.flatMap(idsIn))]
+  const ids = idsFromInputs
 
   /** Atualiza um campo. Se colarem vários links de uma vez, cada um vira uma linha. */
   function setInputAt(i: number, value: string) {
@@ -143,7 +146,8 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     })
   }
 
-  async function analyzeProfiles() {
+  async function analyzeProfiles(only?: number[]) {
+    const ids = only ?? idsFromInputs
     if (!ids.length) return
     setBusy(true)
     setLog([])
@@ -242,23 +246,56 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     setPendingSave(true)
   }
 
+  /** Vindo da busca no banco: põe as contas nos campos e analisa (o banco é usado primeiro, o aomstats completa). */
+  function compareFromDb(list: number[]) {
+    setInputs(list.map(String))
+    setPair(null)
+    void analyzeProfiles(list).then(() => {
+      if (list.length === 2) setPair([String(list[0]), String(list[1])])
+    })
+  }
+
   async function handleFiles(files: FileList | null) {
     if (!files?.length) return
     setBusy(true)
     setLog([])
     const next: Entry[] = []
+    let uploaded = 0
+    let alreadyIn = 0
     for (const file of Array.from(files)) {
       try {
         const replay = await readReplay(new Uint8Array(await file.arrayBuffer()))
         const source = `file:${replay.seed ?? ''}:${replay.envelope.ticks}:${replay.map}`
-        next.push(...fingerprintReplay(replay).map((f) => ({ ...f, source })))
+        const prints = fingerprintReplay(replay)
+        next.push(...prints.map((f) => ({ ...f, source })))
+        // Bônus: as impressões digitais (não o arquivo) entram no banco e ajudam as próximas análises.
+        const guid = replay.settings?.gameGuid
+        if (guid) {
+          const slots = prints.map((f) => replay.players.find((p) => (f.profileId != null ? p.profileId === f.profileId : p.name === f.name))?.id)
+          const sent = await uploadFingerprints({
+            guid,
+            version: FINGERPRINT_VERSION,
+            map: replay.map,
+            durationSecs: replay.envelope.durationSecs,
+            build: replay.build?.number ?? null,
+            fingerprints: prints.flatMap((data, i) => (slots[i] ? [{ slot: slots[i]!, data }] : [])),
+          })
+          if (sent === 'saved') uploaded++
+          else if (sent === 'exists') alreadyIn++
+        }
         if (replay.commands.error) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commands.error}).` })
       } catch (err) {
         say({ kind: 'error', text: `${file.name}: ${describe(err)}` })
       }
     }
     addEntries(next)
-    say({ kind: 'info', text: `${files.length} arquivo(s) lido(s).` })
+    say({
+      kind: 'info',
+      text:
+        `${files.length} arquivo(s) lido(s).` +
+        (uploaded ? ` ${uploaded} partida(s) nova(s) entraram no banco.` : '') +
+        (alreadyIn ? ` ${alreadyIn} já estavam no banco.` : ''),
+    })
     setBusy(false)
     setPendingSave(true)
   }
@@ -298,7 +335,11 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         parecidos. Use o resultado para investigar, nunca para acusar sozinho.
       </section>
 
-      <h2>1. Escolha as contas</h2>
+      <SmurfDbSearch onCompare={compareFromDb} onLive={(id) => compareFromDb([id])} busy={busy} />
+
+      <h2>
+        Comparar contas específicas <span className="muted">(opcional)</span>
+      </h2>
       <p className="muted">
         Cole o link do aomstats.io (ou o número do perfil) de cada conta suspeita, um por campo. Use "+ Adicionar
         conta" para cruzar quantas quiser. O site baixa as últimas partidas de cada uma, e os adversários dessas
@@ -366,7 +407,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         onDrop={onDrop}
       >
         <input type="file" accept=".mythrec,.gz" multiple onChange={(e) => void handleFiles(e.target.files)} />
-        {busy ? 'Lendo…' : 'Ou arraste replays (.mythrec / .mythrec.gz). Cada jogador vira um perfil, pelo id da conta.'}
+        {busy
+          ? 'Lendo…'
+          : 'Bônus: envie replays (.mythrec / .mythrec.gz). Cada jogador vira um perfil, e as impressões digitais (não o arquivo) entram no banco para ajudar as próximas análises.'}
       </label>
 
       {log.length > 0 && (
@@ -407,19 +450,19 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
 
       {profiles.length > 0 && (
         <>
-          <h2>2. Contas analisadas</h2>
+          <h2>Contas analisadas</h2>
           <ProfilesTable profiles={profiles} suspects={suspects} civName={civName} histories={histories} />
 
           {targets.length >= 2 && (
             <>
-              <h2>3. Quem se parece com quem</h2>
+              <h2>Quem se parece com quem</h2>
               <p className="muted">Clique em um par para ver o que bateu e o que não bateu.</p>
               <Matrix targets={targets} civName={civName} onPick={(a, b) => setPair([a, b])} selected={pair} />
               <SummaryShare targets={targets} civName={civName} replays={new Set(entries.map((e) => e.source)).size} />
             </>
           )}
 
-          <h2>{targets.length >= 2 ? '4' : '3'}. Mais parecidos com cada conta</h2>
+          <h2>Mais parecidos com cada conta</h2>
           <p className="muted">
             Comparação com todos os jogadores já carregados, inclusive os adversários. A linha "ele mesmo" mostra quanto
             os replays da própria conta se parecem entre si: é a referência do que é "mesma pessoa".

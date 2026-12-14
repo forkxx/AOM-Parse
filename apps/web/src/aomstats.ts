@@ -182,3 +182,70 @@ export function trackProfile(profileId: number): void {
   if (BASE === AOMSTATS) return
   fetch(`${BASE}/history/track/${profileId}`, { method: 'POST' }).catch(() => {})
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Smurf Detector pelo banco (docs/analise-pelo-banco.md)
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface DbAccount {
+  profile_id: number
+  name: string | null
+  replays: number
+  uploads: number
+  last_match: number | null
+}
+
+export interface DbSimilar {
+  profileId: number
+  name: string | null
+  /** Partidas guardadas agora (pode ser maior que no último cálculo). */
+  storedReplays: number
+  profile: (DbAccount & { civs: Record<string, number>; self_score: number | null }) | null
+  computedAt: number | null
+  compared: number | null
+  similar: {
+    rank: number
+    other_id: number
+    score: number
+    together: number
+    name: string | null
+    replays: number | null
+    uploads: number | null
+    last_match: number | null
+    self_score: number | null
+  }[]
+}
+
+async function historyGet<T>(path: string): Promise<T> {
+  if (BASE === AOMSTATS) throw new Error('o site está sem o servidor do histórico')
+  const res = await fetch(BASE + path)
+  if (!res.ok) throw new Error(`o servidor respondeu ${res.status}`)
+  return (await res.json()) as T
+}
+
+export const searchDb = (q: string) =>
+  historyGet<{ results: DbAccount[]; computedAt: number | null }>(`/history/search?q=${encodeURIComponent(q)}`)
+
+export const similarInDb = (profileId: number) => historyGet<DbSimilar>(`/history/similar/${profileId}`)
+
+/**
+ * Envia ao banco as impressões digitais de um replay lido no navegador (o arquivo não sai do aparelho).
+ * Devolve 'saved', 'exists' (a partida já estava no banco) ou null se não deu para enviar.
+ */
+export async function uploadFingerprints(payload: {
+  guid: string
+  version: number
+  map: string
+  durationSecs: number
+  build: number | null
+  fingerprints: { slot: number; data: import('@aom-parse/parser').ReplayFingerprint }[]
+}): Promise<'saved' | 'exists' | null> {
+  if (BASE === AOMSTATS) return null
+  try {
+    const res = await fetch(`${BASE}/history/upload`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) })
+    if (!res.ok) return null
+    return ((await res.json()) as { status: 'saved' | 'exists' }).status
+  } catch {
+    return null
+  }
+}

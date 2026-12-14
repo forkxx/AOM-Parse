@@ -85,3 +85,35 @@ CREATE TABLE IF NOT EXISTS runs (
   run_url TEXT,
   error_log TEXT
 );
+
+-- Id único da partida gravado no replay (gameguid): evita contar duas vezes a mesma partida vinda do coletor e de um
+-- replay enviado pelo site. Partidas enviadas pelo site ganham match_id negativo e replay_file 'upload'.
+CREATE TABLE IF NOT EXISTS match_guids (
+  guid TEXT PRIMARY KEY,
+  match_id INTEGER NOT NULL
+);
+
+-- Calculado uma vez por dia pelo workflow "Calcular semelhanças" (docs/analise-pelo-banco.md).
+-- profiles: uma linha por conta com impressão digital guardada (replays = partidas usadas, até as 30 mais recentes).
+CREATE TABLE IF NOT EXISTS profiles (
+  profile_id INTEGER PRIMARY KEY,
+  name TEXT,
+  replays INTEGER NOT NULL,
+  uploads INTEGER NOT NULL DEFAULT 0,
+  last_match INTEGER,
+  civs TEXT,
+  self_score REAL,
+  computed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS profiles_name ON profiles (name);
+
+-- As contas mais parecidas com cada conta (só contas com pelo menos 3 partidas). together = partidas em que as duas
+-- estavam juntas (contra ou no mesmo time), o que pesa contra serem a mesma pessoa.
+CREATE TABLE IF NOT EXISTS similar (
+  profile_id INTEGER NOT NULL,
+  rank INTEGER NOT NULL,
+  other_id INTEGER NOT NULL,
+  score REAL NOT NULL,
+  together INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (profile_id, rank)
+);

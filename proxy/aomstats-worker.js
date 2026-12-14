@@ -8,6 +8,9 @@
 //                                       jogadores de cada uma (para comparar mesmo depois que o aomstats apagar o replay)
 //   GET  /history/stats                 tamanho do banco
 //   GET  /history/collector             situação das coletas (aba "Coletas" do site)
+//   GET  /history/search?q=             contas do banco por nome ou id
+//   GET  /history/similar/{id}          as contas mais parecidas (calculadas uma vez por dia; docs/analise-pelo-banco.md)
+//   POST /history/upload                impressões digitais de um replay enviado no site (o arquivo não vem)
 //   POST /history/track/{id}            pede ao coletor para acompanhar a conta (o Smurf Detector chama ao analisar)
 //
 // E os relatórios salvos pelo site (link permanente #/relatorio/<id>):
@@ -25,6 +28,9 @@ const MAX_REPORT_BYTES = 1_800_000
 /** Limite total de relatórios, para ninguém encher o banco grátis (~5 GB). */
 const MAX_REPORTS = 20000
 const B32 = 'abcdefghijkmnpqrstuvwxyz23456789'
+/** Limite de partidas enviadas pelo site, e tamanho máximo de um envio. */
+const MAX_UPLOADS = 20000
+const MAX_UPLOAD_BYTES = 200_000
 /** Limite de contas pedidas pelo site, para ninguém encher o banco. */
 const MAX_SITE_TRACKED = 3000
 
@@ -100,6 +106,126 @@ async function history(request, url, env) {
       200,
       60,
     )
+  }
+  if (url.pathname === '/history/search' && request.method === 'GET') {
+    const q = (url.searchParams.get('q') || '').trim().slice(0, 60)
+    if (!q) return json({ results: [] })
+    const computed = await env.DB.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").first()
+    let results
+    if (/^\d{1,12}$/.test(q)) {
+      results = (await env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match FROM profiles WHERE profile_id = ?').bind(Number(q)).all()).results
+    } else {
+      const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`
+      results = (
+        await env.DB.prepare(
+          "SELECT profile_id, name, replays, uploads, last_match FROM profiles WHERE name LIKE ? ESCAPE '\\' ORDER BY replays DESC LIMIT 20",
+        )
+          .bind(like)
+          .all()
+      ).results
+    }
+    // Contas que entraram depois do último cálculo: procura direto nas impressões digitais guardadas.
+    if (!results.length) {
+      const where = /^\d{1,12}$/.test(q) ? 'profile_id = ?' : "name LIKE ? ESCAPE '\\'"
+      const arg = /^\d{1,12}$/.test(q) ? Number(q) : `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`
+      results = (
+        await env.DB.prepare(
+          `SELECT profile_id, name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
+           WHERE ${where} AND profile_id IS NOT NULL GROUP BY profile_id ORDER BY replays DESC LIMIT 20`,
+        )
+          .bind(arg)
+          .all()
+      ).results
+    }
+    return json({ results, computedAt: computed ? Number(computed.value) : null }, 200, 60)
+  }
+  const similar = url.pathname.match(/^\/history\/similar\/(\d{1,12})$/)
+  if (similar && request.method === 'GET') {
+    const id = Number(similar[1])
+    const [profile, rows, stored, computed] = await env.DB.batch([
+      env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match, civs, self_score FROM profiles WHERE profile_id = ?').bind(id),
+      env.DB.prepare(
+        `SELECT s.rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score
+         FROM similar s LEFT JOIN profiles p ON p.profile_id = s.other_id
+         WHERE s.profile_id = ? ORDER BY s.rank`,
+      ).bind(id),
+      env.DB.prepare('SELECT COUNT(*) AS n, MAX(name) AS name FROM fingerprints WHERE profile_id = ?').bind(id),
+      env.DB.prepare("SELECT key, value FROM meta WHERE key IN ('similarity_computed_at', 'similarity_compared')"),
+    ])
+    const meta = Object.fromEntries(computed.results.map((r) => [r.key, Number(r.value)]))
+    const p = profile.results[0] ?? null
+    return json(
+      {
+        profileId: id,
+        profile: p ? { ...p, civs: p.civs ? JSON.parse(p.civs) : {} } : null,
+        storedReplays: stored.results[0]?.n ?? 0,
+        name: p?.name ?? stored.results[0]?.name ?? null,
+        computedAt: meta.similarity_computed_at ?? null,
+        compared: meta.similarity_compared ?? null,
+        similar: rows.results,
+      },
+      200,
+      300,
+    )
+  }
+  if (url.pathname === '/history/upload' && request.method === 'POST') {
+    const text = await request.text()
+    if (text.length > MAX_UPLOAD_BYTES) return json({ error: 'envio grande demais' }, 413)
+    let body
+    try {
+      body = JSON.parse(text)
+    } catch {
+      return json({ error: 'JSON inválido' }, 400)
+    }
+    const guid = typeof body.guid === 'string' && /^[\w{}-]{8,80}$/.test(body.guid) ? body.guid : null
+    const prints = Array.isArray(body.fingerprints) ? body.fingerprints : []
+    const okPrint = (f) =>
+      f && Number.isInteger(f.slot) && f.slot >= 1 && f.slot <= 12 && f.data && typeof f.data === 'object' && f.data.features &&
+      Array.isArray(f.data.features.mix) && (f.data.profileId === null || Number.isSafeInteger(f.data.profileId))
+    if (!guid || !prints.length || prints.length > 12 || !prints.every(okPrint) || !Number.isInteger(body.version))
+      return json({ error: 'envio inválido' }, 400)
+    const known = await env.DB.prepare('SELECT match_id FROM match_guids WHERE guid = ?').bind(guid).first()
+    if (known) return json({ status: 'exists', matchId: known.match_id })
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM matches WHERE replay_file = 'upload'").first()
+    if (count.n >= MAX_UPLOADS) return json({ error: 'limite de envios atingido' }, 507)
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(guid)))
+    let matchId = 0
+    for (let i = 0; i < 6; i++) matchId = matchId * 256 + hash[i]
+    matchId = -(matchId || 1)
+    const now = Math.floor(Date.now() / 1000)
+    const players = prints.map((f) => ({ profileId: f.data.profileId, name: String(f.data.name ?? '').slice(0, 80), god: '', team: null, win: null }))
+    const stmts = [
+      env.DB.prepare('INSERT INTO match_guids (guid, match_id) VALUES (?, ?)').bind(guid, matchId),
+      env.DB.prepare(
+        `INSERT OR REPLACE INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, build, collected_at)
+         VALUES (?, ?, ?, ?, NULL, ?, 'upload', 'parsed', ?, ?)`,
+      ).bind(
+        matchId,
+        Number.isInteger(body.start) && body.start > 1.6e9 && body.start <= now ? body.start : now,
+        String(body.map ?? '').slice(0, 80),
+        Number.isFinite(body.durationSecs) ? Math.round(body.durationSecs) : null,
+        JSON.stringify(players),
+        Number.isInteger(body.build) ? body.build : null,
+        now,
+      ),
+      ...prints.map((f) =>
+        env.DB.prepare(
+          `INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data)
+           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+        ).bind(
+          matchId,
+          f.slot,
+          f.data.profileId,
+          String(f.data.name ?? '').slice(0, 80),
+          Number.isInteger(f.data.civId) ? f.data.civId : null,
+          Number.isFinite(f.data.minutes) ? f.data.minutes : null,
+          body.version,
+          JSON.stringify(f.data),
+        ),
+      ),
+    ]
+    await env.DB.batch(stmts)
+    return json({ status: 'saved', matchId })
   }
   const track = url.pathname.match(/^\/history\/track\/(\d{1,12})$/)
   if (track && request.method === 'POST') {

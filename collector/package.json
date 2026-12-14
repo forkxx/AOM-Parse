@@ -2,12 +2,13 @@
   "name": "@aom-parse/collector",
   "private": true,
   "version": "0.0.1",
-  "description": "Coletor agendado: guarda a impressão digital dos jogadores no banco antes que o aomstats apague os replays",
+  "description": "Coletor agendado: guarda a impress\u00e3o digital dos jogadores no banco antes que o aomstats apague os replays",
   "type": "module",
   "scripts": {
     "collect": "tsx src/main.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "similarity": "tsx src/similar-main.ts"
   },
   "dependencies": {
     "@aom-parse/parser": "*",

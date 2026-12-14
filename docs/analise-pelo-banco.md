@@ -62,8 +62,15 @@ jogador buscado tiver menos de 3 partidas guardadas, a tela avisa ("banco em for
 o modo de hoje (colar links e comparar ao vivo). A primeira coleta grande (os ~2.700 brasileiros ativos) leva alguns
 dias, porque cada execução baixa no máximo 100 replays.
 
-## Ordem de implementação
+## Onde está no código
 
-1. Tabelas `profiles`, `similar` e `match_guids`; script de cálculo e workflow diário.
-2. Rotas `search`, `similar` e `upload` no Worker.
-3. Tela nova do Smurf Detector (busca no banco como padrão, colar links como opção, upload como bônus).
+| Parte | Arquivo |
+| --- | --- |
+| Tabelas `profiles`, `similar`, `match_guids` | [`collector/schema.sql`](../collector/schema.sql) |
+| Cálculo diário | [`collector/src/similarity.ts`](../collector/src/similarity.ts), [`collector/src/similar-main.ts`](../collector/src/similar-main.ts), workflow **Calcular semelhanças** (06:40 UTC, ou Run workflow) |
+| Rotas `search`, `similar`, `upload` | [`proxy/aomstats-worker.js`](../proxy/aomstats-worker.js) |
+| Tela | [`apps/web/src/SmurfDbSearch.tsx`](../apps/web/src/SmurfDbSearch.tsx) (busca no banco) e `pages/SmurfDetector.tsx` (contas específicas e envio de replays) |
+
+Clicar numa conta parecida carrega as duas contas na análise detalhada de baixo (impressões digitais do banco
+primeiro, aomstats para completar) e abre o painel do par; esse resultado é salvo com link permanente como qualquer
+outro.

@@ -531,3 +531,11 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .run-running { color: var(--info); }
 .collect-errors { padding-left: 1.1rem; font-size: 0.9rem; }
 .collect-errors li { margin: 0.3rem 0; word-break: break-word; }
+
+/* Smurf Detector pelo banco */
+.db-search { margin-bottom: 2rem; }
+.db-result { margin-top: 1rem; }
+.db-result h3 { margin-top: 0; }
+.db-bars li { grid-template-columns: minmax(10rem, 2fr) 1fr 3rem; }
+.db-bars .bar-label { white-space: normal; }
+.small { font-size: 0.8rem; }
