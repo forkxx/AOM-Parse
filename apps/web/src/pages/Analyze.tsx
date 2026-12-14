@@ -57,7 +57,10 @@ export function Analyze() {
   return (
     <>
       <h1>Analisar replay</h1>
-      <p>O arquivo é lido no seu navegador e não é enviado a nenhum servidor.</p>
+      <p>
+        O arquivo é lido no seu navegador e não é enviado a nenhum servidor. Só o resultado da análise fica salvo, com
+        um link permanente (veja <a href="#/relatorios">Relatórios</a>).
+      </p>
 
       <label
         className={`dropzone${dragging ? ' active' : ''}`}

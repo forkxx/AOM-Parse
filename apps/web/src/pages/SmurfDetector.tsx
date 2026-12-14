@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
 import {
   FINGERPRINT_VERSION,
   GROUP_SPECS,
@@ -32,9 +32,11 @@ import {
   type StoredFingerprint,
 } from '../aomstats'
 import { PairGauge, PairKeys, PairRadar } from '../SmurfVisuals'
+import { useSaveReport, type SaveState } from '../reports'
+import { SavedReportLink } from '../SavedReportLink'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
-type Entry = ReplayFingerprint & { source: string }
+export type Entry = ReplayFingerprint & { source: string }
 
 type Status = { kind: 'info' | 'error'; text: string }
 
@@ -53,16 +55,44 @@ const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round
 const STRONG = 0.7
 const MODERATE = 0.6
 
-export function SmurfDetector() {
-  const [inputs, setInputs] = useState<string[]>(['', ''])
-  const [perProfile, setPerProfile] = useState(8)
-  const [entries, setEntries] = useState<Entry[]>([])
-  const [suspects, setSuspects] = useState<string[]>([])
-  const [civNames, setCivNames] = useState<Record<number, string>>({})
+/**
+ * O resultado do Smurf Detector já calculado (impressões digitais de cada replay, histórico e escolhas da tela): é o
+ * que fica salvo no link permanente #/relatorio/<id>, e abre de novo sem baixar nenhum replay.
+ */
+export interface SmurfReportData {
+  kind: 'smurf'
+  v: 1
+  inputs: string[]
+  perProfile: number
+  entries: Entry[]
+  suspects: string[]
+  civNames: Record<number, string>
+  histories: Record<string, HistoryMatch[]>
+  countries: Record<string, string>
+}
+
+export function smurfReportTitle(d: SmurfReportData): string {
+  const names = d.suspects.map((key) => {
+    const e = d.entries.find((x) => (x.profileId != null ? String(x.profileId) : `nome:${x.name}`) === key)
+    return e?.name ?? key
+  })
+  const list = names.length ? names : [...new Set(d.entries.map((e) => e.name))].slice(0, 4)
+  return `Smurf Detector · ${list.join(', ')}`
+}
+
+export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; savedId?: string } = {}) {
+  const [inputs, setInputs] = useState<string[]>(saved?.inputs ?? ['', ''])
+  const [perProfile, setPerProfile] = useState(saved?.perProfile ?? 8)
+  const [entries, setEntries] = useState<Entry[]>(saved?.entries ?? [])
+  const [suspects, setSuspects] = useState<string[]>(saved?.suspects ?? [])
+  const [civNames, setCivNames] = useState<Record<number, string>>(saved?.civNames ?? {})
   /** Histórico do aomstats de cada conta buscada (por profileId). */
-  const [histories, setHistories] = useState<Record<string, HistoryMatch[]>>({})
+  const [histories, setHistories] = useState<Record<string, HistoryMatch[]>>(saved?.histories ?? {})
   /** País do perfil, quando o aomstats manda o campo (vem da API da Relic). */
-  const [countries, setCountries] = useState<Record<string, string>>({})
+  const [countries, setCountries] = useState<Record<string, string>>(saved?.countries ?? {})
+  /** Pede para salvar o resultado assim que a análise terminar e o estado estiver atualizado. */
+  const [pendingSave, setPendingSave] = useState(false)
+  const [toSave, setToSave] = useState<SmurfReportData | null>(null)
   const [log, setLog] = useState<Status[]>([])
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -89,6 +119,14 @@ export function SmurfDetector() {
     .filter((p): p is ProfileFingerprint => p !== undefined)
 
   const say = (s: Status) => setLog((l) => [...l, s])
+
+  useEffect(() => {
+    if (!pendingSave || busy) return
+    setPendingSave(false)
+    if (entries.length) setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries })
+  }, [pendingSave, busy, entries, inputs, perProfile, suspects, civNames, histories, countries])
+  const saveState = useSaveReport(toSave, smurfReportTitle)
+  const linkState: SaveState = toSave ? saveState : savedId ? { status: 'saved', id: savedId } : { status: 'idle' }
 
   function addEntries(next: Entry[]) {
     setEntries((old) => {
@@ -193,6 +231,7 @@ export function SmurfDetector() {
       }
     }
     setBusy(false)
+    setPendingSave(true)
   }
 
   async function handleFiles(files: FileList | null) {
@@ -213,6 +252,7 @@ export function SmurfDetector() {
     addEntries(next)
     say({ kind: 'info', text: `${files.length} arquivo(s) lido(s).` })
     setBusy(false)
+    setPendingSave(true)
   }
 
   function onDrop(e: DragEvent) {
@@ -228,6 +268,7 @@ export function SmurfDetector() {
     setSuspects([])
     setLog([])
     setPair(null)
+    setToSave(null)
   }
 
   const pairA = pair && byKey.get(pair[0])
@@ -329,6 +370,8 @@ export function SmurfDetector() {
           ))}
         </ul>
       )}
+
+      {profiles.length > 0 && <SavedReportLink state={linkState} />}
 
       {profiles.length > 0 && (
         <>

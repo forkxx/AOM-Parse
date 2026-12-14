@@ -10,7 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@aom-parse/parser": "*"
+    "@aom-parse/parser": "*",
+    "fflate": "^0.8.4"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

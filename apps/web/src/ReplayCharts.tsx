@@ -1,7 +1,7 @@
 import { useMemo, useState, type ComponentType, type CSSProperties } from 'react'
-import type { MatchSummary, Replay } from '@aom-parse/parser'
+import type { MatchSummary, ReplayPlayer } from '@aom-parse/parser'
 import { duration } from './pages/Analyze'
-import { replayStats, type EventKind, type TimelineEvent } from './replayStats'
+import type { EventKind, PlayerStats, TimelineEvent } from './replayStats'
 import { ERA_COLORS, KeyHeat, LineChart, type EraRow } from './ui/charts'
 import { IconBuilding, IconPower, IconTech, IconUnit } from './ui/icons'
 
@@ -9,9 +9,18 @@ import { IconBuilding, IconPower, IconTech, IconUnit } from './ui/icons'
  * Gráficos da análise de replay: curva de eAPM com as eras (sugestão 12), mapa de calor das teclas de grupo
  * (sugestão 13) e linha do tempo da build order (sugestão 16).
  */
-export function ReplayCharts({ replay, summary, colors }: { replay: Replay; summary: MatchSummary; colors: string[] }) {
-  const stats = useMemo(() => replayStats(replay), [replay])
-  const name = (id: number) => replay.players.find((p) => p.id === id)?.name ?? `Jogador ${id}`
+export function ReplayCharts({
+  players,
+  stats,
+  summary,
+  colors,
+}: {
+  players: ReplayPlayer[]
+  stats: PlayerStats[]
+  summary: MatchSummary
+  colors: string[]
+}) {
+  const name = (id: number) => players.find((p) => p.id === id)?.name ?? `Jogador ${id}`
   const color = (k: number) => colors[k % colors.length]!
   const totalMin = summary.durationSecs / 60
 
@@ -56,7 +65,7 @@ export function ReplayCharts({ replay, summary, colors }: { replay: Replay; summ
   )
 }
 
-function GroupKeys({ stats, name }: { stats: ReturnType<typeof replayStats>; name: (id: number) => string }) {
+function GroupKeys({ stats, name }: { stats: PlayerStats[]; name: (id: number) => string }) {
   const max = Math.max(1, ...stats.flatMap((s) => s.groupKeys))
   const any = stats.some((s) => s.groupKeys.some((v) => v > 0))
   return (
@@ -102,7 +111,7 @@ function BuildOrder({
   totalMin,
   color,
 }: {
-  stats: ReturnType<typeof replayStats>
+  stats: PlayerStats[]
   eras: EraRow[]
   name: (id: number) => string
   totalMin: number

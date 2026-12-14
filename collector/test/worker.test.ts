@@ -20,7 +20,7 @@ function d1Binding(raw: DatabaseSync) {
         bind: (...p: unknown[]) => ((params = p), stmt),
         all: async () => ({ results: raw.prepare(sql).all(...(params as never[])) }),
         first: async () => raw.prepare(sql).get(...(params as never[])) ?? null,
-        run: async () => raw.prepare(sql).run(...(params as never[])),
+        run: async () => ({ meta: { changes: Number(raw.prepare(sql).run(...(params as never[])).changes) } }),
       }
       return stmt
     },
@@ -75,5 +75,26 @@ describe('Worker /history', () => {
 
     expect((await worker.fetch(new Request('https://x/history/profile/abc'), env)).status).toBe(404)
     expect((await worker.fetch(new Request('https://x/history/stats'), {})).status).toBe(503)
+  })
+  it('salva relatórios com id pelo conteúdo e devolve o mesmo link', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const env = { DB: d1Binding(raw) }
+    const body = JSON.stringify({ kind: 'replay', v: 1, map: 'rm_oasis', players: [{ name: 'Zé' }] })
+    const post = () =>
+      worker.fetch(new Request('https://x/reports?kind=replay&title=Oasis%20%C2%B7%20Z%C3%A9', { method: 'POST', body }), env)
+    const a = await (await post()).json()
+    const b = await (await post()).json()
+    expect(a.id).toMatch(/^[a-z0-9]{12}$/)
+    expect(b.id).toBe(a.id)
+    const got = await worker.fetch(new Request(`https://x/reports/${a.id}`), env)
+    const report = await got.json()
+    expect(report).toMatchObject({ id: a.id, kind: 'replay', title: 'Oasis · Zé', data: JSON.parse(body) })
+    const list = await (await worker.fetch(new Request('https://x/reports'), env)).json()
+    expect(list.reports).toHaveLength(1)
+    expect(list.reports[0].data).toBeUndefined()
+    expect((await worker.fetch(new Request('https://x/reports/aaaaaaaaaaaa'), env)).status).toBe(404)
+    expect((await worker.fetch(new Request('https://x/reports?kind=x', { method: 'POST', body }), env)).status).toBe(400)
+    expect((await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: 'oi' }), env)).status).toBe(400)
   })
 })
