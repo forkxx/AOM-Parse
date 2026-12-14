@@ -10,6 +10,7 @@ export type { ProfileValue } from './metadata.js'
 export { parseCommandLog, COMMAND_NAMES, TICKS_PER_SECOND, CommandFormatError } from './commands.js'
 export type { CommandLog, CommandBatch, GameCommand, Vec3 } from './commands.js'
 export * from './fingerprint.js'
+export * from './history.js'
 
 import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'

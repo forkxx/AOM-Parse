@@ -1,0 +1,117 @@
+# Smurf Detector: pesquisa e auditoria do algoritmo
+
+Este documento junta duas coisas: o que a pesquisa (acadêmica e da comunidade) diz sobre como identificar smurfs e contas da mesma pessoa, e os 20 ciclos de auditoria feitos no algoritmo de comparação do AOM Parse em dezembro de 2026.
+
+## Resumo
+
+- A pesquisa aponta as **hotkeys** (quais teclas de grupo o jogador usa e para quê) como o sinal mais forte para reconhecer um jogador pelos replays, seguidas de **APM/ritmo**, **sequências de ações** e **ordem de construção**. Em StarCraft II, as hotkeys dos **primeiros minutos** já bastam para reconhecer jogadores profissionais.
+- Fora do replay, os sinais clássicos de smurf são: **derrotas muito curtas** (desistir cedo para derrubar o rating), **horários de jogo** parecidos e contas que **nunca jogam ao mesmo tempo**.
+- Depois dos 20 ciclos, no teste mais difícil (metades de partida, sem contar o deus escolhido), a separação entre "mesma pessoa" e "pessoas diferentes" foi de **AUC 0,87 para 1,00** e **d' de 1,71 para 4,39**. Nas partidas inteiras, a folga entre o par menos parecido da mesma pessoa e o par mais parecido de pessoas diferentes foi de **0,05 para 0,14**.
+- **Limite importante:** só temos 3 replays reais (6 jogadores, um deles, o Nexus, em todas). Os números são coerentes com a pesquisa, mas a amostra é pequena demais para afirmar a taxa de acerto. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
+
+## O que a pesquisa diz
+
+| Fonte | O que mediu | Resultado | O que aproveitamos |
+| --- | --- | --- | --- |
+| [Kaytoue et al., "Finding duplicate labels in behavioral data" (StarCraft II)](https://arxiv.org/abs/1508.00801) ([slides](https://dtai.cs.kuleuven.be/events/MLSA15/slides/session3_talk2_mehdi.pdf)) | 30 contagens de hotkeys (teclas 0–9 × atribuir/remover/selecionar) nos primeiros τ segundos, mais facção e APM; procura "aliases" (a mesma pessoa em contas diferentes) | ROC AUC perto de 100% em 955 partidas de 171 profissionais; "os usuários são reconhecíveis nos primeiros minutos" | Teclas do Ctrl+N, papel de cada tecla e rotina de abertura (ciclos 4, 7 e 14) |
+| [Liu, Ballinger e Louis, "Player Identification from RTS Game Replays" (SC2)](https://www.cse.unr.edu/~simingl/papers/publish/CATA2013%20Player%20Identification%20from%20RTS%20Game%20Replays.pdf) e a [versão de 2014](https://www.cse.unr.edu/~sushil/pubs/newestPapers/2014/wcci/PlayerIdentificationBuilderOrder.pdf) | 230 características: produção por fatia de 3 min, momento da primeira produção de cada coisa, APM | 41 jogadores: ~75% de acerto com APM e ~43% sem APM | APM é forte; ordem de construção ajuda (ainda depende dos nomes das unidades, veja "Próximos passos") |
+| [Ferramenta de identificação por hotkeys (vroMAD + sc2reader, TeamLiquid)](https://tl.net/forum/starcraft-2/429661-player-identification-tool-vromadsc2reader) | Perfil de hotkeys por jogador, similaridade de cosseno contra uma base de replays | Sem taxa formal; o autor considera forte um nome que domina o topo com similaridade ≥ 0,96 | Cosseno nas distribuições de teclas (ciclo 12) e o "ranking contra todos" da tela |
+| [orc_brain (warcraft3.info)](https://warcraft3.info/orc_brain) | Rede neural simples com mix de ações, APM, grupos de controle atribuídos e usados, raça | 95% de acerto no primeiro palpite, numa base de ~2.000 jogadores; recomenda tratar partidas curtas como "pista, não prova" | Os mesmos grupos de métricas e a mesma ressalva |
+| [Automatic Player Identification in Dota 2](https://arxiv.org/abs/2008.12401v1) | Movimento do mouse, estatísticas da partida e estratégia | 95% para decidir se duas partidas são da mesma pessoa | Combinar fontes diferentes aumenta o acerto |
+| [Impressões digitais de comportamento em CS2](https://windowsforum.com/news/cs2-behavioral-fingerprints-could-link-smurf-accounts-from-match-demos.447630/) | Mouse e teclado em demos | Relatos de 98% a 100%, ainda sem auditoria; teclado e mouse pouco correlacionados (0,11) | Sinais independentes somam; contas compartilhadas quebram o método |
+| ["You Are Not My Teammate" (LoL, arXiv 2608.09132)](https://arxiv.org/abs/2608.09132v1) | Mudança entre o comportamento histórico e o recente da mesma conta | Impressões da mesma conta são distinguíveis das de outras | Ideia futura: detectar conta vendida/compartilhada (a mesma conta mudando de "dono") |
+| [Detecção de "rating droppers" em AoE2 (fórum oficial)](https://forums.ageofempires.com/t/automated-detection-of-rating-droppers-demonstrated-on-real-data/281933) | Partidas de até 6 min perdidas: > 75% das curtas perdidas e > 20% de partidas curtas | O grupo marcado ganhava ~72% das partidas longas | Coluna "Derrotas curtas" (ciclo 16) |
+
+Ressalvas da própria pesquisa: as taxas altas são em profissionais com muitos replays; jogadores com poucas partidas são mais difíceis; e quem joga com a mesma build do momento fica parecido sem ser a mesma pessoa.
+
+## O que dá para comparar no AoM Retold
+
+### No replay (medido ou inferido)
+
+| Sinal | Como | Nível |
+| --- | --- | --- |
+| Teclas do Ctrl+N e com que frequência | Comando 37 traz a tecla e se adiciona/remove | medido |
+| Papel de cada tecla (construção vs. exército) | Tamanho do grupo no Ctrl+N (1 entidade vs. várias) | medido |
+| Rotina de abertura | Teclas do Ctrl+N nos 5 primeiros minutos, momento do 1º Ctrl+N, ações no 1º minuto, 1ª pesquisa | medido |
+| Qual grupo recebe as ordens | Ordens dadas às unidades de um grupo salvo (Jaccard ≥ 0,6) | inferido |
+| Ritmo | eAPM, intervalo entre ações, formato da curva de APM | medido |
+| Mix e sequências de comandos | Proporção de cada tipo e pares de comandos seguidos | medido |
+| Shift e filas | Bit de Shift no comando, fila automática, pré-fila, treino em rajada | medido / inferido |
+| Cliques | Ordem repetida em até 2 s, pontos de encontro por construção; tamanho da seleção e clique no chão só informativos | medido / inferido |
+| Deus escolhido | Cabeçalho do replay | cabeçalho |
+
+O replay **não** grava: tecla apertada (se o jogador remapeou, não sabemos), câmera, cliques que não viram comando e a tecla de selecionar grupo.
+
+### No histórico do aomstats
+
+| Sinal | Leitura |
+| --- | --- |
+| Partidas ao mesmo tempo | A mesma pessoa não joga duas partidas de uma vez: indício **contra** (ou de conta compartilhada) |
+| Partidas juntas | As duas contas na mesma partida: às vezes o smurf joga contra a própria conta |
+| Horário de jogo | Cosseno da distribuição pelas 24 horas (com pelo menos 5 partidas em cada conta) |
+| Derrotas curtas | Fração de partidas de até 6 min perdidas; alerta se passar de 20% e a conta ganhar mais de 60% das longas |
+
+Esses sinais aparecem na tela, mas **não entram na nota**, porque vêm de outra fonte e não deu para medir o peso deles com dados reais daqui.
+
+## Como o algoritmo foi testado
+
+A bancada fica em [`packages/parser/scripts/smurf-audit.mts`](../packages/parser/scripts/smurf-audit.mts) (`npx tsx packages/parser/scripts/smurf-audit.mts <rótulo>`). Ela usa os 3 replays de teste, onde o Nexus aparece nas três partidas, e mede:
+
+- **Partidas inteiras:** 3 pares "mesma pessoa" (Nexus × Nexus) contra 12 pares de pessoas diferentes.
+- **Metades de partida:** cada jogador partido em 1ª e 2ª metade (12 amostras). Mais difícil, porque compara começo com fim de jogo.
+- **Sem deuses:** as mesmas contas sem o grupo "deuses", porque o Nexus sempre joga de Fuxi e isso facilitaria demais.
+- **6 primeiros minutos** e **deixa-um-fora** (perfil com 2 partidas do Nexus contra a 3ª).
+
+As medidas: **AUC** (chance de um par "mesma pessoa" ter nota maior que um par de pessoas diferentes), **d'** (distância entre as duas distribuições em desvios-padrão), **margem** (pior par da mesma pessoa menos melhor par de pessoas diferentes) e **vizinho mais próximo** (o mais parecido com cada amostra do Nexus, fora da mesma partida, é outro Nexus?).
+
+## Os 20 ciclos
+
+Números do teste mais difícil (metades, sem deuses) e da margem nas partidas inteiras sem deuses.
+
+| Ciclo | Mudança | Metades: AUC / d' | Inteiras: margem | Decisão |
+| --- | --- | --- | --- | --- |
+| 1 | Linha de base | 0,868 / 1,71 | 0,053 | — |
+| 2 | Dado ausente de um lado só (um usa grupos, o outro nunca) passa a contar como diferença, em vez de ser ignorado | 0,889 / 1,90 | 0,079 | mantido |
+| 3 | "Uso dos grupos": sobreposição (Jaccard ≥ 0,6) em vez de igualdade exata, porque unidades mortas continuam no grupo | 0,913 / 2,08 | 0,079 | mantido |
+| 4 | Nova: papel de cada tecla (grupo de 1 entidade vs. várias) | 0,917 / 2,18 | 0,076 | mantido |
+| 5 | Ações no 1º minuto e 1ª pesquisa só valem quando o trecho começa no início (eram 0 em recortes e geravam ruído) | 0,965 / 2,62 | 0,076 | mantido |
+| 6 | Tamanho da seleção, ordens para 1 unidade e clique no chão (dependem do exército e das lutas; ficaram abaixo do acaso) passam a só informativos | 0,981 / 2,94 | 0,114 | mantido |
+| 7 | Nova: rotina de abertura (teclas do Ctrl+N nos 5 primeiros min, 1º Ctrl+N). Peso 1 baixou a margem; peso 0,5 | 0,988 / 2,95 | 0,104 | mantido (peso 0,5) |
+| 8 | Nova: pares de comandos seguidos (n-gramas) | 0,986 / 2,94 | 0,104 | mantido (separa melhor que o mix simples) |
+| 9 | Linha de base da população (z-score por métrica) | 0,988 / 2,98 | 0,157 | revisto no 17 |
+| 10 | Ritmo: intervalo entre ações peso 2, curva de APM peso 0,5 | 0,991 / 3,09 | 0,166 | mantido |
+| 11 | Intervalos em 14 faixas finas | 0,988 / 2,94 | 0,170 | **revertido** (ruído) |
+| 12 | Cosseno em tudo: 1,000 / 3,74, mas margem 0,133. Híbrido (cosseno só nas teclas) | 0,993 / 3,43 | 0,179 | mantido o híbrido |
+| 13 | "Shift e filas" de peso 2 para 1 (diferença média de só 0,06). Último ajuste de peso, para não decorar 3 replays | 0,997 / 3,66 | 0,183 | mantido |
+| 14 | Novo teste: só os 6 primeiros minutos | AUC 1,000 / d' 8,5 | 0,239 | confirma a pesquisa |
+| 15 | Perfil pondera cada replay pela duração (teto de 20 min; < 3 min vale 0,2). Novo teste deixa-um-fora | — | — | mantido |
+| 16 | Indícios do histórico do aomstats (simultâneas, juntas, horários, derrotas curtas) | — | — | mantido (fora da nota) |
+| 17 | Revisão do ciclo 9: a normalização amplificava métricas de pouca variação. Sem ela | 1,000 / 4,39 | 0,143 | linha de base **removida** |
+| 18 | Limiares recalibrados: "muito parecido" ≥ 65%, "parecido em parte" ≥ 56% | — | — | mantido |
+| 19 | Tela: métricas só informativas marcadas, bloco do histórico, coluna "Derrotas curtas", textos | — | — | mantido |
+| 20 | Testes automáticos novos (deixa-um-fora e 6 primeiros minutos); 25 testes passando | — | — | mantido |
+
+### Estado final
+
+| Teste | Mesma pessoa | Pessoas diferentes |
+| --- | --- | --- |
+| Partidas inteiras, com deuses | 73% a 80% | 32% a 53% |
+| Perfil com 2 partidas vs. a 3ª | 77% a 82% | no máximo 40% |
+| Metades de partida, sem deuses | sempre acima (AUC 1,0) | no máximo 55% |
+| 6 primeiros minutos, sem deuses | sempre acima | margem de 22 pontos |
+
+As métricas que mais separaram, nos dois testes: teclas do Ctrl+N, papel de cada tecla, grupo que recebe as ordens, rotina de abertura e intervalo entre ações (AUC ≥ 0,97). As mais fracas: fila automática, pré-fila e as três de seleção que viraram só informativas.
+
+## Dados para calibrar
+
+Esta sessão não conseguiu baixar replays do aomstats (a rede do ambiente bloqueia o site e o proxy). Para transformar a nota em uma probabilidade confiável:
+
+1. **20 a 30 contas diferentes com 5 replays cada** (100 a 150 replays, do build atual), de níveis variados. Isso dá a distribuição de "pessoas diferentes" de verdade e permite ajustar os pesos sem decorar.
+2. **5 a 10 pares conhecidos de conta principal + smurf** (jogadores que assumem a smurf publicamente, ou contas de streamers), com 5 replays em cada conta. É o teste que importa: smurfs jogam contra adversários mais fracos, e isso pode mudar ritmo e APM.
+3. **Alguns jogadores com dois deuses diferentes**, para medir o quanto a impressão digital muda com a civilização.
+
+## Próximos passos
+
+- Ler as tabelas XMB do replay para ter nomes de unidades e tecnologias: com elas entram a **ordem de construção** e **o que vai em cada grupo** (ex.: centro da cidade sempre no 8), que a pesquisa aponta como fortes.
+- Banco de impressões digitais para responder "com quem esta conta mais se parece" sem precisar informar os suspeitos, como o orc_brain.
+- Detectar mudança de dono da mesma conta (conta vendida ou compartilhada), comparando partidas antigas com recentes.

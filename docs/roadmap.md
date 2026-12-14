@@ -42,6 +42,8 @@
 - [x] Aba SMURF DETECTOR (`#/smurf-detector`): cruza contas do aomstats.io ou replays enviados e compara hábitos
 - [x] Impressão digital por jogador (`src/fingerprint.ts`): grupos de controle, uso de grupos (inferido), mix de comandos, ritmo/APM, Shift e filas, cliques, abertura, deuses
 - [x] Similaridade por grupo de métricas, nota ponderada, ranking contra todos os jogadores carregados e referência "ele mesmo"
+- [x] 20 ciclos de auditoria do algoritmo, com pesquisa e bancada de testes ([smurf-detector.md](smurf-detector.md))
+- [x] Indícios do histórico do aomstats: partidas simultâneas, partidas juntas, horários, derrotas curtas
 - [ ] Calibrar pesos e limiares com muitos replays (pares conhecidos de smurf/conta principal)
 - [ ] Usar os nomes das unidades/tecnologias (XMB) para comparar ordem de construção e composição dos grupos
 - [ ] Banco de impressões digitais para buscar "com quem esta conta mais se parece" sem precisar informar os suspeitos
