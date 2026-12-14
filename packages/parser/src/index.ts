@@ -7,7 +7,7 @@ export { parseEnvelope, BATCH_FOOTER } from './envelope.js'
 export type { Envelope } from './envelope.js'
 export { parseProfileKeys, parseBuild, UnknownKeyTypeError } from './metadata.js'
 export type { ProfileValue } from './metadata.js'
-export { parseCommandLog, COMMAND_NAMES, TICKS_PER_SECOND, CommandFormatError } from './commands.js'
+export { parseCommandLog, payloadSizesFor, LAYOUT_CHANGES, COMMAND_NAMES, TICKS_PER_SECOND, CommandFormatError } from './commands.js'
 export type { CommandLog, CommandBatch, GameCommand, Vec3 } from './commands.js'
 export * from './fingerprint.js'
 export * from './history.js'
@@ -171,7 +171,7 @@ export async function readReplay(file: Uint8Array): Promise<Replay> {
   }
   return {
     ...overview,
-    commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks),
+    commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks, overview.build?.number),
     tables,
     xmbFiles: [...parseXmbMap(data, overview.header).keys()],
     snapshot,
