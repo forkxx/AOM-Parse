@@ -34,6 +34,9 @@ nav a[aria-current='page'], nav a:hover { color: var(--text); }
 
 main { max-width: 960px; margin: 0 auto; padding: 2rem; }
 footer { max-width: 960px; margin: 0 auto; padding: 2rem; color: var(--muted); font-size: 0.85rem; }
+.install { margin-bottom: 1.25rem; }
+.install-button { border: 0; cursor: pointer; font: inherit; font-size: 0.95rem; font-weight: 600; }
+.install-help { margin: 0.75rem 0 0; padding: 0.9rem 1rem 0.9rem 2.2rem; max-width: 28rem; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; color: var(--text); }
 
 .hero { padding: 2rem 0 2.5rem; }
 .hero h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.15; margin: 0 0 1rem; }

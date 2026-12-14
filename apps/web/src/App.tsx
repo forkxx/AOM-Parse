@@ -3,6 +3,7 @@ import { Home } from './pages/Home'
 import { Analyze } from './pages/Analyze'
 import { Profile } from './pages/Profile'
 import { Docs } from './pages/Docs'
+import { InstallButton } from './InstallButton'
 
 // Roteamento por hash: funciona em qualquer hospedagem estática sem configurar fallback.
 const routes = {
@@ -48,6 +49,7 @@ export function App() {
         <Page />
       </main>
       <footer>
+        <InstallButton />
         Projeto de fãs, sem relação com Microsoft, World's Edge ou Forgotten Empires. Formato do replay graças ao{' '}
         <a href="https://github.com/jerkeeler/restoration">restoration</a> e à comunidade.
       </footer>
