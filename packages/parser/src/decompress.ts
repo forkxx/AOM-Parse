@@ -1,3 +1,4 @@
+import { unzlibSync } from 'fflate'
 import { BinaryReader, indexOf } from './binary.js'
 
 export type Container = 'gzip' | 'l33t' | 'unknown'
@@ -23,15 +24,19 @@ async function inflate(bytes: Uint8Array, format: 'gzip' | 'deflate'): Promise<U
 export interface DecompressResult {
   /** Camadas encontradas, de fora para dentro. */
   layers: Container[]
-  /** Valor uint32 logo após "l33t" (provavelmente o tamanho descompactado; não confirmado). */
+  /** uint32 logo após "l33t": o tamanho descompactado (confirmado nos replays de teste). */
   l33tDeclaredSize: number
-  /** Dados descompactados: cabeçalho + log de comandos. */
+  /** Bytes do arquivo depois do gzip opcional (contêm o envelope RG e o log de comandos). */
+  raw: Uint8Array
+  /** Offset do marcador "l33t" em `raw`. */
+  l33tOffset: number
+  /** Dados descompactados do bloco l33t: a árvore do cabeçalho (nó BG). */
   data: Uint8Array
 }
 
 /**
  * Remove as camadas de compressão de um replay: gzip opcional (.mythrec.gz) e o bloco l33t,
- * que é "l33t" + uint32 + stream zlib.
+ * que é "l33t" + uint32 (tamanho descompactado) + stream zlib.
  */
 export async function decompressReplay(input: Uint8Array): Promise<DecompressResult> {
   const layers: Container[] = []
@@ -48,7 +53,9 @@ export async function decompressReplay(input: Uint8Array): Promise<DecompressRes
   }
   layers.push('l33t')
   const l33tDeclaredSize = new BinaryReader(bytes).u32(l33tAt + 4)
-  const data = await inflate(bytes.subarray(l33tAt + 8), 'deflate')
+  // O stream zlib não vai até o fim do arquivo: depois dele vem o log de comandos, sem compressão.
+  // DecompressionStream rejeita bytes depois do fim do stream, então usamos o fflate, que para no fim do stream.
+  const data = unzlibSync(bytes.subarray(l33tAt + 8))
 
-  return { layers, l33tDeclaredSize, data }
+  return { layers, raw: bytes, l33tOffset: l33tAt, l33tDeclaredSize, data }
 }

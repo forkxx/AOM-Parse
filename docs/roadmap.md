@@ -10,12 +10,14 @@
 
 ## Fase 1: parser completo
 
-- [ ] Metadados da partida (`BG/MP/ST`): jogadores, deuses, mapa, semente, build
+- [x] Metadados da partida (`BG/MP/ST`): jogadores, deuses (id), mapa, semente, build
+- [x] Envelope RG e localização do log de comandos
+- [x] Fixtures reais (3 replays ranqueados, build 608707)
 - [ ] Leitor de XMB e tradução de IDs (unidades, tecnologias, poderes)
 - [ ] Log de comandos: lotes por tick, cabeçalho comum de comando, seleção do lote
 - [ ] Todos os tipos de comando conhecidos pelo restoration, mais registro de desconhecidos sem abortar
 - [ ] Tabela de layouts por build
-- [ ] Fixtures reais e teste de oráculo contra o restoration
+- [ ] Teste de oráculo contra o restoration
 - [ ] Publicar `@aom-parse/parser` no npm
 
 ## Fase 2: análise de hotkeys e página do replay

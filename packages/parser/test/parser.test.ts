@@ -8,7 +8,7 @@ import {
   parseHeaderTree,
   readReplayOverview,
 } from '../src/index.js'
-import { bytes, concat, gzip, node, toMythrec } from './helpers.js'
+import { bytes, gzip, node, toMythrec } from './helpers.js'
 
 // Árvore sintética parecida com a de um replay: BG > (GM > GD > xx), MP > ST, e uma folha.
 const tree = node(
@@ -62,11 +62,10 @@ describe('parseHeaderTree', () => {
 
 describe('readReplayOverview', () => {
   it('junta descompressão e cabeçalho', async () => {
-    const commandLog = bytes(0x19, 0, 0, 0)
-    const overview = await readReplayOverview(toMythrec(concat(tree, commandLog)))
+    const overview = await readReplayOverview(toMythrec(tree))
     expect(overview.header.token).toBe('BG')
-    expect(overview.headerEnd).toBe(tree.length)
-    expect(overview.decompressedSize).toBe(tree.length + commandLog.length)
+    expect(overview.decompressedSize).toBe(tree.length)
+    expect(overview.players).toEqual([])
   })
 })
 

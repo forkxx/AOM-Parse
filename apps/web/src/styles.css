@@ -89,3 +89,8 @@ footer { max-width: 960px; margin: 0 auto; padding: 2rem; color: var(--muted); f
   color: var(--text);
   font-size: 1rem;
 }
+
+.players { width: 100%; border-collapse: collapse; margin: 0.5rem 0 1rem; }
+.players th, .players td { text-align: left; padding: 0.4rem 0.6rem; border-bottom: 1px solid var(--border); }
+.players th { color: var(--muted); font-weight: 500; font-size: 0.85rem; }
+.muted { color: var(--muted); font-size: 0.9rem; }

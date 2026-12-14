@@ -1,9 +1,15 @@
 import { useState, type DragEvent } from 'react'
-import { readReplayOverview, walk, type ReplayOverview } from '@aom-parse/parser'
+import { KNOWN_CIVS, readReplayOverview, walk, type ReplayOverview } from '@aom-parse/parser'
 
 type Result = { file: string; overview?: ReplayOverview; error?: string }
 
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
+
+function duration(secs: number) {
+  const m = Math.floor(secs / 60)
+  const s = Math.floor(secs % 60)
+  return `${m}:${String(s).padStart(2, '0')}`
+}
 
 export function Analyze() {
   const [results, setResults] = useState<Result[]>([])
@@ -65,26 +71,54 @@ function Overview({ overview }: { overview: ReplayOverview }) {
   const rows: { token: string; path: string; length: number; depth: number }[] = []
   walk(overview.header, (n, depth) => rows.push({ token: n.token, path: n.path, length: n.length, depth }))
 
+  const { envelope, build } = overview
+
   return (
     <>
       <dl className="stats">
         <div>
-          <dt>Camadas</dt>
-          <dd>{overview.layers.join(' → ')}</dd>
+          <dt>Mapa</dt>
+          <dd>{overview.map || '?'}</dd>
         </div>
         <div>
-          <dt>Compactado</dt>
-          <dd>{kb(overview.compressedSize)}</dd>
+          <dt>Duração</dt>
+          <dd>{duration(envelope.durationSecs)}</dd>
         </div>
         <div>
-          <dt>Descompactado</dt>
-          <dd>{kb(overview.decompressedSize)}</dd>
+          <dt>Build</dt>
+          <dd>{build?.number ?? '?'}</dd>
         </div>
         <div>
           <dt>Log de comandos</dt>
-          <dd>{kb(overview.decompressedSize - overview.headerEnd)}</dd>
+          <dd>{kb(envelope.commandLogSize)}</dd>
         </div>
       </dl>
+      <table className="players">
+        <thead>
+          <tr>
+            <th>#</th>
+            <th>Jogador</th>
+            <th>Deus maior</th>
+            <th>Time</th>
+          </tr>
+        </thead>
+        <tbody>
+          {overview.players.map((p) => (
+            <tr key={p.id}>
+              <td>{p.id}</td>
+              <td>
+                {p.profileId ? <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a> : p.name}
+              </td>
+              <td>{KNOWN_CIVS[p.civId] ?? `civ ${p.civId}`}</td>
+              <td>{p.team + 1}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="muted">
+        Arquivo: {overview.layers.join(' → ')}, {kb(overview.compressedSize)} no disco, cabeçalho de{' '}
+        {kb(overview.decompressedSize)} descompactado. Os comandos serão decodificados na próxima fase.
+      </p>
       <details>
         <summary>Árvore do cabeçalho ({rows.length} nós)</summary>
         <pre className="tree">

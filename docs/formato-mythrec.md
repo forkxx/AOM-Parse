@@ -4,27 +4,39 @@ O formato **não tem documentação oficial**. Tudo aqui vem de engenharia rever
 
 ## Visão geral
 
+Estrutura confirmada nos replays de teste (build 608707, dezembro de 2026):
+
 ```
 [ gzip opcional ]                    arquivos baixados de serviços costumam vir como .mythrec.gz
-  └─ [ bloco "l33t" ]                4 bytes "l33t" + 4 bytes (tamanho) + stream zlib
-       └─ dados descompactados
-            ├─ Cabeçalho             árvore de nós (token de 2 letras + tamanho uint32)
-            │    ├─ metadados        jogadores, deuses, mapa, semente, opções ("profile keys")
-            │    ├─ XMB              tabelas binárias (civs, techtree, proto, powers) que traduzem IDs em nomes
-            │    └─ J1               snapshot do estado do jogo no tick 0 (terreno TN, entidades Z1)
-            └─ Log de comandos       lotes por tick (20 ticks por segundo), cada lote com 0..N comandos
+  └─ envelope "RG"                   u32 7, "RG", u32 @23 = número de ticks, token "sv" + u32
+       ├─ [ bloco "l33t" ]           "l33t" + u32 (tamanho descompactado) + stream zlib
+       │    └─ Cabeçalho (nó BG)     árvore de nós (token de 2 letras + tamanho uint32)
+       │         ├─ FH               string do build, ex. "AoMRT_s.exe 608707 //stream/Athens/stable"
+       │         ├─ MP/ST            "profile keys": jogadores, deuses, mapa, semente, opções
+       │         ├─ GM/GD            tabelas XMB (civs, techtree, proto, powers) que traduzem IDs em nomes
+       │         └─ J1               snapshot do estado do jogo no tick 0 (terreno TN, entidades Z1)
+       └─ Log de comandos            SEM compressão, logo depois do stream zlib; lotes por tick (20/s)
 ```
 
 Todos os inteiros são **little-endian**. Strings são **UTF-16 LE**, com um `uint16` de quantidade de caracteres seguido de 2 bytes de preenchimento.
 
-## Camada 1: compressão
+## Camada 1: envelope e compressão
 
 | Bytes iniciais | Significado |
 | --- | --- |
 | `1f 8b` | gzip (o arquivo é `.mythrec.gz`). Descompacte e continue. |
-| `6c 33 33 74` (`l33t`) | Bloco l33t. Pule 8 bytes (`l33t` + `uint32`) e o resto é zlib. |
+| `07 00 00 00 52 47` | Envelope "RG" (todos os replays de teste). O bloco `l33t` aparece no byte 273. |
 
-O restoration procura o marcador `l33t` com `bytes.Index`, então ele pode não estar exatamente no byte 0 **(incerto: o que vem antes, quando há algo)**. O `uint32` depois de `l33t` parece ser o tamanho descompactado **(incerto)**.
+- `u32` no byte 23: número de lotes de comandos (ticks). Duração = ticks / 20 segundos.
+- Token `sv` seguido de `u32`: referência perto do fim do stream zlib. O primeiro lote de comandos começa 19 bytes antes do primeiro rodapé `19 00 00 00` depois dessa posição (método do restoration, confirmado nos 4 replays de teste).
+- O stream zlib **não vai até o fim do arquivo**. O `DecompressionStream` do navegador rejeita isso ("trailing junk"), por isso o parser usa o [fflate](https://github.com/101arrowz/fflate), que para no fim do stream.
+- O `uint32` depois de `l33t` é o tamanho descompactado (confirmado).
+
+## Profile keys (MP/ST)
+
+`int32` com o número de chaves e, para cada chave: string (nome), `int32` (tipo) e o valor. Tipos: 1 e 2 = `int32`, 3 = estado de sync (8 bytes), 4 = `int16`, 6 = bool, 10 = string. Chaves úteis: `gamemapname`, `gamerandomseed`, `gameplayerNname`, `gameplayerNciv` (deus maior), `gameplayerNteamid`, `gameplayerNcolor` e `gameplayerNrlinkid`, que é o **id do perfil no aomstats.io**.
+
+Deuses confirmados pelo nome dos arquivos de teste: 6 Set, 8 Odin, 14 Fuxi, 18 Tsukuyomi, 23 Quetzalcoatl.
 
 ## Camada 2: árvore do cabeçalho
 
@@ -51,7 +63,7 @@ Caminhos relevantes:
 | `BG/J1/TN` | Terreno: grupos de textura, grade de tiles, água, mapa de altura |
 | `BG/J1/Z1` | Todas as entidades no início da partida (id, dono, posição, proto) |
 
-O pacote [`@aom-parse/parser`](../packages/parser) já implementa as camadas 1 e 2.
+O pacote [`@aom-parse/parser`](../packages/parser) já implementa o envelope, a descompressão, a árvore do cabeçalho, o build e as profile keys. Observação: dentro de `J1` a varredura de tokens encontra muitos "nós" de 4 bytes que provavelmente são falsos positivos **(incerto)**.
 
 ## Camada 3: XMB
 
@@ -59,7 +71,7 @@ XMB é XML em formato binário. Os replays carregam suas próprias tabelas (civi
 
 ## Camada 4: log de comandos
 
-O jogo roda a **20 ticks por segundo**. O log é uma sequência de **lotes** (command lists), um por tick com atividade:
+O jogo roda a **20 ticks por segundo**. O log fica **fora** do bloco compactado e é uma sequência de **lotes** (command lists), um por tick:
 
 ```
 entryType   uint32 (máscara de bits: 1, 32, 64, 128)

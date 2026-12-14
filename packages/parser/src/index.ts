@@ -3,32 +3,91 @@ export { detectContainer, decompressReplay, ReplayFormatError } from './decompre
 export type { Container, DecompressResult } from './decompress.js'
 export { parseHeaderTree, findNode, walk, nodeEnd, NODES_WITH_CHILDREN, ROOT_TOKEN } from './header.js'
 export type { HeaderNode } from './header.js'
+export { parseEnvelope, BATCH_FOOTER } from './envelope.js'
+export type { Envelope } from './envelope.js'
+export { parseProfileKeys, parseBuild, UnknownKeyTypeError } from './metadata.js'
+export type { ProfileValue } from './metadata.js'
 
-import { decompressReplay } from './decompress.js'
+import { decompressReplay, type Container } from './decompress.js'
+import { parseEnvelope, type Envelope } from './envelope.js'
 import { parseHeaderTree, type HeaderNode } from './header.js'
-import type { Container } from './decompress.js'
+import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
+
+export interface ReplayPlayer {
+  /** Índice do jogador na partida (1..12). É o id usado nos comandos. */
+  id: number
+  name: string
+  /** Id do perfil Relic Link: o mesmo do aomstats.io/profile/{id}. */
+  profileId: number | null
+  /** Id numérico do deus maior. A tradução para nome vem das tabelas XMB (fase 1). */
+  civId: number
+  team: number
+  color: number
+}
 
 export interface ReplayOverview {
   layers: Container[]
   compressedSize: number
   decompressedSize: number
+  build: ReturnType<typeof parseBuild>
+  envelope: Envelope
+  map: string
+  seed: number | null
+  players: ReplayPlayer[]
   header: HeaderNode
-  /** Offset onde o cabeçalho termina e começa o log de comandos (fase 1). */
-  headerEnd: number
+  /** Todas as profile keys de BG/MP/ST, cruas. */
+  profileKeys: Map<string, ProfileValue>
+}
+
+function playersFrom(keys: Map<string, ProfileValue>): ReplayPlayer[] {
+  const players: ReplayPlayer[] = []
+  for (let i = 1; i <= 12; i++) {
+    const name = keys.get(`gameplayer${i}name`)
+    if (typeof name !== 'string' || name === '') continue
+    const rlink = keys.get(`gameplayer${i}rlinkid`)
+    players.push({
+      id: i,
+      name,
+      profileId: typeof rlink === 'string' && /^\d+$/.test(rlink) ? Number(rlink) : null,
+      civId: Number(keys.get(`gameplayer${i}civ`) ?? -1),
+      team: Number(keys.get(`gameplayer${i}teamid`) ?? -1),
+      color: Number(keys.get(`gameplayer${i}color`) ?? -1),
+    })
+  }
+  return players
 }
 
 /**
- * Ponto de entrada atual: descompacta o replay e lê a árvore do cabeçalho.
- * Metadados, XMB e comandos chegam na fase 1 (veja docs/roadmap.md).
+ * Ponto de entrada atual: descompacta o replay, lê o envelope, a árvore do cabeçalho e os metadados
+ * (build, mapa, jogadores). A decodificação dos comandos chega na fase 1 (veja docs/roadmap.md).
  */
 export async function readReplayOverview(file: Uint8Array): Promise<ReplayOverview> {
-  const { layers, data } = await decompressReplay(file)
+  const { layers, raw, data } = await decompressReplay(file)
   const header = parseHeaderTree(data)
+  const profileKeys = parseProfileKeys(data, header)
+  const seed = profileKeys.get('gamerandomseed')
   return {
     layers,
     compressedSize: file.length,
     decompressedSize: data.length,
+    build: parseBuild(data, header),
+    envelope: parseEnvelope(raw),
+    map: String(profileKeys.get('gamemapname') ?? ''),
+    seed: typeof seed === 'number' ? seed : null,
+    players: playersFrom(profileKeys),
     header,
-    headerEnd: header.offset + 6 + header.length,
+    profileKeys,
   }
+}
+
+/**
+ * Deuses maiores confirmados nos replays de teste (id do civ → nome), deduzidos dos nomes dos arquivos.
+ * A tabela completa virá do XMB "civs" embutido no próprio replay (fase 1).
+ */
+export const KNOWN_CIVS: Readonly<Record<number, string>> = {
+  6: 'Set',
+  8: 'Odin',
+  14: 'Fuxi',
+  18: 'Tsukuyomi',
+  23: 'Quetzalcoatl',
 }
