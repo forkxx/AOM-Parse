@@ -41,7 +41,7 @@ export interface CollectReport {
 
 export const DEFAULTS = {
   maxProfiles: 200,
-  maxReplays: 100,
+  maxReplays: 150,
   maxOpponents: 1500,
   noReplayAfterSecs: 2 * 86400,
   opponentRecheckSecs: 20 * 3600,
@@ -143,8 +143,15 @@ async function parseAndStore(db: Db, client: AomstatsClient, m: Match, file: str
   return rows.length
 }
 
-/** Ordem de download: 1v1 ranqueada, equipes ranqueada, o resto; dentro de cada uma, as mais recentes. */
-const LEADERBOARD_PRIORITY: Record<number, number> = { 1: 0, 2: 1 }
+/**
+ * Ordem de download. Partidas 1v1 primeiro, ranqueadas ou personalizadas (Custom), porque mostram os hábitos de uma
+ * pessoa só e smurfs costumam jogar Custom; depois equipes ranqueadas; por último equipes personalizadas. Dentro de cada
+ * faixa, as mais recentes primeiro.
+ */
+export function downloadPriority(m: Match): number {
+  if (m.players.length <= 2) return 0
+  return m.leaderboard === 2 ? 1 : 2
+}
 
 export async function collect(db: Db, client: AomstatsClient, opts: CollectOptions): Promise<CollectReport> {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000))
@@ -224,7 +231,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   }
 
   const queue = [...candidates.values()].sort(
-    (a, b) => (LEADERBOARD_PRIORITY[a.leaderboard] ?? 2) - (LEADERBOARD_PRIORITY[b.leaderboard] ?? 2) || b.start - a.start,
+    (a, b) => downloadPriority(a) - downloadPriority(b) || b.start - a.start,
   )
   for (const [i, m] of queue.entries()) {
     if (i >= opts.maxReplays || Date.now() > opts.deadline) {

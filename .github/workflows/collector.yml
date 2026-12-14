@@ -16,7 +16,7 @@ on:
       max_replays:
         description: Máximo de replays baixados nesta execução
         required: false
-        default: '100'
+        default: '150'
 
 concurrency:
   group: collector
