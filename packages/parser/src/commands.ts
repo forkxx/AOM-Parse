@@ -192,7 +192,9 @@ function readCommand(r: BinaryReader, start: number, tick: number): { cmd: GameC
   o += 4
   let player: number
   if (type === 19) {
-    player = r.u8(start + 7)
+    // Cabeçalho: u8 1, u32 tipo, u8 tipo, u32 jogador (@6). O restoration lia @7, que dava sempre 0 (confirmado com 14
+    // tributos em 4v4, dez/2026).
+    player = r.u8(start + 6)
     o += 4
   } else {
     if (r.u16(o) !== 1) throw new CommandFormatError(`esperava 1 no comando tipo ${type} (offset ${o})`)

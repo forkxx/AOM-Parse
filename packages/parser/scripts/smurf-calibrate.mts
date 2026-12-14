@@ -119,6 +119,7 @@ console.log(`DEIXA-UM-FORA  o replay guardado é o mais parecido com o resto da 
 
 // 3. Conta × conta
 const accDiff: number[] = []
+const accDiffTop: { tag: string; s: number }[] = []
 const known: string[] = []
 for (let i = 0; i < accounts.length; i++)
   for (let j = i + 1; j < accounts.length; j++) {
@@ -134,7 +135,10 @@ for (let i = 0; i < accounts.length; i++)
       continue
     }
     if (person(a) === person(b)) known.push(`  [mesma pessoa] ${tag}: ${f3(s)}`)
-    else accDiff.push(s)
+    else {
+      accDiff.push(s)
+      accDiffTop.push({ tag, s })
+    }
   }
 for (const acc of accounts) {
   if (!personOf.has(Number(acc)) && !unconfirmed.has(Number(acc))) continue
@@ -146,3 +150,4 @@ for (const acc of accounts) {
 }
 console.log(`CONTA×CONTA  pessoas diferentes: ${accDiff.length} pares, média ${f3(mean(accDiff))}, p90 ${f3(pctl(accDiff, 0.9))}, p95 ${f3(pctl(accDiff, 0.95))}, p99 ${f3(pctl(accDiff, 0.99))}, máx ${f3(Math.max(...accDiff))}`)
 console.log(known.join('\n'))
+console.log('  pares de pessoas diferentes mais parecidos: ' + accDiffTop.sort((x, y) => y.s - x.s).slice(0, 5).map((x) => `${x.tag} ${f3(x.s)}`).join(', '))
