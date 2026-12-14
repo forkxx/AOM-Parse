@@ -1,4 +1,5 @@
 import { TICKS_PER_SECOND, type CommandLog, type GameCommand } from './commands.js'
+import type { PlayerSetup } from './setup.js'
 
 /**
  * "Impressão digital" de comportamento de um jogador, extraída dos comandos de um replay, e comparação entre
@@ -121,6 +122,8 @@ export interface ReplayFingerprint {
   minutes: number
   commandCount: number
   features: Features
+  /** Conexão e configuração do jogador nesta partida (cabeçalho). */
+  setup?: PlayerSetup
 }
 
 export interface ReplayContext {

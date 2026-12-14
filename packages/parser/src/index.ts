@@ -11,6 +11,7 @@ export { parseCommandLog, COMMAND_NAMES, TICKS_PER_SECOND, CommandFormatError } 
 export type { CommandLog, CommandBatch, GameCommand, Vec3 } from './commands.js'
 export * from './fingerprint.js'
 export * from './history.js'
+export * from './setup.js'
 
 import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'
@@ -18,6 +19,7 @@ import { parseHeaderTree, type HeaderNode } from './header.js'
 import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
 import { parseCommandLog, type CommandLog } from './commands.js'
 import { fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
+import { playerSetup } from './setup.js'
 
 export interface ReplayPlayer {
   /** Índice do jogador na partida (1..12). É o id usado nos comandos. */
@@ -104,7 +106,10 @@ export async function readReplay(file: Uint8Array): Promise<Replay> {
 /** Impressão digital de cada jogador do replay (para o Smurf Detector). */
 export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
   return replay.players
-    .map((p) => fingerprintPlayer(replay, replay.commands, p.id))
+    .map((p): ReplayFingerprint | null => {
+      const f = fingerprintPlayer(replay, replay.commands, p.id)
+      return f && { ...f, setup: playerSetup(replay.profileKeys, p.id) }
+    })
     .filter((f): f is ReplayFingerprint => f !== null)
 }
 
