@@ -1,13 +1,14 @@
 # Smurf Detector: pesquisa e auditoria do algoritmo
 
-Este documento junta duas coisas: o que a pesquisa (acadêmica e da comunidade) diz sobre como identificar smurfs e contas da mesma pessoa, e os 20 ciclos de auditoria feitos no algoritmo de comparação do AOM Parse em dezembro de 2026.
+Este documento junta três coisas: o que a pesquisa (acadêmica e da comunidade) diz sobre como identificar smurfs e contas da mesma pessoa, os 20 ciclos de auditoria feitos no algoritmo de comparação do AOM Parse em dezembro de 2026 e a [calibração com 21 replays reais](#calibração-com-21-replays-reais-dez2026), com contas conhecidas da mesma pessoa.
 
 ## Resumo
 
 - A pesquisa aponta as **hotkeys** (quais teclas de grupo o jogador usa e para quê) como o sinal mais forte para reconhecer um jogador pelos replays, seguidas de **APM/ritmo**, **sequências de ações** e **ordem de construção**. Em StarCraft II, as hotkeys dos **primeiros minutos** já bastam para reconhecer jogadores profissionais.
 - Fora do replay, os sinais clássicos de smurf são: **derrotas muito curtas** (desistir cedo para derrubar o rating), **horários de jogo** parecidos e contas que **nunca jogam ao mesmo tempo**.
 - Depois dos 20 ciclos, no teste mais difícil (metades de partida, sem contar o deus escolhido), a separação entre "mesma pessoa" e "pessoas diferentes" foi de **AUC 0,87 para 1,00** e **d' de 1,71 para 4,39**. Nas partidas inteiras, a folga entre o par menos parecido da mesma pessoa e o par mais parecido de pessoas diferentes foi de **0,05 para 0,14**.
-- **Limite importante:** só temos 3 replays reais (6 jogadores, um deles, o Nexus, em todas). Os números são coerentes com a pesquisa, mas a amostra é pequena demais para afirmar a taxa de acerto. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
+- **Calibração com 21 replays reais (37 contas, 1v1 a 3v3):** a separação ficou mais modesta do que nos 3 replays da auditoria. Replay contra replay, **AUC 0,895** (era 1,00 nos 3 replays). As duas contas do Zapata deram **75%** de parecença, acima de todos os 629 pares de pessoas diferentes (máximo 69%). Os limiares subiram para **70%** ("muito parecido") e **60%** ("parecido em parte").
+- **Limite importante:** só um par de contas da mesma pessoa está confirmado nos dados (Zapata). A nota é um indício, não uma prova. A seção [Dados para calibrar](#dados-para-calibrar) diz o que ajudaria.
 
 ## O que a pesquisa diz
 
@@ -40,11 +41,11 @@ Ressalvas da própria pesquisa: as taxas altas são em profissionais com muitos 
 | Cliques | Ordem repetida em até 2 s, pontos de encontro por construção; tamanho da seleção e clique no chão só informativos | medido / inferido |
 | Deus escolhido | Cabeçalho do replay | cabeçalho |
 
-O replay **não** grava: tecla apertada (se o jogador remapeou, não sabemos), câmera, cliques que não viram comando e a tecla de selecionar grupo.
+O replay **não** grava: tecla apertada (se o jogador remapeou, não sabemos), câmera e cliques que não viram comando. A seleção só é gravada para **quem gravou o replay**; só dele dá para deduzir quando chamou um grupo (veja a [calibração](#calibração-com-21-replays-reais-dez2026)).
 
 ### Conexão e configuração (cabeçalho do replay)
 
-O replay **não grava ping** (o campo `gamelatency` vem 0), nem IP, hardware ou idioma (`gameregion` e `gamelanguage` vêm vazios). Grava:
+O replay **não grava ping** (o campo `gamelatency` vem 0), nem IP ou hardware (`gameregion` e `gamelanguage` vêm vazios). O **idioma do jogo de quem gravou** sai do nome traduzido da natureza no estado inicial ("Mãe Natureza" = português). Grava:
 
 | Campo | O que é | Uso |
 | --- | --- | --- |
@@ -53,6 +54,8 @@ O replay **não grava ping** (o campo `gamelatency` vem 0), nem IP, hardware ou 
 | `gameplayerNallowmilitaryautotrain` | Opção "treino militar automático" | Preferência do jogador |
 | `gameplayerNgamepad` | Joga com controle | Marca do dispositivo |
 | `gameplayerNpfentity` | Id da conta no PlayFab | É da conta, não da pessoa: não liga contas diferentes |
+| `J1/PL/BP/P2 @24` | O id do perfil Relic (o mesmo do aomstats). A auditoria lia como float ("2,953 do Nexus") | É da conta, não do PC: as duas contas do Zapata têm valores diferentes |
+| Idioma do jogo (snapshot) | Só de quem gravou o replay | Coluna "Idioma do jogo": nos 21 replays apareceram português, inglês, espanhol, italiano e francês |
 
 A [API da Relic](https://librematch.github.io/wiki/rlink/community/leaderboard/getrecentmatchhistory.html), que alimenta o aomstats, também não tem ping nem servidor, mas tem por perfil `country` (país), `leaderboardregion_id` e a plataforma (Steam ou Xbox, pelo prefixo do nome). Se o aomstats repassar o país, a tela mostra.
 
@@ -118,10 +121,54 @@ Números do teste mais difícil (metades, sem deuses) e da margem nas partidas i
 
 As métricas que mais separaram, nos dois testes: teclas do Ctrl+N, papel de cada tecla, grupo que recebe as ordens, rotina de abertura e intervalo entre ações (AUC ≥ 0,97). As mais fracas: fila automática, pré-fila e as três de seleção que viraram só informativas.
 
+## Calibração com 21 replays reais (dez/2026)
+
+Max mandou 21 replays do build 608707 (e um do 606844) com a informação de quem tem mais de uma conta: Klaus, Cafeína e Zapata. A bancada é [`scripts/smurf-calibrate.mts`](../packages/parser/scripts/smurf-calibrate.mts) (`npx tsx packages/parser/scripts/smurf-calibrate.mts <pasta> [rótulos.json]`), com os rótulos em [`scripts/smurf-labels.json`](../packages/parser/scripts/smurf-labels.json). Toda conta fora dos rótulos conta como uma pessoa diferente, o que é uma suposição: se houver outro smurf escondido na amostra, os números de "pessoas diferentes" pioram um pouco.
+
+### Quem é quem
+
+| Pessoa | Contas nos replays | Como foi identificado |
+| --- | --- | --- |
+| Zapata | `Zapata_BR` (1 replay) e `GDM_Zapata` (4) | Id de perfil diferente. O replay do Zapata_BR tem como mais parecidos as 3 partidas do GDM_Zapata (82%, 76%, 67%). Conta contra conta: 75%, o par mais alto entre 630 |
+| Cafeína | `Cafeína` (6) | Não há nenhum "Café treino" nos replays. A candidata é `トレンボロン` (2 replays): jogou no time da Cafeína, grava em português, usa só as teclas 1 e 2 e faz muita pré-fila, como a Cafeína. Conta contra conta deu só 55%, abaixo do limiar, porque as duas partidas dela têm pouca ação (eAPM 40 e 13). **Não confirmado**, fica fora do AUC |
+| Klaus | `iamklaus` (9) | Todos os "iamklaus" são a mesma conta. Nenhum outro jogador dos 21 replays joga parecido (ele usa a tecla 8 em ~50% dos Ctrl+N e nunca a 1). A segunda conta não foi achada; falta o nome |
+
+### Resultado
+
+| Teste | Antes (pesos da auditoria) | Depois |
+| --- | --- | --- |
+| Replay × replay, partidas diferentes: AUC / d' | 0,892 / 1,75 | **0,895 / 1,77** |
+| Contas diferentes da mesma pessoa (Zapata, 4 pares de replays) contra pessoas diferentes: AUC | 0,994 | **0,995** |
+| Deixa-um-fora: o replay guardado é o mais parecido com o resto da conta | 32 de 44 | 32 de 44 |
+| Conta × conta, pessoas diferentes (629 pares): média / p95 / máximo | 45% / 60% / 69% | **44% / 59% / 69%** |
+| Zapata_BR × GDM_Zapata | 75,0% | **74,9%** |
+
+Por grupo (replay × replay): grupos de controle 0,88, uso dos grupos 0,85, mix 0,75, ritmo 0,74, Shift e filas 0,74, ordens e cliques 0,74, abertura 0,61 e deuses 0,61. A curva de APM ficou no acaso de novo (0,50) e virou só informativa. O novo grupo **Seleção** (só de quem gravou) deu 0,97, mas em só 7 pares da mesma pessoa.
+
+Os erros do deixa-um-fora contam uma história útil:
+- **Cafeína em Olympus (3v3)**: eAPM 24 e nenhum Ctrl+N, contra 43 a 75 e teclas 1 e 2 nas outras 5 partidas. Ficou em 54º. Na mesma partida a トレンボロン, no time dela, também teve APM baixo. Isso combina com uma pessoa jogando duas contas ao mesmo tempo, mas é só uma hipótese.
+- **Helena_Troia, Balerion e Snowledge**: duas partidas de 3v3 no mesmo dia, com papéis diferentes no time. Em partida de equipe o jogador muda de função, e a impressão digital muda junto.
+
+### O que mudou no código
+
+1. **Seleção de quem gravou (novo grupo, peso 2):** o lote do replay traz a seleção só do jogador que gravou. Dela saem três métricas: trocas de seleção por minuto (Klaus 73 a 75, Zapata 40 a 47), grupos chamados por minuto (seleção igual a um grupo salvo sem Ctrl+N: Klaus 17 a 20, Zapata 3 a 4) e quais grupos ele chama. Só entram quando as **duas** contas gravaram replays; para os outros jogadores ficam vazias e não contam.
+2. **"Seleção e cliques" virou "Ordens e cliques":** essas métricas usam a lista de unidades de cada comando, que existe para todos os jogadores. Nada mais lia a seleção de quem não gravou.
+3. **Curva de APM:** peso 0,5 → 0 (AUC 0,52 e 0,50 nas duas medições).
+4. **Limiares:** "muito parecido" de 65% para **70%** (nenhum par de pessoas diferentes chegou lá) e "parecido em parte" de 56% para **60%** (95% dos pares de pessoas diferentes ficaram abaixo).
+5. **Conexão e configuração:** nova linha "Idioma do jogo", só com os replays que a própria conta gravou.
+6. Os pesos dos outros grupos ficaram como estavam: mudar abertura, deuses, mix ou grupos de controle moveu o AUC em no máximo 0,005, menos do que o ruído de uma amostra deste tamanho.
+
+### O que a amostra pequena não permite dizer
+
+- A taxa de acerto real: com um só par confirmado de contas, os 75% do Zapata são um ponto, não uma distribuição.
+- Se o grupo "Seleção" é tão bom quanto parece (7 pares).
+- Se 70% é o limiar certo. Ele foi escolhido acima do máximo de 629 pares, mas com mais contas algum par de pessoas diferentes vai passar.
+
 ## Dados para calibrar
 
 Esta sessão não conseguiu baixar replays do aomstats (a rede do ambiente bloqueia o site e o proxy). Para transformar a nota em uma probabilidade confiável:
 
+0. **Os nomes que faltam**: a segunda conta do Klaus e a "Café treino" da Cafeína (confirmar se é a トレンボロン).
 1. **20 a 30 contas diferentes com 5 replays cada** (100 a 150 replays, do build atual), de níveis variados. Isso dá a distribuição de "pessoas diferentes" de verdade e permite ajustar os pesos sem decorar.
 2. **5 a 10 pares conhecidos de conta principal + smurf** (jogadores que assumem a smurf publicamente, ou contas de streamers), com 5 replays em cada conta. É o teste que importa: smurfs jogam contra adversários mais fracos, e isso pode mudar ritmo e APM.
 3. **Alguns jogadores com dois deuses diferentes**, para medir o quanto a impressão digital muda com a civilização.

@@ -18,6 +18,7 @@ export * from './details.js'
 export * from './snapshot.js'
 export * from './settings.js'
 export * from './trailer.js'
+export * from './mapscript.js'
 export * from './audit.js'
 export { SYNC_CATEGORIES } from './envelope.js'
 
@@ -32,6 +33,7 @@ import { parseXmbMap, readGameTables, type GameTables } from './xmb.js'
 import { matchSettings, playerExtras, readHeaderExtras, readSyncState, type HeaderExtras, type MatchSettings, type PlayerExtra } from './settings.js'
 import { readMapSnapshot, type MapSnapshot } from './snapshot.js'
 import { parseSyncTrailer, type SyncTrailer } from './trailer.js'
+import { readMapScript, type MapScript } from './mapscript.js'
 
 export interface ReplayPlayer {
   /** Índice do jogador na partida (1..12). É o id usado nos comandos. */
@@ -41,6 +43,10 @@ export interface ReplayPlayer {
   profileId: number | null
   /** Id numérico do deus maior. A tradução para nome vem das tabelas XMB (fase 1). */
   civId: number
+  /**
+   * Time, base 0. Vem de gameplayerNteamid; quando o lobby grava -1 (times sorteados ou sem trava), usa o time real
+   * da linha de geração do mapa (BG/J1/RN).
+   */
   team: number
   color: number
 }
@@ -65,20 +71,27 @@ export interface ReplayOverview {
   playerExtras?: PlayerExtra[]
   /** Nós pequenos do cabeçalho: semente, câmera inicial, gatilhos do mapa. */
   headerExtras?: HeaderExtras
+  /** Linha de geração do mapa (BG/J1/RN): script, semente e o time real de cada jogador. */
+  mapScript?: MapScript | null
 }
 
-function playersFrom(keys: Map<string, ProfileValue>): ReplayPlayer[] {
+function playersFrom(keys: Map<string, ProfileValue>, mapScript: MapScript | null): ReplayPlayer[] {
   const players: ReplayPlayer[] = []
+  const count = Number(keys.get('gamenumplayers') ?? 12)
   for (let i = 1; i <= 12; i++) {
     const name = keys.get(`gameplayer${i}name`)
     if (typeof name !== 'string' || name === '') continue
+    // Lobbies personalizados gravam as vagas vazias ("Player 7", "Jogador 3"...) com id -1. Não são jogadores.
+    if (keys.get(`gameplayer${i}id`) === -1 || (Number.isInteger(count) && count > 0 && i > count)) continue
     const rlink = keys.get(`gameplayer${i}rlinkid`)
+    const teamKey = Number(keys.get(`gameplayer${i}teamid`) ?? -1)
+    const realTeam = mapScript?.players.find((p) => p.id === i)?.team
     players.push({
       id: i,
       name,
       profileId: typeof rlink === 'string' && /^\d+$/.test(rlink) ? Number(rlink) : null,
       civId: Number(keys.get(`gameplayer${i}civ`) ?? -1),
-      team: Number(keys.get(`gameplayer${i}teamid`) ?? -1),
+      team: teamKey >= 0 || realTeam === undefined ? teamKey : realTeam,
       color: Number(keys.get(`gameplayer${i}color`) ?? -1),
     })
   }
@@ -99,7 +112,13 @@ function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, da
   const profileKeys = parseProfileKeys(data, header)
   const seed = profileKeys.get('gamerandomseed')
   const envelope = parseEnvelope(raw)
-  const players = playersFrom(profileKeys)
+  let mapScript: MapScript | null = null
+  try {
+    mapScript = readMapScript(data, header)
+  } catch {
+    mapScript = null
+  }
+  const players = playersFrom(profileKeys, mapScript)
   let headerExtras: HeaderExtras | undefined
   try {
     headerExtras = readHeaderExtras(data, header)
@@ -122,6 +141,7 @@ function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, da
     settings: matchSettings(profileKeys, readSyncState(data, header)),
     playerExtras: playerExtras(profileKeys, players.map((p) => p.id)),
     headerExtras,
+    mapScript,
   }
 }
 
@@ -163,7 +183,9 @@ export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
   return replay.players
     .map((p): ReplayFingerprint | null => {
       const f = fingerprintPlayer(replay, replay.commands, p.id)
-      return f && { ...f, setup: playerSetup(replay.profileKeys, p.id) }
+      if (!f) return null
+      const language = p.id === replay.recorderPlayer ? (replay.snapshot?.recorderLanguage ?? null) : null
+      return { ...f, setup: { ...playerSetup(replay.profileKeys, p.id), language } }
     })
     .filter((f): f is ReplayFingerprint => f !== null)
 }

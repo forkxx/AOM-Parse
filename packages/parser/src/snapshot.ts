@@ -35,10 +35,11 @@ export interface SnapshotPlayer {
   /** PL/BP/P2 @20: 1 quando o jogador usa o pacote de texturas HD (bate com gameplayerNassetpack nos 3 replays). */
   assetPack: boolean | null
   /**
-   * float em PL/BP/P2 @24. Igual para a mesma conta nos 3 replays de teste (Nexus: 2,953) e diferente entre contas.
-   * Significado desconhecido; guardado cru para estudo (incerto).
+   * PL/BP/P2 @24: o id do perfil Relic Link (o mesmo de gameplayerNrlinkid e do aomstats). A auditoria de dez/2026 lia
+   * esses 4 bytes como float (Nexus = 2,953); a calibração com 21 replays mostrou que são o u32 do id do perfil
+   * (1077740313 lido como float dá 2,9533). É da conta, não do PC: as duas contas do Zapata têm valores diferentes.
    */
-  p2Value: number | null
+  profileId: number | null
 }
 
 export interface MapSnapshot {
@@ -167,7 +168,7 @@ function parsePlayers(r: BinaryReader, pl: HeaderNode, tables?: GameTables): Omi
       startingGodPowerId: power ? startingGodPowerId : null,
       startingGodPower: power?.name ?? null,
       assetPack: p2 && p2.length >= 28 && id > 0 ? r.u32(p2.offset + 6 + 20) === 1 : null,
-      p2Value: p2 && p2.length >= 28 && id > 0 ? r.f32(p2.offset + 6 + 24) : null,
+      profileId: p2 && p2.length >= 28 && id > 0 ? r.u32(p2.offset + 6 + 24) : null,
     })
   }
   return out

@@ -111,6 +111,18 @@ export interface Features {
   firstMinuteActions: number | null
   /** Segundo da primeira pesquisa (quase sempre o avanço de era). Direto, mas depende do deus. */
   firstResearchSec: number | null
+  /**
+   * Trocas de seleção por minuto. Só existe quando o jogador gravou o replay: o lote só traz a seleção de quem gravou
+   * (`entryType & 128`). null para os outros jogadores. Direto.
+   */
+  povSelectPerMin?: number | null
+  /**
+   * Seleções que reproduzem um grupo salvo sem Ctrl+N no mesmo lote, por minuto: o "apertar a tecla do grupo", que o
+   * replay não grava como comando. Só de quem gravou. Inferido.
+   */
+  povRecallPerMin?: number | null
+  /** As mesmas seleções de grupo, por tecla. Só de quem gravou. Inferido. */
+  povRecallKeys?: number[] | null
 }
 
 export interface ReplayFingerprint {
@@ -129,6 +141,8 @@ export interface ReplayFingerprint {
 export interface ReplayContext {
   map: string
   players: { id: number; name: string; profileId: number | null; civId: number }[]
+  /** Quem gravou o replay. Só dele há seleção gravada; sem isso as métricas de seleção ficam null. */
+  recorderPlayer?: number | null
 }
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0)
@@ -176,7 +190,7 @@ export function fingerprintPlayer(
   if (!player) return null
   const cmds = log.commands.filter((c) => c.player === playerId)
   if (cmds.length === 0) return null
-  const inWindow = (c: GameCommand) => !window || (c.tick >= window.from && c.tick < window.to)
+  const inWindow = (c: { tick: number }) => !window || (c.tick >= window.from && c.tick < window.to)
 
   const lastTick = cmds[cmds.length - 1]!.tick
   const startTick = window ? window.from : 0
@@ -321,6 +335,7 @@ export function fingerprintPlayer(
     }
   }
 
+  const pov = ctx.recorderPlayer === playerId ? povSelection(log, playerId, minutes, inWindow) : null
   const curveMinutes = Math.min(APM_CURVE_MINUTES, Math.ceil(minutes))
   return {
     profileId: player.profileId,
@@ -360,8 +375,51 @@ export function fingerprintPlayer(
       // A abertura só faz sentido quando o trecho começa no início da partida.
       firstMinuteActions: startTick === 0 ? firstMinute : null,
       firstResearchSec: startTick === 0 ? firstResearch : null,
+      povSelectPerMin: pov?.selectPerMin ?? null,
+      povRecallPerMin: pov?.recallPerMin ?? null,
+      povRecallKeys: pov?.recallKeys ?? null,
     },
   }
+}
+
+/**
+ * Métricas de seleção de quem gravou o replay. O lote com `entryType & 128` traz a seleção atual, e só a do dono do
+ * replay (~97% dos ids são unidades dele; o resto é inimigo ou natureza clicado para inspecionar). Uma seleção que é
+ * subconjunto de um grupo salvo (com pelo menos 60% dele) num lote sem Ctrl+N conta como "chamou o grupo".
+ */
+function povSelection(log: CommandLog, playerId: number, minutes: number, inWindow: (c: { tick: number }) => boolean) {
+  const groups = new Map<number, Set<number>>()
+  const recallKeys = new Array(10).fill(0)
+  let selections = 0
+  let recalls = 0
+  let prev = ''
+  for (const b of log.batches) {
+    let assigned = false
+    for (const c of b.commands) {
+      if (c.type !== 37 || c.player !== playerId) continue
+      const key = groupKeyIndex(c)
+      if (key < 0) continue
+      assigned = true
+      const set = groups.get(key) ?? new Set<number>()
+      for (const u of c.units) c.payload[8] === 1 ? set.add(u) : set.delete(u)
+      groups.set(key, set)
+    }
+    if (!b.selection || b.selection.length === 0 || !inWindow(b)) continue
+    const id = b.selection.join(',')
+    if (id === prev) continue
+    prev = id
+    selections++
+    if (assigned) continue
+    for (const [key, set] of groups) {
+      if (set.size === 0 || b.selection.length / set.size < 0.6) continue
+      if (b.selection.every((u) => set.has(u))) {
+        recalls++
+        recallKeys[key]++
+        break
+      }
+    }
+  }
+  return { selectPerMin: selections / minutes, recallPerMin: recalls / minutes, recallKeys: normalize(recallKeys) }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -458,6 +516,9 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
       rallyPerBuild: avgScalar(f.map((x) => x.rallyPerBuild), ws),
       firstMinuteActions: avgScalar(f.map((x) => x.firstMinuteActions), ws),
       firstResearchSec: avgScalar(f.map((x) => x.firstResearchSec), ws),
+      povSelectPerMin: avgScalar(f.map((x) => x.povSelectPerMin ?? null), ws),
+      povRecallPerMin: avgScalar(f.map((x) => x.povRecallPerMin ?? null), ws),
+      povRecallKeys: avgDist(f.map((x) => x.povRecallKeys ?? null), ws),
     },
   }
 }
@@ -673,8 +734,9 @@ export const GROUP_SPECS: GroupSpec[] = [
       scalar('eAPM médio', (f) => f.eapm, 0.25, (x) => num(x, 0), Math.log),
       {
         label: 'Formato da curva de APM',
-        // Depende muito do andamento de cada partida (lutas, avanço de era).
-        weight: 0.5,
+        // Depende do andamento de cada partida (lutas, avanço de era). Ficou no acaso nas duas calibrações (AUC 0,52
+        // com 3 replays e 0,50 com 21): só informativo.
+        weight: 0,
         compute: (a, b) => ({
           label: 'Formato da curva de APM',
           a: `${a.apmCurve.length} min`,
@@ -704,11 +766,11 @@ export const GROUP_SPECS: GroupSpec[] = [
   },
   {
     id: 'micro',
-    label: 'Seleção e cliques',
+    label: 'Ordens e cliques',
     level: 'direto',
     weight: 2,
     description:
-      'Tamanho das seleções que recebem ordens, clique no chão vs. em alvo, repetição de ordens para a mesma seleção ("spam de clique", inferido) e pontos de encontro por construção.',
+      'Tamanho do grupo de unidades que recebe cada ordem, clique no chão vs. em alvo, repetição de ordens para as mesmas unidades ("spam de clique", inferido) e pontos de encontro por construção. Usa a lista de unidades de cada comando, que o replay grava para todos os jogadores (a seleção em si só é gravada para quem gravou; veja o grupo "Seleção").',
     specs: [
       // Tamanho do exército e quantidade de lutas mudam estas três de partida para partida; nos testes elas
       // separaram pior do que o acaso. Aparecem na tela, mas não entram na nota.
@@ -717,6 +779,21 @@ export const GROUP_SPECS: GroupSpec[] = [
       weighted(0, scalar('Clique no chão', (f) => f.groundFrac, 0.1, pct)),
       scalar('Ordem repetida em até 2s', (f) => f.repeatFrac, 0.08, pct),
       scalar('Pontos de encontro por construção', (f) => f.rallyPerBuild, 0.5, (x) => num(x), log1p),
+    ],
+  },
+  {
+    id: 'selecao',
+    label: 'Seleção (só de quem gravou)',
+    level: 'inferido',
+    // Melhor sinal da calibração de dez/2026 (AUC 0,97), mas medido em só 7 pares da mesma pessoa: peso 2, como o
+    // ritmo, e não 3. Só entra quando as duas contas têm replay gravado por elas.
+    weight: 2,
+    description:
+      'O replay só grava a seleção do jogador que gravou. Quando as duas contas gravaram replays, compara as trocas de seleção por minuto e quais grupos o jogador chama (a seleção que reproduz um grupo salvo, como apertar a tecla do grupo). Sem replay gravado por uma das contas, fica de fora.',
+    specs: [
+      scalar('Trocas de seleção por min', (f) => f.povSelectPerMin ?? null, 0.15, (x) => num(x, 0), Math.log),
+      scalar('Grupos chamados por min', (f) => f.povRecallPerMin ?? null, 0.4, (x) => num(x), log1p),
+      dist('Grupos chamados', (f) => f.povRecallKeys ?? null, CONTROL_GROUP_KEYS, false, cosineSimilarity),
     ],
   },
   {
