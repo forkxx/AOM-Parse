@@ -1,10 +1,13 @@
 import { useState, type DragEvent } from 'react'
 import { KNOWN_CIVS, readReplay, walk, type Replay, type ReplayOverview } from '@aom-parse/parser'
 import { MatchReport } from '../MatchReport'
+import { useToast } from '../ui/Toast'
+import { IconFile, IconUpload } from '../ui/icons'
 
-type Result = { file: string; replay?: Replay; error?: string }
+type Result = { file: string; size: number; status: 'waiting' | 'reading' | 'done' | 'failed'; replay?: Replay; error?: string }
 
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
+const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : kb(n))
 
 export function duration(secs: number) {
   const m = Math.floor(secs / 60)
@@ -12,24 +15,36 @@ export function duration(secs: number) {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+const STATE_LABEL: Record<Result['status'], string> = { waiting: 'Na fila', reading: 'Lendo…', done: 'Pronto', failed: 'Erro' }
+
 export function Analyze() {
   const [results, setResults] = useState<Result[]>([])
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState(false)
+  const toast = useToast()
 
   async function handleFiles(files: FileList | null) {
     if (!files?.length) return
+    const list = Array.from(files)
     setBusy(true)
-    const next: Result[] = []
-    for (const file of Array.from(files)) {
+    setResults(list.map((f) => ({ file: f.name, size: f.size, status: 'waiting' })))
+    const update = (i: number, patch: Partial<Result>) => setResults((old) => old.map((r, j) => (j === i ? { ...r, ...patch } : r)))
+    let ok = 0
+    for (const [i, file] of list.entries()) {
+      update(i, { status: 'reading' })
+      // Deixa o navegador desenhar o "Lendo…" antes do trabalho pesado.
+      await new Promise((r) => setTimeout(r, 30))
       try {
         const replay = await readReplay(new Uint8Array(await file.arrayBuffer()))
-        next.push({ file: file.name, replay })
+        update(i, { status: 'done', replay })
+        ok++
       } catch (err) {
-        next.push({ file: file.name, error: err instanceof Error ? err.message : String(err) })
+        const error = err instanceof Error ? err.message : String(err)
+        update(i, { status: 'failed', error })
+        toast('error', `Não foi possível ler ${file.name}`, error)
       }
     }
-    setResults(next)
+    if (ok) toast('success', ok === 1 ? 'Replay lido' : `${ok} replays lidos`, 'O resultado está logo abaixo.')
     setBusy(false)
   }
 
@@ -53,17 +68,47 @@ export function Analyze() {
         onDragLeave={() => setDragging(false)}
         onDrop={onDrop}
       >
-        <input type="file" accept=".mythrec,.gz" multiple onChange={(e) => void handleFiles(e.target.files)} />
-        {busy ? 'Lendo…' : 'Arraste arquivos .mythrec ou .mythrec.gz aqui, ou clique para escolher'}
+        <input type="file" accept=".mythrec,.gz" multiple disabled={busy} onChange={(e) => void handleFiles(e.target.files)} />
+        <span className="drop-icon">
+          <IconUpload />
+        </span>
+        <span className="drop-title">{dragging ? 'Solte os replays aqui' : 'Arraste replays aqui ou clique para escolher'}</span>
+        <span className="drop-sub">.mythrec ou .mythrec.gz, vários de uma vez.</span>
       </label>
 
-      {results.map((r) => (
-        <article key={r.file} className="card result">
-          <h2>{r.file}</h2>
-          {r.error && <p className="error">Não foi possível ler: {r.error}</p>}
-          {r.replay && <MatchReport replay={r.replay} />}
-        </article>
-      ))}
+      {results.length > 0 && (
+        <div className="files">
+          {results.map((r) => (
+            <div key={r.file} className="file">
+              <span className="file-icon">
+                <IconFile />
+              </span>
+              <div>
+                <div className="file-name">
+                  {r.file} <span className="muted">· {size(r.size)}</span>
+                </div>
+                <div className={`progress${r.status === 'reading' ? ' indeterminate' : ''}`}>
+                  <i
+                    className={r.status === 'done' ? 'done' : r.status === 'failed' ? 'failed' : undefined}
+                    style={{ width: r.status === 'waiting' ? '0%' : r.status === 'reading' ? undefined : '100%' }}
+                  />
+                </div>
+              </div>
+              <span className={`file-state ${r.status}`}>{STATE_LABEL[r.status]}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {results
+        .filter((r) => r.status === 'done' || r.status === 'failed')
+        .map((r) => (
+          <article key={r.file} className="card result">
+            <h2>{r.file}</h2>
+            {r.error && <p className="notice error">Não foi possível ler: {r.error}</p>}
+            {r.replay && <MatchReport replay={r.replay} />}
+          </article>
+        ))}
     </>
   )
 }
