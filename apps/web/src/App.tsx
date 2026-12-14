@@ -35,7 +35,8 @@ export function App() {
     <>
       <header className="topbar">
         <a href="#/" className="brand">
-          ⚡ AOM Parse
+          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width="28" height="28" />
+          AOM Parse
         </a>
         <nav>
           {(Object.keys(routes) as Route[]).map((key) => (
