@@ -1,12 +1,14 @@
-// Proxy opcional (Cloudflare Worker) para o caso de o aomstats.io não liberar CORS ao AOM Parse.
-// Só repassa os dois caminhos que o site usa e adiciona o cabeçalho CORS.
-// Para usar: publique este arquivo como Worker e faça o build do site com
-// VITE_AOMSTATS_PROXY=https://<seu-worker>.workers.dev
-const ALLOWED = [/^\/api\/profile\/\d+\/matches$/, /^\/static\/replays\/[^/]+$/]
+// Proxy do aomstats.io (Cloudflare Worker): o aomstats não libera CORS, então o site busca por aqui.
+// Publicado pelo workflow "Deploy proxy"; o site usa a URL dele via VITE_AOMSTATS_PROXY.
+// Só leitura (GET) da API pública do aomstats e dos arquivos de replay.
+const ALLOWED = [/^\/api\/[\w\-/]+$/, /^\/static\/replays\/[^/]+$/]
 
 export default {
   async fetch(request) {
     const url = new URL(request.url)
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'GET' } })
+    }
     if (request.method !== 'GET' || !ALLOWED.some((re) => re.test(url.pathname))) {
       return new Response('not found', { status: 404 })
     }

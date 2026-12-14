@@ -1,0 +1,41 @@
+# Publica o proxy do aomstats (proxy/) como Cloudflare Worker.
+# Requer os secrets do repositório CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID (veja docs/fontes-de-dados.md).
+name: Deploy proxy
+
+on:
+  push:
+    branches: [main]
+    paths: [proxy/**, .github/workflows/proxy.yml]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verificar secrets
+        id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$ACCOUNT" ]; then
+            echo "::notice::Secrets da Cloudflare ainda não configurados; pulando a publicação do proxy."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ok == 'true'
+      - id: deploy
+        if: steps.check.outputs.ok == 'true'
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: proxy
+          command: deploy
+      - name: URL do proxy
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          echo "Proxy publicado em: ${{ steps.deploy.outputs.deployment-url }}"
+          echo "### Proxy publicado: ${{ steps.deploy.outputs.deployment-url }}" >> "$GITHUB_STEP_SUMMARY"

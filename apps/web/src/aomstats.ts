@@ -6,12 +6,15 @@
  *   partida, mais recentes primeiro. `before` pagina para trás no tempo.
  * - `GET /static/replays/{replay_file}`: o replay, normalmente `.mythrec.gz`.
  *
- * Se o aomstats.io não liberar CORS para este site, defina `VITE_AOMSTATS_PROXY` no build com a URL
- * de um proxy (veja `proxy/aomstats-worker.js`); o caminho é repassado igual.
+ * O aomstats.io não libera CORS, então as chamadas passam pelo proxy em `proxy/aomstats-worker.js`
+ * (Cloudflare Worker). `VITE_AOMSTATS_PROXY` no build troca a URL; vazio cai no aomstats direto.
  */
 
 export const AOMSTATS = 'https://aomstats.io'
-const BASE: string = (import.meta.env.VITE_AOMSTATS_PROXY as string | undefined)?.replace(/\/$/, '') || AOMSTATS
+/** URL do Worker publicado pelo workflow "Deploy proxy". */
+const DEFAULT_PROXY = ''
+const BASE: string =
+  ((import.meta.env.VITE_AOMSTATS_PROXY as string | undefined) || DEFAULT_PROXY).replace(/\/$/, '') || AOMSTATS
 
 /** Linha da API. Só tipamos os campos que usamos; o resto fica disponível como `unknown`. */
 export interface MatchRow {
