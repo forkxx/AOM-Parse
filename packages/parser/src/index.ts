@@ -14,6 +14,12 @@ export * from './history.js'
 export * from './setup.js'
 export * from './xmb.js'
 export * from './summary.js'
+export * from './details.js'
+export * from './snapshot.js'
+export * from './settings.js'
+export * from './trailer.js'
+export * from './audit.js'
+export { SYNC_CATEGORIES } from './envelope.js'
 
 import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'
@@ -22,7 +28,10 @@ import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
 import { parseCommandLog, type CommandLog } from './commands.js'
 import { fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
 import { playerSetup } from './setup.js'
-import { readGameTables, type GameTables } from './xmb.js'
+import { parseXmbMap, readGameTables, type GameTables } from './xmb.js'
+import { matchSettings, playerExtras, readHeaderExtras, readSyncState, type HeaderExtras, type MatchSettings, type PlayerExtra } from './settings.js'
+import { readMapSnapshot, type MapSnapshot } from './snapshot.js'
+import { parseSyncTrailer, type SyncTrailer } from './trailer.js'
 
 export interface ReplayPlayer {
   /** Índice do jogador na partida (1..12). É o id usado nos comandos. */
@@ -48,6 +57,14 @@ export interface ReplayOverview {
   header: HeaderNode
   /** Todas as profile keys de BG/MP/ST, cruas. */
   profileKeys: Map<string, ProfileValue>
+  /** Jogador que gravou o replay (ponto de vista), ou null se não identificado. */
+  recorderPlayer?: number | null
+  /** Configurações da partida (id único da partida, velocidade, titãs, eras etc.). */
+  settings?: MatchSettings
+  /** Dados extras de cada jogador (id PlayFab, lista de civs, deus aleatório etc.), na ordem de `players`. */
+  playerExtras?: PlayerExtra[]
+  /** Nós pequenos do cabeçalho: semente, câmera inicial, gatilhos do mapa. */
+  headerExtras?: HeaderExtras
 }
 
 function playersFrom(keys: Map<string, ProfileValue>): ReplayPlayer[] {
@@ -81,17 +98,30 @@ function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, da
   const header = parseHeaderTree(data)
   const profileKeys = parseProfileKeys(data, header)
   const seed = profileKeys.get('gamerandomseed')
+  const envelope = parseEnvelope(raw)
+  const players = playersFrom(profileKeys)
+  let headerExtras: HeaderExtras | undefined
+  try {
+    headerExtras = readHeaderExtras(data, header)
+  } catch {
+    headerExtras = undefined
+  }
+  const recorder = envelope.recorderPlayer || headerExtras?.recorderPlayer || 0
   return {
     layers,
     compressedSize: file.length,
     decompressedSize: data.length,
     build: parseBuild(data, header),
-    envelope: parseEnvelope(raw),
+    envelope,
     map: String(profileKeys.get('gamemapname') ?? ''),
     seed: typeof seed === 'number' ? seed : null,
-    players: playersFrom(profileKeys),
+    players,
     header,
     profileKeys,
+    recorderPlayer: players.some((p) => p.id === recorder) ? recorder : null,
+    settings: matchSettings(profileKeys, readSyncState(data, header)),
+    playerExtras: playerExtras(profileKeys, players.map((p) => p.id)),
+    headerExtras,
   }
 }
 
@@ -99,16 +129,32 @@ export interface Replay extends ReplayOverview {
   commands: CommandLog
   /** Tabelas de nomes (unidades, tecnologias, poderes, deuses) lidas dos XMB do cabeçalho. */
   tables: GameTables
+  /** Nomes dos arquivos XMB embutidos no cabeçalho (tabelas de dados do jogo). */
+  xmbFiles?: string[]
+  /** Mapa, entidades iniciais (centros urbanos, minas, caça, relíquias) e dados de jogador do snapshot do tick 0. */
+  snapshot?: MapSnapshot | null
+  /** Tabela de sincronia do fim do arquivo. */
+  trailer?: SyncTrailer | null
 }
 
 /** Lê o replay inteiro: cabeçalho e log de comandos. */
 export async function readReplay(file: Uint8Array): Promise<Replay> {
   const { layers, raw, data } = await decompressReplay(file)
   const overview = overviewFrom(file, layers, raw, data)
+  const tables = readGameTables(data, overview.header)
+  let snapshot: MapSnapshot | null = null
+  try {
+    snapshot = readMapSnapshot(data, overview.header, tables)
+  } catch {
+    snapshot = null
+  }
   return {
     ...overview,
     commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks),
-    tables: readGameTables(data, overview.header),
+    tables,
+    xmbFiles: [...parseXmbMap(data, overview.header).keys()],
+    snapshot,
+    trailer: parseSyncTrailer(raw, overview.envelope.commandLogEnd),
   }
 }
 

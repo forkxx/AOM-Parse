@@ -15,8 +15,12 @@ Estrutura confirmada nos replays de teste (build 608707, dezembro de 2026):
        │         ├─ MP/ST            "profile keys": jogadores, deuses, mapa, semente, opções
        │         ├─ GM/GD            tabelas XMB (civs, techtree, proto, powers) que traduzem IDs em nomes
        │         └─ J1               snapshot do estado do jogo no tick 0 (terreno TN, entidades Z1)
-       └─ Log de comandos            SEM compressão, logo depois do stream zlib; lotes por tick (20/s)
+       ├─ 37 bytes                   u32 31 + 33 zeros (separador)
+       ├─ Log de comandos            SEM compressão, logo depois do stream zlib; lotes por tick (20/s)
+       └─ Tabela de sincronia        ~140 KB no fim do arquivo: etiquetas de depuração do motor (veja abaixo)
 ```
+
+Mapa completo do arquivo e cobertura do parser: veja [Auditoria de dez/2026](#auditoria-de-dez2026-20-ciclos).
 
 Todos os inteiros são **little-endian**. Strings são **UTF-16 LE**, com um `uint16` de quantidade de caracteres seguido de 2 bytes de preenchimento.
 
@@ -28,6 +32,10 @@ Todos os inteiros são **little-endian**. Strings são **UTF-16 LE**, com um `ui
 | `07 00 00 00 52 47` | Envelope "RG" (todos os replays de teste). O bloco `l33t` aparece no byte 273. |
 
 - `u32` no byte 23: número de lotes de comandos (ticks). Duração = ticks / 20 segundos.
+- `u32` no byte 27: offset do **fim do log de comandos** (início da tabela de sincronia). Confirmado nos 3 replays.
+- `u8` no byte 36: **jogador que gravou o replay** (ponto de vista). Bate com o nó `BG/SM` e com o dono dos arquivos de teste.
+- Bytes 46 e 154: duas listas `u32 25` + 25 × `u32` (nível de cada categoria de sincronia e checksums do estado inicial).
+- `sv` + `u32` (tamanho do bloco + 4) + `u32` (tamanho do bloco l33t, do "l33t" até o fim do zlib).
 - Token `sv` seguido de `u32`: referência perto do fim do stream zlib. O primeiro lote de comandos começa 19 bytes antes do primeiro rodapé `19 00 00 00` depois dessa posição (método do restoration, confirmado nos 4 replays de teste).
 - O stream zlib **não vai até o fim do arquivo**. O `DecompressionStream` do navegador rejeita isso ("trailing junk"), por isso o parser usa o [fflate](https://github.com/101arrowz/fflate), que para no fim do stream.
 - O `uint32` depois de `l33t` é o tamanho descompactado (confirmado).
@@ -132,3 +140,52 @@ Os patches do jogo mudam tamanhos de comandos com frequência. O restoration ado
 - Diferença entre um replay "base" e um replay em que se faz uma única ação nova (o método usado pelo restoration para descobrir comandos).
 - Busca por strings conhecidas em UTF-16 LE dentro dos dados descompactados.
 - Os scripts `tools/decompress_inner.py` e `tools/trace_command_stream.py` do restoration.
+
+## Auditoria de dez/2026 (20 ciclos)
+
+Vinte ciclos de leitura byte a byte dos 3 replays de teste (build 608707), comparando cada campo entre comandos, lotes e
+partidas. O script [`replay-audit.mts`](../packages/parser/scripts/replay-audit.mts) mede a cobertura
+(`npx tsx packages/parser/scripts/replay-audit.mts`), e [`test/audit.test.ts`](../packages/parser/test/audit.test.ts) trava os
+achados.
+
+### Cobertura antes e depois
+
+| Medida (tundra, 4,6 MB) | Antes | Depois |
+| --- | --- | --- |
+| Bytes do arquivo com significado conhecido | ~68% (zlib e estrutura do log) | 99,9% (sobram 36 bytes constantes do envelope, o separador de 37 bytes e o último `u32`) |
+| Checksums de sincronia (28,8% do arquivo) | pulados como "rodapé" | lidos por tick e categoria |
+| Tabela do fim do arquivo (3,2%) | não se sabia que existia | lida inteira (1.277 a 1.360 etiquetas) |
+| Cabeçalho descompactado (23 MB) | 55,6% decodificado | 56,4% decodificado + 23,9% com estrutura conhecida |
+| Payload dos comandos | 9 campos lidos | 92% dos bytes com significado, todos os 21 tipos que aparecem nos testes com leitura campo a campo |
+
+### Diário dos ciclos
+
+1. **Mapa do arquivo**: o `u32 @27` do envelope é o fim do log; depois dele há ~140 KB que ninguém lia.
+2. **Tabela de sincronia do fim**: `u32 25` + 25 níveis, `u32 N` e N etiquetas `{texto, arquivo-fonte, índice<<16 | linha, categoria, tipo do valor}` + `u32` final. São pontos de verificação do motor (ex. `getRand()` em `syncmacros.h`). Ver `trailer.ts`.
+3. **Envelope**: jogador que gravou (`@36`), tamanho do bloco l33t (depois de `sv`), níveis e checksums iniciais. 36 bytes seguem constantes e sem significado.
+4. **Rodapé dos lotes**: `u8 n + n bytes` (sempre 0), `u8 1`, `u32 25` e **25 checksums de sincronia por tick**. As categorias foram nomeadas pelos arquivos-fonte das etiquetas (0 aleatoriedade, 1 recursos, 7 tecnologias, 8 comandos, 10 movimento, 17 projéteis, 20 poderes divinos...). Categorias 12, 15, 23 e 24 nunca mudam.
+5. **Cabeça dos lotes**: o campo depois de `entryType` é um ajuste de tempo em ms (int8 se `entryType & 1`). Quase sempre 0; a soma da partida dá 50 nos 3 replays. Valores fora de zero parecem compensação de atraso da rede (inferido).
+6. **Seleção (`entryType & 128`)**: só grava a seleção de **quem gravou** (~97% dos ids são unidades dele; o resto são unidades inimigas ou da natureza clicadas para inspecionar). Métricas de seleção só valem para o dono do replay.
+7. **Cabeçalho dos comandos**: `u8 1, u32 tipo, u8 tipo, u32 jogador, 8 × 0xff, u32 3, u32 1, u32 jogador, u32 sourceKind`. `sourceKind` 0 = a lista traz unidades; 3 = comando do jogador (poder divino, muralha, mercado, desistência, provocação) e a lista traz o próprio jogador ou os destinatários. Ungarrison (14) tem 12 bytes a mais: o int32 do meio é o **proto da unidade a desguarnecer** (ex. `VillagerEgyptian`).
+8. **Pré-argumentos**: bit 1 do primeiro byte = Shift (enfileirado), bit 0 = clique no chão. O último byte só passa de 0 quando a mesma seleção repete a ordem em até ~1 s (contagem de cliques repetidos, inferido).
+9. **task (0)**: `-1, -1, alvo, 0, posição do alvo, alcance (1.0), -1, -1, -1`. Alvo -1 = clique no chão (o ponto fica nos vetores do comando).
+10. **train (2)**: a quantidade é sempre 1 e o **Shift+clique gera 5 comandos no mesmo lote**. O restoration (e o nosso resumo até aqui) lia o byte seguinte ao payload como quantidade; esse byte é o tamanho da seleção do lote, o que inflava contagens (Fire Archer de 32 para 59 em oasis). Corrigido em `summary.ts`.
+11. **build (3)** e **setGatherPoint (4)**: posição, alvo e o id da construção. Os ids 0, 1 e 2 são os centros urbanos iniciais.
+12. **useProtoPower (12)**: ponto 1 e 2, alvo e poder; em poderes divinos `units` = [jogador] e o int32 @8 é -1.
+13. **Demais tipos**: grupo de controle (`u8 adiciona`, `u8 grupo 0..9`), muralha (proto `WallConnector`, ponto e **vetor de direção unitário**), portão (`finishUnitTransform` → `WallGate`), mercado (recurso 2 = comida, quantidade negativa = venda), formação (0 linha, 1 caixa, 2 espalhada), provocação (número + destinatários), autoqueue, prequeueTech, cancelamento (id do item da fila), postura, habilidade automática (liga/desliga), desistência (jogador). Ver `details.ts` e `PAYLOAD_FIELDS` em `audit.ts`.
+14. **Ids de entidade**: 18 bits de índice do slot + geração nos bits altos (`262189 = 1 << 18 | 45`).
+15. **Profile keys não usadas**: id único da partida (`gameguid`, igual a `gamesessionguid`), id PlayFab de cada conta (`gameplayerNpfentity`), lista de civs, deus aleatório, retrato, personalidade de IA, velocidade, titãs, pausa restrita, trava de times, eras inicial/final, CRC do mapa e o estado de sync (8 bytes). Ver `settings.ts`.
+16. **Nós pequenos de BG**: `SR` = 6 estados do gerador aleatório (o último é a semente), `SM @4` = quem gravou, `SH` = deus de cada jogador, `TR` = gatilhos do mapa (tundra traz o script de neve `trRenderSnow`), `CM` = 50 floats da câmera inicial.
+17. **Idioma de quem gravou**: o nome do jogador 0 no snapshot vem traduzido ("Mãe Natureza" = português) e o grupo de gatilhos aparece como "Não agrupado".
+18. **Snapshot do mapa (J1/Z1, J1/TN)**: 127 × 127 tiles de 2 m, todas as entidades iniciais com posição (centros urbanos = posição inicial de cada jogador, minas, caça, relíquias, assentamentos, árvores).
+19. **Jogadores no snapshot (J1/PL/BP)**: nome, civ, **poder divino inicial** (P9, ex. `GreatHunt` para Odin) e o pacote HD (P2 @20, bate com `assetpack`). P2 @24 guarda um float que se repete para a mesma conta nos 3 replays (Nexus = 2,953) e muda entre contas: pode ser um identificador estável da conta ou de configuração, a confirmar com mais replays.
+20. **Medidor de cobertura** (`auditReplay`) e testes de regressão para tudo acima.
+
+### O que continua desconhecido
+
+- Envelope: `u32 21 @6`, `u32 1 @18`, `u32 24 @31` e bytes fixos ao redor (36 bytes, iguais nos 3 replays).
+- O separador de 37 bytes entre o zlib e o log e o último `u32` do arquivo (não é CRC32 do arquivo nem do log).
+- Payload: alcance em task (sempre 1.0), rotação em build (sempre -1), float ±1 e int32 @8 em useProtoPower, os 33 bytes finais de taunt, o int32 de repair (12).
+- Tipos sem ocorrência nos testes (tribute 19, cheat 44, timeShift 68, seekShelter 71, prebuyGodPower 75 e os opacos 18, 39, 55, 73, 78): só o tamanho é conhecido; os campos de tribute e prebuyGodPower em `details.ts` são hipóteses.
+- Cabeçalho: `J1/KB` (2,2 MB), `J1/W1..W9` (1,6 MB), `J1/TM` (0,7 MB), as grades do terreno (formato conhecido pelo restoration, não lido aqui), o resto de `J1/PL` e ~100 nós pequenos de `J1` (4 bytes cada).
+- O significado do float de `PL/BP/P2 @24` e da "versão" `GT`, `R3` e `MM`.
