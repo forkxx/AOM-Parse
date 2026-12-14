@@ -249,16 +249,18 @@ export const similarInDb = (profileId: number) => historyGet<DbSimilar>(`/histor
 export async function uploadFingerprints(payload: {
   guid: string
   version: number
+  /** PARSER_VERSION do parser que leu o replay: um envio antigo, lido por um parser com erro, é substituído. */
+  parser: number
   map: string
   durationSecs: number
   build: number | null
   fingerprints: { slot: number; data: import('@aom-parse/parser').ReplayFingerprint }[]
-}): Promise<'saved' | 'exists' | null> {
+}): Promise<'saved' | 'replaced' | 'exists' | null> {
   if (BASE === AOMSTATS) return null
   try {
     const res = await fetch(`${BASE}/history/upload`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) })
     if (!res.ok) return null
-    return ((await res.json()) as { status: 'saved' | 'exists' }).status
+    return ((await res.json()) as { status: 'saved' | 'replaced' | 'exists' }).status
   } catch {
     return null
   }

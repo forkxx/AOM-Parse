@@ -121,6 +121,13 @@ describe('Worker /history', () => {
     expect(first.matchId).toBeLessThan(0)
     expect((await (await up()).json()).status).toBe('exists')
     expect(raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 2 })
+    // Um site com parser mais novo substitui o envio lido pelo parser antigo (sem versão = 1), no mesmo id.
+    const newer = JSON.stringify({ ...JSON.parse(body), parser: 2 })
+    const again = await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: newer }), env)).json()
+    expect(again).toEqual({ status: 'replaced', matchId: first.matchId })
+    expect(raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 2 })
+    expect(raw.prepare('SELECT version FROM match_parser WHERE match_id = ?').get(first.matchId)).toEqual({ version: 2 })
+    expect((await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: newer }), env)).json()).status).toBe('exists')
     expect((await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: '{"guid":"x"}' }), env)).status).toBe(400)
 
     // Antes do cálculo diário, a busca cai nas impressões digitais guardadas.
