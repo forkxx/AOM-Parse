@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
 import {
   FINGERPRINT_VERSION,
+  PARSER_VERSION,
   GROUP_SPECS,
   KNOWN_CIVS,
   accountSignals,
@@ -282,12 +283,13 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
           const sent = await uploadFingerprints({
             guid,
             version: FINGERPRINT_VERSION,
+            parser: PARSER_VERSION,
             map: replay.map,
             durationSecs: replay.envelope.durationSecs,
             build: replay.build?.number ?? null,
             fingerprints: prints.flatMap((data, i) => (slots[i] ? [{ slot: slots[i]!, data }] : [])),
           })
-          if (sent === 'saved') uploaded++
+          if (sent === 'saved' || sent === 'replaced') uploaded++
           else if (sent === 'exists') alreadyIn++
         }
         if (replay.commands.error) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commands.error}).` })

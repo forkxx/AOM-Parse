@@ -196,18 +196,31 @@ async function history(request, url, env) {
       Array.isArray(f.data.features.mix) && (f.data.profileId === null || Number.isSafeInteger(f.data.profileId))
     if (!guid || !prints.length || prints.length > 12 || !prints.every(okPrint) || !Number.isInteger(body.version))
       return json({ error: 'envio inválido' }, 400)
-    const known = await env.DB.prepare('SELECT match_id FROM match_guids WHERE guid = ?').bind(guid).first()
-    if (known) return json({ status: 'exists', matchId: known.match_id })
-    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM matches WHERE replay_file = 'upload'").first()
-    if (count.n >= MAX_UPLOADS) return json({ error: 'limite de envios atingido' }, 507)
+    // Versão do parser do site que leu o replay (sites antigos não mandam: versão 1).
+    const parser = Number.isInteger(body.parser) && body.parser >= 1 && body.parser < 1000 ? body.parser : 1
+    const known = await env.DB.prepare(
+      'SELECT g.match_id, COALESCE(p.version, 1) AS parser FROM match_guids g LEFT JOIN match_parser p ON p.match_id = g.match_id WHERE g.guid = ?',
+    )
+      .bind(guid)
+      .first()
+    // Já no banco. Só um envio anterior pelo site, lido por um parser mais velho, é substituído (o coletor reprocessa
+    // as partidas dele sozinho).
+    const replace = known && known.match_id < 0 && known.parser < parser
+    if (known && !replace) return json({ status: 'exists', matchId: known.match_id })
+    if (!replace) {
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM matches WHERE replay_file = 'upload'").first()
+      if (count.n >= MAX_UPLOADS) return json({ error: 'limite de envios atingido' }, 507)
+    }
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(guid)))
     let matchId = 0
     for (let i = 0; i < 6; i++) matchId = matchId * 256 + hash[i]
-    matchId = -(matchId || 1)
+    matchId = replace ? known.match_id : -(matchId || 1)
     const now = Math.floor(Date.now() / 1000)
     const players = prints.map((f) => ({ profileId: f.data.profileId, name: String(f.data.name ?? '').slice(0, 80), god: '', team: null, win: null }))
     const stmts = [
-      env.DB.prepare('INSERT INTO match_guids (guid, match_id) VALUES (?, ?)').bind(guid, matchId),
+      env.DB.prepare('INSERT OR REPLACE INTO match_guids (guid, match_id) VALUES (?, ?)').bind(guid, matchId),
+      env.DB.prepare('DELETE FROM fingerprints WHERE match_id = ?').bind(matchId),
+      env.DB.prepare('INSERT OR REPLACE INTO match_parser (match_id, version, checked_at) VALUES (?, ?, ?)').bind(matchId, parser, now),
       env.DB.prepare(
         `INSERT OR REPLACE INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, build, collected_at)
          VALUES (?, ?, ?, ?, NULL, ?, 'upload', 'parsed', ?, ?)`,
@@ -237,7 +250,7 @@ async function history(request, url, env) {
       ),
     ]
     await env.DB.batch(stmts)
-    return json({ status: 'saved', matchId })
+    return json({ status: replace ? 'replaced' : 'saved', matchId })
   }
   const track = url.pathname.match(/^\/history\/track\/(\d{1,12})$/)
   if (track && request.method === 'POST') {
