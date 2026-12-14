@@ -90,7 +90,7 @@ export function Profile() {
       >
         <input
           className="text"
-          placeholder="https://aomstats.io/profile/1073767491"
+          placeholder="Link do aomstats.io ou do aom.gg, ou o número do perfil"
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />

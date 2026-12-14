@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { parseProfileId } from './profileId'
 import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
 import { RegionLine } from './RegionEvidence'
 
@@ -33,7 +34,7 @@ export function SmurfDbSearch({
   const [error, setError] = useState<string | null>(null)
 
   async function search() {
-    const term = q.trim().match(/profile\/(\d+)/)?.[1] ?? q.trim()
+    const term = (/[./]/.test(q) ? parseProfileId(q)?.toString() : null) ?? q.trim()
     if (!term) return
     setLoading(true)
     setError(null)
@@ -75,7 +76,7 @@ export function SmurfDbSearch({
           void search()
         }}
       >
-        <input className="text" placeholder="Nome, id ou https://aomstats.io/profile/…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="text" placeholder="Nome, id ou link do aomstats.io / aom.gg" value={q} onChange={(e) => setQ(e.target.value)} />
         <button className={`button${loading ? ' loading' : ''}`} type="submit" disabled={!q.trim() || loading}>
           {loading ? 'Buscando…' : 'Buscar'}
         </button>

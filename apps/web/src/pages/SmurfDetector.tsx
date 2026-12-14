@@ -349,13 +349,17 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         Comparar contas específicas <span className="muted">(opcional)</span>
       </h2>
       <p className="muted">
-        Cole o link do aomstats.io (ou o número do perfil) de cada conta suspeita, um por campo. Use "+ Adicionar
+        Cole o link do aomstats.io ou do aom.gg (ou o número do perfil) de cada conta suspeita, um por campo. Os dois
+        sites usam o mesmo número de perfil, então links dos dois para a mesma conta contam como uma conta só. Use "+ Adicionar
         conta" para cruzar quantas quiser. O site baixa as últimas partidas de cada uma, e os adversários dessas
         partidas também entram na análise, como base de comparação.
       </p>
       <div className="account-list">
         {inputs.map((value, i) => {
           const id = idsIn(value)[0]
+          // Mesmo perfil já colado num campo anterior (por exemplo, um link do aomstats e outro do aom.gg).
+          const first = id ? inputs.findIndex((v) => idsIn(v)[0] === id) : -1
+          const dup = first >= 0 && first < i
           return (
             <div key={i} className="account-row">
               <span className="account-num">{i + 1}</span>
@@ -365,8 +369,16 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
                 value={value}
                 onChange={(e) => setInputAt(i, e.target.value)}
               />
-              <span className={`account-status ${value && !id ? 'error' : 'muted'}`}>
-                {!value ? '' : id ? `perfil ${id}` : 'link não reconhecido'}
+              <span className={`account-status ${value && !id ? 'error' : dup ? 'warn' : 'muted'}`}>
+                {!value
+                  ? ''
+                  : !id
+                    ? /aom\.gg\/.*(replay|match)/i.test(value)
+                      ? 'link de partida, cole o do perfil'
+                      : 'link não reconhecido'
+                    : dup
+                      ? `mesma conta do campo ${first + 1}`
+                      : `perfil ${id}`}
               </span>
               {inputs.length > 1 && (
                 <button
@@ -380,6 +392,10 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             </div>
           )
         })}
+        {inputs.some((v, i) => {
+          const id = idsIn(v)[0]
+          return id != null && inputs.findIndex((w) => idsIn(w)[0] === id) < i
+        }) && <p className="notice">Dois campos têm a mesma conta (o aomstats.io e o aom.gg usam o mesmo número de perfil). Ela entra uma vez só na análise.</p>}
         <button className="linklike add-account" onClick={() => setInputs((old) => [...old, ''])}>
           + Adicionar conta
         </button>

@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "npm run build -w @aom-parse/parser && npm run dev -w @aom-parse/web",
     "build": "npm run build -w @aom-parse/parser && npm run build -w @aom-parse/web",
-    "test": "npm test -w @aom-parse/parser && npm run build -w @aom-parse/parser && npm test -w @aom-parse/collector",
+    "test": "npm test -w @aom-parse/parser && npm run build -w @aom-parse/parser && npm test -w @aom-parse/collector && npm test -w @aom-parse/web",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "engines": {
