@@ -1,31 +1,51 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FORMATS, canvasToBlob, loadAssets, renderToCanvas, slug, type Assets, type Ctx, type Format } from './canvas'
 
 export type ReportDrawer = (ctx: Ctx, format: Format, assets: Assets) => void
 
+/** Uma imagem de uma sequência (por exemplo "Nota e veredito", "Impressão digital"). */
+export interface ReportPage {
+  label: string
+  draw: ReportDrawer
+}
+
 /**
  * Botão "Gerar imagens para compartilhar": abre as prévias nos três formatos (stories 9:16, feed 1:1 e
- * horizontal 16:9) com download de cada PNG, dos três de uma vez e, no celular, o compartilhamento nativo.
+ * horizontal 16:9) com download de cada PNG, de tudo de uma vez e, no celular, o compartilhamento nativo.
+ * Com `pages`, gera uma sequência de imagens (carrossel), cada uma nos três formatos.
  */
-export function ShareReport({ draw, fileName, label = 'Gerar imagens para compartilhar' }: { draw: ReportDrawer; fileName: string; label?: string }) {
+export function ShareReport({
+  draw,
+  pages,
+  fileName,
+  label = 'Gerar imagens para compartilhar',
+}: {
+  draw?: ReportDrawer
+  pages?: ReportPage[]
+  fileName: string
+  label?: string
+}) {
   const [open, setOpen] = useState(false)
+  const list = useMemo<ReportPage[]>(() => pages ?? (draw ? [{ label: '', draw }] : []), [pages, draw])
   return (
     <div className="share">
       <button className="button secondary share-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {open ? 'Fechar imagens' : label}
       </button>
-      {open && <SharePanel draw={draw} fileName={fileName} />}
+      {open && <SharePanel pages={list} fileName={fileName} />}
     </div>
   )
 }
 
-type Rendered = { format: Format; url: string; blob: Blob }
+type Rendered = { page: number; format: Format; url: string; blob: Blob; name: string }
 
-function SharePanel({ draw, fileName }: { draw: ReportDrawer; fileName: string }) {
+function SharePanel({ pages, fileName }: { pages: ReportPage[]; fileName: string }) {
   const [images, setImages] = useState<Rendered[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const drawRef = useRef(draw)
-  drawRef.current = draw
+  const pagesRef = useRef(pages)
+  pagesRef.current = pages
+  const many = pages.length > 1
+  const base = `aom-parse-${slug(fileName)}`
 
   useEffect(() => {
     let alive = true
@@ -34,12 +54,15 @@ function SharePanel({ draw, fileName }: { draw: ReportDrawer; fileName: string }
       try {
         const assets = await loadAssets()
         const out: Rendered[] = []
-        for (const format of FORMATS) {
-          const canvas = renderToCanvas(format, (ctx, f) => drawRef.current(ctx, f, assets))
-          const blob = await canvasToBlob(canvas)
-          const url = URL.createObjectURL(blob)
-          urls.push(url)
-          out.push({ format, url, blob })
+        for (const [i, page] of pagesRef.current.entries()) {
+          for (const format of FORMATS) {
+            const canvas = renderToCanvas(format, (ctx, f) => page.draw(ctx, f, assets))
+            const blob = await canvasToBlob(canvas)
+            const url = URL.createObjectURL(blob)
+            urls.push(url)
+            const name = many ? `${base}-${i + 1}-${format.id}.png` : `${base}-${format.id}.png`
+            out.push({ page: i, format, url, blob, name })
+          }
         }
         if (alive) setImages(out)
       } catch (err) {
@@ -50,33 +73,31 @@ function SharePanel({ draw, fileName }: { draw: ReportDrawer; fileName: string }
       alive = false
       urls.forEach((u) => URL.revokeObjectURL(u))
     }
-  }, [draw])
-
-  const base = `aom-parse-${slug(fileName)}`
-  const nameOf = (r: Rendered) => `${base}-${r.format.id}.png`
+  }, [pages, base, many])
 
   function download(r: Rendered) {
     const a = document.createElement('a')
     a.href = r.url
-    a.download = nameOf(r)
+    a.download = r.name
     document.body.appendChild(a)
     a.click()
     a.remove()
   }
 
-  async function downloadAll() {
-    for (const r of images ?? []) {
+  async function downloadMany(list: Rendered[]) {
+    for (const r of list) {
       download(r)
       await new Promise((res) => setTimeout(res, 350))
     }
   }
 
-  const files = images?.map((r) => new File([r.blob], nameOf(r), { type: 'image/png' })) ?? []
+  const all = images ?? []
+  const files = all.map((r) => new File([r.blob], r.name, { type: 'image/png' }))
   const canShare = files.length > 0 && typeof navigator.canShare === 'function' && navigator.canShare({ files })
 
-  async function share() {
+  async function share(list: Rendered[]) {
     try {
-      await navigator.share({ files, title: 'AOM Parse' })
+      await navigator.share({ files: list.map((r) => new File([r.blob], r.name, { type: 'image/png' })), title: 'AOM Parse' })
     } catch {
       // Cancelado pelo usuário.
     }
@@ -87,28 +108,45 @@ function SharePanel({ draw, fileName }: { draw: ReportDrawer; fileName: string }
 
   return (
     <div className="share-panel">
-      <div className="share-grid">
-        {images.map((r) => (
-          <figure key={r.format.id} className={`share-item share-${r.format.id}`}>
-            <img src={r.url} alt={`Prévia ${r.format.label}`} width={r.format.width} height={r.format.height} />
-            <figcaption>
-              <span>
-                <strong>{r.format.label}</strong> <span className="muted">{r.format.size}</span>
-              </span>
-              <button className="linklike" onClick={() => download(r)}>
-                Baixar PNG
-              </button>
-            </figcaption>
-          </figure>
-        ))}
-      </div>
+      {pages.map((page, i) => (
+        <div key={i} className="share-page">
+          {many && (
+            <h4 className="share-page-title">
+              Imagem {i + 1} de {pages.length}: {page.label}
+            </h4>
+          )}
+          <div className="share-grid">
+            {all
+              .filter((r) => r.page === i)
+              .map((r) => (
+                <figure key={r.format.id} className={`share-item share-${r.format.id}`}>
+                  <img src={r.url} alt={`Prévia ${r.format.label}${many ? `, imagem ${i + 1}` : ''}`} width={r.format.width} height={r.format.height} />
+                  <figcaption>
+                    <span>
+                      <strong>{r.format.label}</strong> <span className="muted">{r.format.size}</span>
+                    </span>
+                    <button className="linklike" onClick={() => download(r)}>
+                      Baixar PNG
+                    </button>
+                  </figcaption>
+                </figure>
+              ))}
+          </div>
+        </div>
+      ))}
       <div className="row share-actions">
-        <button className="button" onClick={() => void downloadAll()}>
-          Baixar os 3 formatos
+        <button className="button" onClick={() => void downloadMany(all)}>
+          {many ? `Baixar todas (${all.length} imagens)` : 'Baixar os 3 formatos'}
         </button>
+        {many &&
+          FORMATS.map((f) => (
+            <button key={f.id} className="button secondary" onClick={() => void downloadMany(all.filter((r) => r.format.id === f.id))}>
+              Só {f.label} ({pages.length})
+            </button>
+          ))}
         {canShare && (
-          <button className="button secondary" onClick={() => void share()}>
-            Compartilhar…
+          <button className="button secondary" onClick={() => void share(many ? all.filter((r) => r.format.id === 'stories') : all)}>
+            {many ? 'Compartilhar stories…' : 'Compartilhar…'}
           </button>
         )}
       </div>

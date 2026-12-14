@@ -40,13 +40,25 @@ const AXES: { label: string; get: (f: Features) => number | null }[] = [
   { label: 'eAPM', get: (f) => f.eapm },
 ]
 
-export function PairRadar({ a, b, profiles }: { a: ProfileFingerprint; b: ProfileFingerprint; profiles: ProfileFingerprint[] }) {
+/** Valores do radar (0 a 1 por eixo) e os eixos mais parecidos e mais diferentes. Também usado nas imagens. */
+export function radarData(a: ProfileFingerprint, b: ProfileFingerprint, profiles: ProfileFingerprint[]) {
   // Cada eixo vai de 0 ao maior valor entre todos os jogadores carregados, para a forma não depender da escala.
   const scale = AXES.map((ax) => Math.max(1e-9, ...profiles.map((p) => ax.get(p.features) ?? 0)))
   const values = (p: ProfileFingerprint) => AXES.map((ax, i) => (ax.get(p.features) ?? 0) / scale[i]!)
   const va = values(a)
   const vb = values(b)
   const diffs = AXES.map((ax, i) => ({ label: ax.label, d: Math.abs(va[i]! - vb[i]!) })).sort((x, y) => x.d - y.d)
+  return {
+    axes: AXES.map((x) => x.label),
+    va,
+    vb,
+    similar: diffs.slice(0, 3).map((x) => x.label),
+    different: diffs.slice(-2).reverse().map((x) => x.label),
+  }
+}
+
+export function PairRadar({ a, b, profiles }: { a: ProfileFingerprint; b: ProfileFingerprint; profiles: ProfileFingerprint[] }) {
+  const { va, vb, similar, different } = radarData(a, b, profiles)
   return (
     <div className="pair-viz">
       <h3>Impressão digital lado a lado</h3>
@@ -71,11 +83,11 @@ export function PairRadar({ a, b, profiles }: { a: ProfileFingerprint; b: Profil
           <p className="muted" style={{ marginTop: '0.9rem' }}>
             Mais parecidos em
           </p>
-          <p>{diffs.slice(0, 3).map((x) => x.label).join(', ')}</p>
+          <p>{similar.join(', ')}</p>
           <p className="muted" style={{ marginTop: '0.6rem' }}>
             Mais diferentes em
           </p>
-          <p className="error">{diffs.slice(-2).reverse().map((x) => x.label).join(', ')}</p>
+          <p className="error">{different.join(', ')}</p>
         </div>
       </div>
     </div>
