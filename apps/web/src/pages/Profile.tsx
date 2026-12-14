@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { readReplayOverview, type ReplayOverview } from '@aom-parse/parser'
 import { parseProfileId } from '../profileId'
-import { BlockedError, downloadReplay, fetchMatchRows, groupMatches, replayLink, type Match, type MatchRow } from '../aomstats'
+import { BlockedError, downloadReplay, fetchLeaderboardRows, groupMatches, LEADERBOARDS, replayLink, type Match, type MatchRow } from '../aomstats'
 import { duration, Overview } from './Analyze'
 
 type ReplayState = { status: 'loading' } | { status: 'done'; overview: ReplayOverview } | { status: 'error'; message: string; blocked: boolean }
@@ -19,7 +19,8 @@ export function Profile() {
   const [loadedFor, setLoadedFor] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<{ message: string; blocked: boolean } | null>(null)
-  const [exhausted, setExhausted] = useState(false)
+  /** Por ranking: `before` da próxima página, ou null quando acabou. */
+  const [cursors, setCursors] = useState<Record<number, number | null>>({})
   const [replays, setReplays] = useState<Record<string, ReplayState>>({})
 
   const matches = groupMatches(rows)
@@ -29,10 +30,19 @@ export function Profile() {
     setLoading(true)
     setError(null)
     try {
-      const before = more && matches.length ? Math.min(...matches.map((m) => m.start)) - 1 : undefined
-      const page = await fetchMatchRows(id, before)
+      // Cada ranking pagina sozinho: um cursor global pularia partidas do ranking com menos jogos.
+      const targets = LEADERBOARDS.filter((lb) => !more || cursors[lb.id] != null)
+      const pages = await Promise.all(
+        targets.map((lb) => fetchLeaderboardRows(id, lb.id, more ? (cursors[lb.id] ?? undefined) : undefined)),
+      )
+      const next: Record<number, number | null> = more ? { ...cursors } : {}
+      targets.forEach((lb, i) => {
+        const starts = (pages[i] ?? []).map((r) => r.startgametime).filter((t) => t > 0)
+        next[lb.id] = starts.length ? Math.min(...starts) - 1 : null
+      })
+      setCursors(next)
+      const page = pages.flat()
       setRows(more ? [...rows, ...page] : page)
-      setExhausted(page.length === 0)
       setLoadedFor(id)
       if (!more) setReplays({})
     } catch (err) {
@@ -93,7 +103,7 @@ export function Profile() {
         <MatchCard key={m.id} match={m} replays={replays} onAnalyze={analyze} />
       ))}
 
-      {loadedFor && matches.length > 0 && !exhausted && (
+      {loadedFor && matches.length > 0 && Object.values(cursors).some((c) => c != null) && (
         <button className="button secondary" disabled={loading} onClick={() => void load(true)}>
           {loading ? 'Carregando…' : 'Carregar mais antigas'}
         </button>
@@ -124,7 +134,8 @@ function MatchCard({
         <span className="muted">
           {dateFmt.format(new Date(match.start * 1000))}
           {match.duration != null && ` · ${duration(match.duration)}`}
-          {match.description && ` · ${match.description}`} ·{' '}
+          {match.leaderboard != null && ` · ${LEADERBOARDS.find((lb) => lb.id === match.leaderboard)?.label ?? `ranking ${match.leaderboard}`}`}
+          {match.description && match.leaderboard === 0 && ` · ${match.description}`} ·{' '}
           <a href={`https://aomstats.io/match/${match.id}`}>ID {match.id}</a>
         </span>
       </div>

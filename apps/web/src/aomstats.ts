@@ -2,8 +2,9 @@
  * Cliente do aomstats.io: lista as partidas de um perfil e baixa os replays que o site guarda.
  *
  * Endpoints (não documentados oficialmente; vistos em código público que consome o aomstats):
- * - `GET /api/profile/{profile_id}/matches?leaderboard=0&before={unix}`: uma linha por jogador por
- *   partida, mais recentes primeiro. `before` pagina para trás no tempo.
+ * - `GET /api/profile/{profile_id}/matches?leaderboard={id}&before={unix}`: uma linha por jogador por
+ *   partida, mais recentes primeiro, de um ranking só (0 = não ranqueada/personalizada, 1 = 1v1
+ *   ranqueada, 2 = equipes ranqueada). `before` pagina para trás no tempo.
  * - `GET /static/replays/{replay_file}`: o replay, normalmente `.mythrec.gz`.
  *
  * O aomstats.io não libera CORS, então as chamadas passam pelo proxy em `proxy/aomstats-worker.js`
@@ -29,6 +30,7 @@ export interface MatchRow {
   god?: string | number
   win?: boolean | number
   replay_file?: string | null
+  leaderboard_id?: number
   name?: string
   alias?: string
   [key: string]: unknown
@@ -48,6 +50,7 @@ export interface Match {
   map: string
   duration: number | null
   description: string
+  leaderboard: number | null
   players: MatchPlayer[]
   /** Um arquivo por jogador que enviou o replay (o "2" ao lado do botão de download no aomstats). */
   replays: string[]
@@ -67,13 +70,26 @@ async function get(path: string): Promise<Response> {
   return res
 }
 
-export async function fetchMatchRows(profileId: number, before?: number): Promise<MatchRow[]> {
-  const params = new URLSearchParams({ leaderboard: '0' })
+/** Rankings do aomstats. Cada um tem a sua lista de partidas. */
+export const LEADERBOARDS = [
+  { id: 1, label: '1v1 ranqueada' },
+  { id: 2, label: 'Equipes ranqueada' },
+  { id: 0, label: 'Não ranqueada' },
+] as const
+
+export async function fetchLeaderboardRows(profileId: number, leaderboard: number, before?: number): Promise<MatchRow[]> {
+  const params = new URLSearchParams({ leaderboard: String(leaderboard) })
   if (before) params.set('before', String(before))
   const res = await get(`/api/profile/${profileId}/matches?${params}`)
   const data: unknown = await res.json()
   if (!Array.isArray(data)) throw new Error('Resposta inesperada do aomstats.io (não é uma lista)')
-  return data as MatchRow[]
+  return (data as MatchRow[]).map((row) => ({ ...row, leaderboard_id: row.leaderboard_id ?? leaderboard }))
+}
+
+/** Primeira página de todos os rankings juntos (partidas recentes de qualquer modo). */
+export async function fetchMatchRows(profileId: number, before?: number): Promise<MatchRow[]> {
+  const pages = await Promise.all(LEADERBOARDS.map((lb) => fetchLeaderboardRows(profileId, lb.id, before)))
+  return pages.flat()
 }
 
 function playerName(row: MatchRow): string {
@@ -96,6 +112,7 @@ export function groupMatches(rows: MatchRow[]): Match[] {
         map: row.mapname ?? '',
         duration: typeof row.duration === 'number' ? row.duration : null,
         description: row.description ?? '',
+        leaderboard: typeof row.leaderboard_id === 'number' ? row.leaderboard_id : null,
         players: [],
         replays: [],
       }

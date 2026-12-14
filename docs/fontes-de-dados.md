@@ -16,7 +16,7 @@ O [aomstats.io](https://aomstats.io) é mantido pelo mesmo autor do aoestats e d
 
 | Recurso | Situação |
 | --- | --- |
-| Partidas de um perfil | `GET https://aomstats.io/api/profile/{profile_id}/matches?leaderboard=0&before={unix}`. Lista JSON com uma linha por jogador por partida, das mais recentes para as mais antigas; `before` pagina para trás. |
+| Partidas de um perfil | `GET https://aomstats.io/api/profile/{profile_id}/matches?leaderboard={id}&before={unix}`. Lista JSON com uma linha por jogador por partida, das mais recentes para as mais antigas; `before` pagina para trás. **Um ranking por chamada**: `0` = não ranqueada/personalizada, `1` = 1v1 ranqueada, `2` = equipes ranqueada. O site busca os três e junta. |
 | Campos usados | `match_id`, `profile_id`, `startgametime`, `mapname`, `duration`, `description`, `resulttype`, `team`, `god`, `win`, `replay_file` |
 | Arquivo do replay | `GET https://aomstats.io/static/replays/{replay_file}`. Nome no formato `AAAA-MM-DD-{match_id}-{mapa}-{jogadores}.mythrec.gz`. `replay_file` vazio significa que não há replay. |
 | Dumps semanais | CSV gzip, gerados todo domingo às 04:00 UTC, com checksum. Uma linha por jogador por partida. Regra de uso: não baixar de novo se o checksum não mudou. |
