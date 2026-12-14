@@ -137,8 +137,9 @@ export function Collections() {
     <>
       <h1>Coletas</h1>
       <p>
-        O aomstats apaga os replays a cada patch do jogo. Por isso o AOM Parse passa pelas partidas a cada 2 horas, roda o
-        parser e guarda o resumo e a impressão digital de hábitos de cada jogador no nosso banco. É desse banco que o
+        O aomstats apaga os replays a cada patch do jogo (e as partidas Custom em cerca de 1 dia). Por isso o AOM Parse
+        passa pelas partidas a cada 2 horas, baixa os replays do aomstats ou, quando ele não tem, da API oficial do jogo
+        (World's Edge, a mesma do aom.gg), roda o parser e guarda o resumo e a impressão digital de hábitos de cada jogador no nosso banco. É desse banco que o
         Smurf Detector compara contas depois que os replays somem. <a href={`${REPO}/blob/main/docs/historico.md`}>Como funciona</a>
       </p>
 

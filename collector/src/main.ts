@@ -9,6 +9,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { aomstatsClient } from './aomstats.js'
+import { worldsEdgeClient } from './worldsedge.js'
 import { collect, DEFAULTS } from './collect.js'
 import { syncCountry } from './country.js'
 import { d1, d1Size, findD1 } from './db.js'
@@ -67,6 +68,7 @@ try {
     maxProfiles: num(env.MAX_PROFILES, DEFAULTS.maxProfiles),
     maxReplays: num(env.MAX_REPLAYS, DEFAULTS.maxReplays),
     deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
+    worldsEdge: worldsEdgeClient(1000),
     log: (line) => console.log(line),
   })
 } catch (err) {
@@ -101,6 +103,7 @@ const lines = [
   countryLine,
   `Contas verificadas: ${report.profiles}`,
   `Replays guardados: ${report.parsed} (${report.fingerprints} impressões digitais)`,
+  `Replays da World's Edge (fora do aomstats): ${report.worldsEdge}`,
   `Partidas sem replay: ${report.noReplay}`,
   `Adversários novos acompanhados: ${report.opponentsAdded}`,
   `Replays para a próxima execução: ${report.pending}`,

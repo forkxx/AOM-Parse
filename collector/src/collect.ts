@@ -6,6 +6,7 @@
 import { FINGERPRINT_VERSION, fingerprintReplay, readReplay, summarizeReplay } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from './aomstats.js'
 import { insertMany, type Db, type Param } from './db.js'
+import { WE_BATCH, type WeReplay, type WorldsEdgeClient } from './worldsedge.js'
 
 export interface CollectOptions {
   /** Contas que sempre são acompanhadas (collector/tracked.json). */
@@ -22,6 +23,13 @@ export interface CollectOptions {
   opponentRecheckSecs: number
   /** Para de buscar coisas novas depois deste instante (ms desde 1970). */
   deadline: number
+  /**
+   * Segunda fonte de replays (a API oficial do jogo). Com ela, partidas sem replay no aomstats (Custom, replays acima
+   * de 10 MB, apagados depois de poucos dias) são procuradas lá antes de virar "sem replay".
+   */
+  worldsEdge?: WorldsEdgeClient
+  /** Partidas antigas "sem replay" (de antes da World's Edge) procuradas de novo por execução. */
+  backlog?: number
   now?: () => number
   log?: (line: string) => void
 }
@@ -35,6 +43,8 @@ export interface CollectReport {
   opponentsAdded: number
   /** Partidas com replay que ficaram para a próxima execução (limite de replays ou de tempo). */
   pending: number
+  /** Replays que vieram da World's Edge (não estavam no aomstats). */
+  worldsEdge: number
   /** As primeiras mensagens de erro (para a aba "Coletas"). */
   errorLines: string[]
 }
@@ -45,7 +55,14 @@ export const DEFAULTS = {
   maxOpponents: 1500,
   noReplayAfterSecs: 2 * 86400,
   opponentRecheckSecs: 20 * 3600,
+  backlog: 300,
 } as const
+
+/** Erro gravado em partidas sem replay em nenhuma das fontes. Linhas "sem replay" com erro vazio são de antes da
+ * World's Edge e são procuradas lá de novo. */
+export const NO_REPLAY_ERROR = "Sem replay no aomstats nem na World's Edge"
+/** Replays maiores que isso não são baixados (os maiores vistos têm poucas dezenas de MB). */
+const MAX_REPLAY_BYTES = 80 * 1024 * 1024
 
 const SUMMARY_MAX_CHARS = 200_000
 
@@ -110,8 +127,8 @@ async function saveMatch(
 }
 
 /** Baixa e processa um replay. Devolve quantas impressões digitais foram guardadas. */
-async function parseAndStore(db: Db, client: AomstatsClient, m: Match, file: string, now: number): Promise<number> {
-  const replay = await readReplay(await client.replay(file))
+async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, now: number): Promise<number> {
+  const replay = await readReplay(bytes)
   const prints = fingerprintReplay(replay)
   const rows: Param[][] = []
   for (const f of prints) {
@@ -156,7 +173,18 @@ export function downloadPriority(m: Match): number {
 export async function collect(db: Db, client: AomstatsClient, opts: CollectOptions): Promise<CollectReport> {
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000))
   const log = opts.log ?? (() => {})
-  const report: CollectReport = { profiles: 0, parsed: 0, fingerprints: 0, noReplay: 0, errors: 0, opponentsAdded: 0, pending: 0, errorLines: [] }
+  const we = opts.worldsEdge
+  const report: CollectReport = {
+    profiles: 0,
+    parsed: 0,
+    fingerprints: 0,
+    noReplay: 0,
+    errors: 0,
+    opponentsAdded: 0,
+    pending: 0,
+    worldsEdge: 0,
+    errorLines: [],
+  }
   const fail = (line: string) => {
     report.errors++
     if (report.errorLines.length < 20) report.errorLines.push(line)
@@ -219,28 +247,101 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     let fresh = 0
     for (const m of matches) {
       if (known.has(m.id) || candidates.has(m.id)) continue
-      if (m.replays.length) {
+      if (m.replays.length || we) {
+        // Sem replay no aomstats: com a World's Edge, a decisão fica para a segunda fase.
         candidates.set(m.id, m)
-        fresh++
+        if (m.replays.length) fresh++
       } else if (now() - m.start > opts.noReplayAfterSecs) {
-        await saveMatch(db, m, 'no_replay', now())
+        await saveMatch(db, m, 'no_replay', now(), { error: 'Sem replay no aomstats' })
         report.noReplay++
       }
     }
     log(`Perfil ${profileId}${me ? ` (${me.name})` : ''}: ${matches.length} partidas, ${fresh} replays novos.`)
   }
 
+  // Partidas antigas marcadas "sem replay" antes da World's Edge existir no coletor (erro vazio): procura de novo.
+  if (we && (opts.backlog ?? DEFAULTS.backlog) > 0) {
+    const rows = await db.query(
+      `SELECT match_id, start, map, duration, leaderboard, players FROM matches
+       WHERE status = 'no_replay' AND error IS NULL ORDER BY start DESC LIMIT ?`,
+      [opts.backlog ?? DEFAULTS.backlog],
+    )
+    for (const r of rows) {
+      const id = Number(r.match_id)
+      if (candidates.has(id)) continue
+      let players: Match['players'] = []
+      try {
+        players = JSON.parse(String(r.players)) as Match['players']
+      } catch {}
+      candidates.set(id, {
+        id,
+        start: Number(r.start),
+        map: String(r.map ?? ''),
+        duration: r.duration == null ? null : Number(r.duration),
+        leaderboard: Number(r.leaderboard),
+        players,
+        replays: [],
+      })
+    }
+  }
+
   const queue = [...candidates.values()].sort(
     (a, b) => downloadPriority(a) - downloadPriority(b) || b.start - a.start,
   )
+
+  // Consultas à World's Edge em lotes: ao chegar numa partida sem resposta, pergunta por ela e pelas próximas da fila.
+  const weFound = new Map<number, WeReplay | null>()
+  async function weLookup(from: number): Promise<void> {
+    const ids: number[] = []
+    for (let j = from; j < queue.length && ids.length < WE_BATCH; j++) {
+      const q = queue[j]!
+      if (!weFound.has(q.id) && (j === from || !q.replays.length)) ids.push(q.id)
+    }
+    const found = await we!.replayFiles(ids)
+    for (const id of ids) weFound.set(id, found.get(id) ?? null)
+  }
+  async function fromWorldsEdge(i: number): Promise<Uint8Array | null> {
+    if (!weFound.has(queue[i]!.id)) await weLookup(i)
+    const r = weFound.get(queue[i]!.id)
+    if (!r) return null
+    if (r.size > MAX_REPLAY_BYTES) throw new Error(`Replay grande demais na World's Edge (${Math.round(r.size / 1048576)} MB)`)
+    return we!.download(r.url)
+  }
+
+  let downloads = 0
   for (const [i, m] of queue.entries()) {
-    if (i >= opts.maxReplays || Date.now() > opts.deadline) {
-      report.pending = queue.length - i
+    if (downloads >= opts.maxReplays || Date.now() > opts.deadline) {
+      report.pending = queue.slice(i).filter((q) => q.replays.length).length
       break
     }
-    const file = m.replays[0]!
+    let file = m.replays[0] ?? 'worldsedge'
     try {
-      report.fingerprints += await parseAndStore(db, client, m, file, now())
+      let bytes: Uint8Array | null = null
+      if (m.replays.length) {
+        downloads++
+        try {
+          bytes = await client.replay(file)
+        } catch (err) {
+          // O aomstats pode ter apagado o arquivo entre a listagem e o download: tenta a World's Edge.
+          if (!we) throw err
+          bytes = await fromWorldsEdge(i)
+          if (!bytes) throw err
+          file = 'worldsedge'
+          report.worldsEdge++
+        }
+      } else {
+        bytes = await fromWorldsEdge(i)
+        if (!bytes) {
+          if (now() - m.start > opts.noReplayAfterSecs) {
+            await saveMatch(db, m, 'no_replay', now(), { error: NO_REPLAY_ERROR })
+            report.noReplay++
+          }
+          continue
+        }
+        downloads++
+        report.worldsEdge++
+      }
+      report.fingerprints += await parseAndStore(db, bytes, m, file, now())
       report.parsed++
     } catch (err) {
       fail(`Partida ${m.id}: ${describe(err)}`)
