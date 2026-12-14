@@ -12,7 +12,7 @@
 
 export const AOMSTATS = 'https://aomstats.io'
 /** URL do Worker publicado pelo workflow "Deploy proxy". */
-const DEFAULT_PROXY = ''
+const DEFAULT_PROXY = 'https://aom-parse-proxy.smurfdoforkao.workers.dev'
 const BASE: string =
   ((import.meta.env.VITE_AOMSTATS_PROXY as string | undefined) || DEFAULT_PROXY).replace(/\/$/, '') || AOMSTATS
 
