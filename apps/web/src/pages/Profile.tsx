@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { readReplay, readReplayOverview, type ReplayOverview } from '@aom-parse/parser'
+import { readReplay, type Replay } from '@aom-parse/parser'
+import { MatchReport } from '../MatchReport'
 import { parseProfileId } from '../profileId'
 import { BlockedError, downloadReplay, fetchLeaderboardRows, groupMatches, LEADERBOARDS, replayLink, type Match, type MatchRow } from '../aomstats'
-import { duration, Overview } from './Analyze'
+import { duration } from './Analyze'
 
-type ReplayState = { status: 'loading' } | { status: 'done'; overview: ReplayOverview } | { status: 'error'; message: string; blocked: boolean }
+type ReplayState = { status: 'loading' } | { status: 'done'; replay: Replay } | { status: 'error'; message: string; blocked: boolean }
 
 const dateFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -56,9 +57,8 @@ export function Profile() {
     setReplays((r) => ({ ...r, [file]: { status: 'loading' } }))
     let next: ReplayState
     try {
-      const bytes = await downloadReplay(file)
-      const overview = await readReplay(bytes).catch(() => readReplayOverview(bytes))
-      next = { status: 'done', overview }
+      const replay = await readReplay(await downloadReplay(file))
+      next = { status: 'done', replay }
     } catch (err) {
       next = { status: 'error', message: err instanceof Error ? err.message : String(err), blocked: err instanceof BlockedError }
     }
@@ -182,7 +182,7 @@ function MatchCard({
         if (state.status === 'error') return <ErrorBox key={file} message={state.message} blocked={state.blocked} file={file} />
         return (
           <div key={file} className="replay-result">
-            <Overview overview={state.overview} />
+            <MatchReport replay={state.replay} />
           </div>
         )
       })}

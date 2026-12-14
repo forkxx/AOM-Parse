@@ -12,6 +12,8 @@ export type { CommandLog, CommandBatch, GameCommand, Vec3 } from './commands.js'
 export * from './fingerprint.js'
 export * from './history.js'
 export * from './setup.js'
+export * from './xmb.js'
+export * from './summary.js'
 
 import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'
@@ -20,6 +22,7 @@ import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
 import { parseCommandLog, type CommandLog } from './commands.js'
 import { fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
 import { playerSetup } from './setup.js'
+import { readGameTables, type GameTables } from './xmb.js'
 
 export interface ReplayPlayer {
   /** Índice do jogador na partida (1..12). É o id usado nos comandos. */
@@ -94,13 +97,19 @@ function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, da
 
 export interface Replay extends ReplayOverview {
   commands: CommandLog
+  /** Tabelas de nomes (unidades, tecnologias, poderes, deuses) lidas dos XMB do cabeçalho. */
+  tables: GameTables
 }
 
 /** Lê o replay inteiro: cabeçalho e log de comandos. */
 export async function readReplay(file: Uint8Array): Promise<Replay> {
   const { layers, raw, data } = await decompressReplay(file)
   const overview = overviewFrom(file, layers, raw, data)
-  return { ...overview, commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks) }
+  return {
+    ...overview,
+    commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks),
+    tables: readGameTables(data, overview.header),
+  }
 }
 
 /** Impressão digital de cada jogador do replay (para o Smurf Detector). */

@@ -28,10 +28,14 @@ export interface ReplayCardPlayer {
   god: string | null
   team: number
   eapm: number | null
-  cgPerMin: number | null
-  shift: number | null
-  firstResearchSec: number | null
-  apmCurve: number[] | null
+  /** Segundos do avanço para a Era Clássica, a Heroica e a Mítica (null se não avançou). */
+  classicalSec: number | null
+  heroicSec: number | null
+  mythicSec: number | null
+  /** Unidade militar mais treinada, já com nome legível. */
+  topUnit: { name: string; count: number } | null
+  /** eAPM minuto a minuto, para a curva ao fundo do painel. */
+  curve: number[] | null
 }
 
 export interface ReplayCardData {
@@ -42,9 +46,9 @@ export interface ReplayCardData {
 }
 
 const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`
-const dec = (x: number) => x.toLocaleString('pt-BR', { maximumFractionDigits: 1, minimumFractionDigits: 1 })
 
-export const prettyMap = (map: string) => (map || 'Mapa desconhecido').replace(/_aom$/i, '').replace(/[_-]+/g, ' ').trim()
+export const prettyMap = (map: string) =>
+  (map || 'Mapa desconhecido').replace(/^rm_/i, '').replace(/_aom$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim()
 
 /** Os jogadores agrupados por time, na ordem do time. */
 export function teamsOf(players: ReplayCardPlayer[]) {
@@ -58,13 +62,20 @@ export function modeLabel(players: ReplayCardPlayer[]) {
   return `${players.length} jogadores`
 }
 
+const time = (secs: number | null) => (secs == null ? '—' : clock(secs))
+
 function stats(p: ReplayCardPlayer) {
   return [
     { label: 'eAPM', value: p.eapm == null ? '—' : String(Math.round(p.eapm)) },
-    { label: 'Ctrl+N/min', value: p.cgPerMin == null ? '—' : dec(p.cgPerMin) },
-    { label: 'Uso de Shift', value: p.shift == null ? '—' : `${Math.round(p.shift * 100)}%` },
-    { label: '1ª pesquisa', value: p.firstResearchSec == null ? '—' : clock(p.firstResearchSec) },
+    { label: 'Era Clássica', value: time(p.classicalSec) },
+    { label: 'Era Heroica', value: time(p.heroicSec) },
+    { label: 'Era Mítica', value: time(p.mythicSec) },
   ]
+}
+
+/** "Fuxi · Tiger Cavalry ×24": deus maior e a unidade mais treinada. */
+function subtitle(p: ReplayCardPlayer) {
+  return [p.god, p.topUnit ? `${p.topUnit.name} ×${p.topUnit.count}` : null].filter(Boolean).join('  ·  ')
 }
 
 /** Um painel de jogador. Painéis altos ganham nome grande, estatísticas embaixo e a curva de ações ao fundo. */
@@ -76,9 +87,10 @@ function playerPanel(ctx: Ctx, p: ReplayCardPlayer, x: number, y: number, w: num
   const tall = h >= 230
   const st = stats(p)
 
-  if (p.apmCurve && p.apmCurve.length > 1) {
+  const sub = subtitle(p)
+  if (p.curve && p.curve.length > 1) {
     const sh = tall ? h * 0.42 : h * 0.6
-    sparkline(ctx, p.apmCurve, x + 10, y + h - sh - 6, w - 16, sh, color, 0.35)
+    sparkline(ctx, p.curve, x + 10, y + h - sh - 6, w - 16, sh, color, 0.35)
   }
 
   ctx.textBaseline = 'alphabetic'
@@ -91,10 +103,10 @@ function playerPanel(ctx: Ctx, p: ReplayCardPlayer, x: number, y: number, w: num
     const nameY = y + 26 + nameSize * 0.85
     shadowText(ctx, ellipsis(ctx, p.name, inner - pillW), x + padL, nameY)
     if (mention) mentionPill(ctx, x + w - padR - pillW, nameY - nameSize * 0.62, pillW, Math.min(56, nameSize * 0.7))
-    if (p.god) {
+    if (sub) {
       font(ctx, BODY, Math.min(34, h * 0.11), 500)
       ctx.fillStyle = color
-      ctx.fillText(p.god, x + padL, nameY + Math.min(46, h * 0.15))
+      ctx.fillText(ellipsis(ctx, sub, inner), x + padL, nameY + Math.min(46, h * 0.15))
     }
     const colW = inner / st.length
     const valSize = Math.min(78, h * 0.2, colW * 0.42)
@@ -116,11 +128,11 @@ function playerPanel(ctx: Ctx, p: ReplayCardPlayer, x: number, y: number, w: num
     const nameSize = fitSize(ctx, p.name, DISPLAY, Math.min(64, h * 0.42), nameW, 700, 22)
     font(ctx, DISPLAY, nameSize)
     const cy = y + h / 2
-    shadowText(ctx, ellipsis(ctx, p.name, nameW), x + padL, p.god ? cy + nameSize * 0.12 : cy + nameSize * 0.33)
-    if (p.god) {
+    shadowText(ctx, ellipsis(ctx, p.name, nameW), x + padL, sub ? cy + nameSize * 0.12 : cy + nameSize * 0.33)
+    if (sub) {
       font(ctx, BODY, Math.min(24, h * 0.2), 500)
       ctx.fillStyle = color
-      ctx.fillText(p.god, x + padL, cy + nameSize * 0.12 + Math.min(30, h * 0.26))
+      ctx.fillText(ellipsis(ctx, sub, nameW), x + padL, cy + nameSize * 0.12 + Math.min(30, h * 0.26))
     }
     const colW = statsW / st.length
     const valSize = Math.min(48, h * 0.36, colW * 0.4)
@@ -229,7 +241,7 @@ export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, asse
     ctx.fillStyle = MUTED
     ctx.textAlign = 'left'
     ctx.textBaseline = 'alphabetic'
-    ctx.fillText(ellipsis(ctx, 'eAPM: ações efetivas por minuto. Curva ao fundo: ações por minuto ao longo da partida.', contentW), pad, bottom + 32)
+    ctx.fillText(ellipsis(ctx, 'eAPM: ações efetivas por minuto (curva ao fundo). Eras: quando o avanço foi pedido.', contentW), pad, bottom + 32)
   }
 
   drawFooter(ctx, assets, pad, H - (f.id === 'stories' ? 120 : 44), contentW)
