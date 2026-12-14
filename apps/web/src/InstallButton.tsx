@@ -35,8 +35,8 @@ export function InstallButton() {
 
   return (
     <div className="install">
-      <button type="button" className="button install-button" onClick={onClick} aria-expanded={ios ? help : undefined}>
-        📲 Instalar app no celular
+      <button type="button" className="button secondary install-button" onClick={onClick} aria-expanded={ios ? help : undefined}>
+        Instalar app no celular
       </button>
       {help && (
         <ol className="install-help">

@@ -4,6 +4,10 @@ import { MatchReport } from '../MatchReport'
 import { parseProfileId } from '../profileId'
 import { BlockedError, downloadReplay, fetchLeaderboardRows, groupMatches, LEADERBOARDS, replayLink, type Match, type MatchRow } from '../aomstats'
 import { duration } from './Analyze'
+import { useToast } from '../ui/Toast'
+import { MatchSkeletons } from '../ui/Skeleton'
+import { GodPortrait } from '../ui/gods'
+import { MapThumb } from '../ui/MapThumb'
 
 type ReplayState = { status: 'loading' } | { status: 'done'; replay: Replay } | { status: 'error'; message: string; blocked: boolean }
 
@@ -25,6 +29,7 @@ export function Profile() {
   const [replays, setReplays] = useState<Record<string, ReplayState>>({})
 
   const matches = groupMatches(rows)
+  const toast = useToast()
 
   async function load(more: boolean) {
     if (!id) return
@@ -43,6 +48,9 @@ export function Profile() {
       })
       setCursors(next)
       const page = pages.flat()
+      const found = groupMatches(page).length
+      if (!more) toast(found ? 'success' : 'info', found ? `${found} partidas carregadas` : 'Nenhuma partida encontrada', `Perfil ${id} no aomstats.`)
+      else if (!found) toast('info', 'Não há partidas mais antigas')
       setRows(more ? [...rows, ...page] : page)
       setLoadedFor(id)
       if (!more) setReplays({})
@@ -60,6 +68,7 @@ export function Profile() {
       const replay = await readReplay(await downloadReplay(file))
       next = { status: 'done', replay }
     } catch (err) {
+      toast('error', 'Não foi possível abrir o replay', err instanceof Error ? err.message : String(err))
       next = { status: 'error', message: err instanceof Error ? err.message : String(err), blocked: err instanceof BlockedError }
     }
     setReplays((r) => ({ ...r, [file]: next }))
@@ -85,7 +94,7 @@ export function Profile() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
         />
-        <button className="button" type="submit" disabled={!id || loading}>
+        <button className={`button${loading && !matches.length ? ' loading' : ''}`} type="submit" disabled={!id || loading}>
           {loading && !matches.length ? 'Buscando…' : 'Buscar partidas'}
         </button>
       </form>
@@ -100,12 +109,16 @@ export function Profile() {
         </p>
       )}
 
+      {loading && !matches.length && <MatchSkeletons />}
+
       {matches.map((m) => (
-        <MatchCard key={m.id} match={m} replays={replays} onAnalyze={analyze} />
+        <MatchCard key={m.id} match={m} me={loadedFor} replays={replays} onAnalyze={analyze} />
       ))}
 
+      {loading && matches.length > 0 && <MatchSkeletons count={2} />}
+
       {loadedFor && matches.length > 0 && Object.values(cursors).some((c) => c != null) && (
-        <button className="button secondary" disabled={loading} onClick={() => void load(true)}>
+        <button className={`button secondary${loading ? ' loading' : ''}`} disabled={loading} onClick={() => void load(true)}>
           {loading ? 'Carregando…' : 'Carregar mais antigas'}
         </button>
       )}
@@ -115,10 +128,12 @@ export function Profile() {
 
 function MatchCard({
   match,
+  me,
   replays,
   onAnalyze,
 }: {
   match: Match
+  me: number | null
   replays: Record<string, ReplayState>
   onAnalyze: (file: string) => void
 }) {
@@ -127,72 +142,88 @@ function MatchCard({
     const key = p.team == null ? '?' : String(p.team)
     teams.set(key, [...(teams.get(key) ?? []), p])
   }
+  // Resultado do ponto de vista do perfil buscado.
+  const mine = match.players.find((p) => p.profileId === me)
+  const result = mine?.win == null ? null : mine.win ? 'win' : 'loss'
+  const mode = match.leaderboard != null ? (LEADERBOARDS.find((lb) => lb.id === match.leaderboard)?.label ?? `ranking ${match.leaderboard}`) : null
 
   return (
-    <article className="card result">
-      <div className="match-head">
-        <h2>{mapLabel(match.map)}</h2>
-        <span className="muted">
+    <article className={`match${result ? ` ${result}` : ''}`}>
+      <MapThumb name={mapLabel(match.map)} />
+      <div>
+        <div className="match-title">
+          {mapLabel(match.map)}
+          {result && <span className={`result-pill ${result}`}>{result === 'win' ? 'Vitória' : 'Derrota'}</span>}
+        </div>
+        <div className="match-meta">
           {dateFmt.format(new Date(match.start * 1000))}
-          {match.duration != null && ` · ${duration(match.duration)}`}
-          {match.leaderboard != null && ` · ${LEADERBOARDS.find((lb) => lb.id === match.leaderboard)?.label ?? `ranking ${match.leaderboard}`}`}
+          {mode && ` · ${mode}`}
           {match.description && match.leaderboard === 0 && ` · ${match.description}`} ·{' '}
           <a href={`https://aomstats.io/match/${match.id}`}>ID {match.id}</a>
-        </span>
-      </div>
-      <p className="teams">
-        {[...teams.values()].map((team, i) => (
-          <span key={i}>
-            {i > 0 && <span className="muted"> vs </span>}
-            {team.map((p, j) => (
-              <span key={p.profileId}>
-                {j > 0 && ', '}
-                <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a>
-                {p.god && <span className="muted"> ({p.god})</span>}
-                {p.win === true && ' ✓'}
-              </span>
-            ))}
-          </span>
-        ))}
-      </p>
-
-      {match.replays.length === 0 ? (
-        <p className="muted">Sem replay no aomstats para esta partida.</p>
-      ) : (
-        <div className="actions">
-          {match.replays.map((file, i) => {
-            const state = replays[file]
-            return (
-              <span key={file} className="replay-actions">
-                <button className="button" disabled={state?.status === 'loading'} onClick={() => onAnalyze(file)}>
-                  {state?.status === 'loading' ? 'Baixando…' : match.replays.length > 1 ? `Analisar replay ${i + 1}` : 'Analisar replay'}
-                </button>
-                <a className="button secondary" href={replayLink(file)} download>
-                  Baixar
-                </a>
-              </span>
-            )
-          })}
         </div>
-      )}
+        <div className="versus">
+          {[...teams.values()].map((team, i) => (
+            <span key={i} className="side">
+              {i > 0 && <em>vs</em>}
+              {team.map((p) => (
+                <span key={p.profileId} className={`p${p.win ? ' won' : ''}`} title={p.god ? `${p.name} (${p.god})` : p.name}>
+                  <GodPortrait god={p.god} small />
+                  <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a>
+                </span>
+              ))}
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="match-side">
+        {match.duration != null && (
+          <span>
+            <b>{duration(match.duration)}</b>
+            duração
+          </span>
+        )}
+      </div>
 
-      {match.replays.map((file) => {
-        const state = replays[file]
-        if (!state || state.status === 'loading') return null
-        if (state.status === 'error') return <ErrorBox key={file} message={state.message} blocked={state.blocked} file={file} />
-        return (
-          <div key={file} className="replay-result">
-            <MatchReport replay={state.replay} />
+      <div className="match-body">
+        {match.replays.length === 0 ? (
+          <p className="muted">Sem replay no aomstats para esta partida.</p>
+        ) : (
+          <div className="actions">
+            {match.replays.map((file, i) => {
+              const state = replays[file]
+              const loading = state?.status === 'loading'
+              return (
+                <span key={file} className="replay-actions">
+                  <button className={`button${loading ? ' loading' : ''}`} disabled={loading} onClick={() => onAnalyze(file)}>
+                    {loading ? 'Baixando…' : match.replays.length > 1 ? `Analisar replay ${i + 1}` : 'Analisar replay'}
+                  </button>
+                  <a className="button secondary" href={replayLink(file)} download>
+                    Baixar
+                  </a>
+                </span>
+              )
+            })}
           </div>
-        )
-      })}
+        )}
+
+        {match.replays.map((file) => {
+          const state = replays[file]
+          if (!state || state.status === 'loading') return null
+          if (state.status === 'error') return <ErrorBox key={file} message={state.message} blocked={state.blocked} file={file} />
+          return (
+            <div key={file} className="replay-result">
+              <MatchReport replay={state.replay} />
+            </div>
+          )
+        })}
+      </div>
     </article>
   )
 }
 
 function ErrorBox({ message, blocked, file }: { message: string; blocked: boolean; file?: string }) {
   return (
-    <section className="notice">
+    <section className={`notice${blocked ? '' : ' error'}`}>
       {blocked ? (
         <>
           <strong>O navegador não conseguiu falar com o aomstats.io.</strong> Provavelmente o site deles não libera

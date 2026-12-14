@@ -21,6 +21,7 @@ import { parseProfileId } from '../profileId'
 import { ShareReport, type ReportDrawer } from '../share/ShareReport'
 import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
 import { BlockedError, downloadReplay, fetchMatchRows, groupMatches } from '../aomstats'
+import { PairGauge, PairKeys, PairRadar } from '../SmurfVisuals'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 type Entry = ReplayFingerprint & { source: string }
@@ -247,7 +248,7 @@ export function SmurfDetector() {
             ))}
           </select>
         </label>
-        <button className="button" disabled={!ids.length || busy} onClick={() => void analyzeProfiles()}>
+        <button className={`button${busy ? ' loading' : ''}`} disabled={!ids.length || busy} onClick={() => void analyzeProfiles()}>
           {busy ? 'Analisando…' : ids.length > 1 ? `Cruzar ${ids.length} contas` : ids.length === 1 ? 'Analisar 1 conta' : 'Cole pelo menos um link'}
         </button>
         {entries.length > 0 && (
@@ -559,14 +560,14 @@ function PairDetail({
       <h2>
         {a.name} × {b.name}
       </h2>
-      <p className={`verdict ${v.cls}`}>
-        <strong>{pct(c.score)}</strong> · {v.title}
-      </p>
+      <PairGauge score={c.score} title={v.title} cls={v.cls} moderate={MODERATE} strong={STRONG} />
       <ul className="muted">
         {v.notes.map((n) => (
           <li key={n}>{n}</li>
         ))}
       </ul>
+      <PairRadar a={a} b={b} profiles={profiles} />
+      <PairKeys a={a} b={b} />
 
       {groups.map((g) => (
         <details key={g.id} className="group">
