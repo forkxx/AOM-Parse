@@ -1,4 +1,4 @@
-# Temporário: testa se a API da World's Edge devolve replays de partidas do AoM Retold. Removido depois.
+# Temporário: testa por quanto tempo a World's Edge guarda replays do AoM Retold e o download do aom.gg. Removido depois.
 name: Sonda World's Edge
 on:
   push:
@@ -10,18 +10,19 @@ jobs:
     steps:
       - run: |
           UA='aom-parse-collector (+https://github.com/forkxx/aom-parse)'
-          # partida recente de uma conta acompanhada, para ter um id que ainda exista
-          ids=$(curl -sS -A "$UA" "https://aomstats.io/api/profile/1077740313/matches?leaderboard=0" | jq -c '[.[0:3][] | {m: .match_id, f: .replay_file}]')
-          echo "aomstats custom: $ids"
-          ids1=$(curl -sS -A "$UA" "https://aomstats.io/api/profile/1077740313/matches?leaderboard=1" | jq -c '[.[0:3][] | {m: .match_id, f: .replay_file}]')
-          echo "aomstats 1v1: $ids1"
-          m=$(echo "$ids1" | jq -r '.[0].m')
-          for host in athens-live-api.worldsedgelink.com aoe-api.worldsedgelink.com aoe-api.reliclink.com; do
-            for title in athens aom age4; do
-              url="https://$host/community/leaderboard/getReplayFiles?title=$title&matchIDs=%5B$m%5D"
-              echo "== $url"
-              curl -sS -m 20 -A "$UA" "$url" | head -c 600; echo
-            done
+          WE='https://athens-live-api.worldsedgelink.com/community/leaderboard'
+          # Partidas de idades diferentes: hoje, 1/12, 1/11, julho (a do print do aom.gg), 2025
+          for m in 46567571 46154478 44800000 40525935 30000000 20000000; do
+            r=$(curl -sS -m 20 -A "$UA" "$WE/getReplayFiles?title=athens&matchIDs=%5B$m%5D")
+            echo "== $m: $(echo "$r" | jq -c '{code: .result.code, msg: .result.message, files: [.replayFiles[]? | {p: .profile_id, size, u: (.url|.[0:90])}]}')"
+            u=$(echo "$r" | jq -r '[.replayFiles[]? | select(.size > 0)][0].url // empty')
+            [ -n "$u" ] && curl -sS -m 60 -o /tmp/r.gz -w "   download %{http_code} %{size_download} bytes\n" "$u" && (file /tmp/r.gz; head -c 4 /tmp/r.gz | xxd | head -1)
           done
-          echo "== recent match history (athens)"
-          curl -sS -m 20 -A "$UA" "https://athens-live-api.worldsedgelink.com/community/leaderboard/getRecentMatchHistory?title=athens&profile_ids=%5B1077740313%5D" | head -c 800; echo
+          echo "== vários de uma vez"
+          curl -sS -m 20 -A "$UA" "$WE/getReplayFiles?title=athens&matchIDs=%5B46567926,46566506,46154478%5D" | jq -c '[.replayFiles[]? | {m: .matchhistory_id, size}]'
+          echo "== aom.gg"
+          curl -sS -m 20 -A "$UA" -o /dev/null -w "home %{http_code}\n" https://www.aom.gg/
+          curl -sS -m 20 -A "$UA" https://www.aom.gg/robots.txt | head -30
+          curl -sS -m 30 -A "$UA" -D - -o /tmp/g.bin "https://www.aom.gg/api/replays/40525935/download" | head -20; ls -la /tmp/g.bin; head -c 300 /tmp/g.bin; echo
+          curl -sS -m 30 -A "$UA" -D - -o /tmp/g2.bin "https://www.aom.gg/replays/40525935/download" | head -20; ls -la /tmp/g2.bin; head -c 300 /tmp/g2.bin; echo
+          curl -sSL -m 20 -A "$UA" https://www.aom.gg/terms | sed 's/<[^>]*>/ /g' | tr -s ' \n' | grep -ioE ".{0,200}(scrap|automat|replay|crawl|bot).{0,200}" | head -10
