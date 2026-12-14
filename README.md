@@ -26,6 +26,7 @@ O replay de AoM Retold **não grava teclas pressionadas**. Como em quase todo RT
 | [docs/hotkeys.md](docs/hotkeys.md) | O que dá e o que não dá para medir sobre hotkeys, e como inferir |
 | [docs/fontes-de-dados.md](docs/fontes-de-dados.md) | Upload manual, AOM Stats e API da Relic/World's Edge |
 | [docs/historico.md](docs/historico.md) | Banco próprio com a impressão digital dos jogadores, para o Smurf Detector funcionar depois dos patches |
+| [docs/analise-pelo-banco.md](docs/analise-pelo-banco.md) | Smurf Detector contra o banco inteiro: busca no banco por padrão, links opcionais e upload como bônus |
 | [docs/roadmap.md](docs/roadmap.md) | Fases do projeto e questões em aberto |
 | [docs/referencias.md](docs/referencias.md) | Projetos da comunidade e créditos |
 
