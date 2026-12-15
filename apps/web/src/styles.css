@@ -447,14 +447,10 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .measured li strong { color: var(--text); }
 .fill.group-fill { background: var(--accent); }
 .account-list { display: flex; flex-direction: column; gap: 0.5rem; }
-.account-row { display: grid; grid-template-columns: 1.5rem 1fr 9rem 1.5rem; gap: 0.6rem; align-items: center; }
-.account-num { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.account-status { font-size: 0.85rem; }
-.account-status.warn { color: var(--warn); }
-.linklike.remove { color: var(--muted); font-size: 1rem; }
-.linklike.remove:hover { color: var(--error); }
-.add-account { align-self: flex-start; margin-left: 2.1rem; font-weight: 600; }
-@media (max-width: 600px) { .account-row { grid-template-columns: 1.5rem 1fr 1.5rem; } .account-status { display: none; } }
+.account-text { width: 100%; resize: vertical; font-family: inherit; line-height: 1.5; }
+.account-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35rem 0.9rem; font-size: 0.85rem; color: var(--muted); }
+.account-chips .warn { color: var(--warn); }
+.account-chips .error { color: var(--error); }
 .history { margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
 .history h3 { margin: 0 0 0.25rem; font-size: 1rem; }
 .history li { margin: 0.35rem 0; }

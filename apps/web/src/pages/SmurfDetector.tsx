@@ -112,16 +112,27 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
   const idsFromInputs = [...new Set(inputs.flatMap(idsIn))]
   const ids = idsFromInputs
 
-  /** Atualiza um campo. Se colarem vários links de uma vez, cada um vira uma linha. */
-  function setInputAt(i: number, value: string) {
-    const parts = value.split(/[\s,;]+/).filter(Boolean)
-    const many = parts.length > 1 && parts.every((p) => parseProfileId(p) !== null)
-    setInputs((old) => {
-      const next = [...old]
-      next.splice(i, 1, ...(many ? parts : [value]))
-      return next
-    })
-  }
+  /** Cada link ou número colado, com o que foi reconhecido (para mostrar abaixo do campo). */
+  const accountTokens = useMemo(() => {
+    const seen = new Map<number, number>()
+    return inputs
+      .flatMap((line) => line.split(/[\s,;]+/))
+      .filter(Boolean)
+      .map((text, i) => {
+        const id = parseProfileId(text)
+        if (id == null)
+          return {
+            text,
+            status: 'error',
+            label: /aom\.gg\/.*(replay|match)/i.test(text) ? `${i + 1}. link de partida, cole o do perfil` : `${i + 1}. não reconhecido`,
+          }
+        const first = seen.get(id)
+        if (first != null) return { text, status: 'warn', label: `${i + 1}. mesma conta do ${first}` }
+        seen.set(id, i + 1)
+        return { text, status: 'ok', label: `${i + 1}. perfil ${id}` }
+      })
+  }, [inputs])
+
   const civName = (id: number) => civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`
 
   const profiles = useMemo(() => groupByProfile(entries), [entries])
@@ -351,56 +362,35 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         Comparar contas específicas <span className="muted">(opcional)</span>
       </h2>
       <p className="muted">
-        Cole o link do aomstats.io ou do aom.gg (ou o número do perfil) de cada conta suspeita, um por campo. Os dois
-        sites usam o mesmo número de perfil, então links dos dois para a mesma conta contam como uma conta só. Use "+ Adicionar
-        conta" para cruzar quantas quiser. O site baixa as últimas partidas de cada uma, e os adversários dessas
+        Cole os links do aomstats.io ou do aom.gg (ou os números de perfil) das contas suspeitas, quantas quiser, uma por
+        linha (vírgula ou espaço também separam). Os dois sites usam o mesmo número de perfil, então links dos dois para a
+        mesma conta contam como uma conta só. O site baixa as últimas partidas de cada uma, e os adversários dessas
         partidas também entram na análise, como base de comparação.
       </p>
       <div className="account-list">
-        {inputs.map((value, i) => {
-          const id = idsIn(value)[0]
-          // Mesmo perfil já colado num campo anterior (por exemplo, um link do aomstats e outro do aom.gg).
-          const first = id ? inputs.findIndex((v) => idsIn(v)[0] === id) : -1
-          const dup = first >= 0 && first < i
-          return (
-            <div key={i} className="account-row">
-              <span className="account-num">{i + 1}</span>
-              <input
-                className="text"
-                placeholder={i === 0 ? 'https://aomstats.io/profile/1077740313' : 'Link ou número de outra conta'}
-                value={value}
-                onChange={(e) => setInputAt(i, e.target.value)}
-              />
-              <span className={`account-status ${value && !id ? 'error' : dup ? 'warn' : 'muted'}`}>
-                {!value
-                  ? ''
-                  : !id
-                    ? /aom\.gg\/.*(replay|match)/i.test(value)
-                      ? 'link de partida, cole o do perfil'
-                      : 'link não reconhecido'
-                    : dup
-                      ? `mesma conta do campo ${first + 1}`
-                      : `perfil ${id}`}
-              </span>
-              {inputs.length > 1 && (
-                <button
-                  className="linklike remove"
-                  aria-label={`Remover conta ${i + 1}`}
-                  onClick={() => setInputs((old) => old.filter((_, j) => j !== i))}
-                >
-                  ✕
-                </button>
-              )}
-            </div>
-          )
-        })}
-        {inputs.some((v, i) => {
-          const id = idsIn(v)[0]
-          return id != null && inputs.findIndex((w) => idsIn(w)[0] === id) < i
-        }) && <p className="notice">Dois campos têm a mesma conta (o aomstats.io e o aom.gg usam o mesmo número de perfil). Ela entra uma vez só na análise.</p>}
-        <button className="linklike add-account" onClick={() => setInputs((old) => [...old, ''])}>
-          + Adicionar conta
-        </button>
+        <textarea
+          className="text account-text"
+          rows={Math.min(Math.max(inputs.length, 3), 12)}
+          placeholder={'https://aomstats.io/profile/1077740313\nhttps://www.aom.gg/profile/1076507196\n1077683099'}
+          value={inputs.join('\n')}
+          onChange={(e) => setInputs(e.target.value.split('\n'))}
+          aria-label="Contas para comparar, uma por linha"
+        />
+        {accountTokens.length > 0 && (
+          <ol className="account-chips">
+            {accountTokens.map((t, i) => (
+              <li key={i} className={t.status} title={t.text}>
+                {t.label}
+              </li>
+            ))}
+          </ol>
+        )}
+        {accountTokens.some((t) => t.status === 'warn') && (
+          <p className="notice">
+            A mesma conta aparece mais de uma vez (o aomstats.io e o aom.gg usam o mesmo número de perfil). Ela entra uma vez só
+            na análise.
+          </p>
+        )}
       </div>
       <div className="row smurf-controls">
         <label className="muted">
