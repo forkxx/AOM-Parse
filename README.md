@@ -8,7 +8,7 @@ Analisador de replays de **Age of Mythology: Retold** (`.mythrec`) focado na **e
 
 1. **Receber replays** de duas formas:
    - upload manual de um ou mais arquivos `.mythrec` (ou `.mythrec.gz`) direto no site;
-   - um **perfil do [AOM Stats](https://aomstats.io)**: o sistema lista as partidas do jogador e analisa replay por replay.
+   - um **perfil** do [aomstats.io](https://aomstats.io) ou do [aom.gg](https://aom.gg): o sistema junta as partidas das duas fontes (aomstats e World's Edge, a API oficial que o aom.gg usa), lê os replays mais recentes e monta o perfil do jogador (heatmap de hotkeys, hábitos de comando e cartão em PNG nos formatos stories, 1:1 e 16:9).
 2. **Decodificar todos os comandos** de cada replay (treinar, construir, pesquisar, mover, atacar, poderes divinos, grupos de controle, filas, etc.), com tempo de jogo, jogador e unidades selecionadas.
 3. **Analisar o uso de atalhos (hotkeys)**: grupos de controle, frequência de troca de seleção, comandos emitidos sem selecionar a construção, enfileiramento em lote, ações por minuto efetivas (eAPM) e padrões por jogador.
 4. **Comparar replays** do mesmo jogador ao longo do tempo e contra outros jogadores.

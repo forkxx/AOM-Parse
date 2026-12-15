@@ -11,6 +11,8 @@
  * (Cloudflare Worker). `VITE_AOMSTATS_PROXY` no build troca a URL; vazio cai no aomstats direto.
  */
 
+import { KNOWN_CIVS } from '@aom-parse/parser'
+
 export const AOMSTATS = 'https://aomstats.io'
 /** URL do Worker publicado pelo workflow "Deploy proxy". */
 const DEFAULT_PROXY = 'https://aom-parse-proxy.smurfdoforkao.workers.dev'
@@ -33,6 +35,10 @@ export interface MatchRow {
   leaderboard_id?: number
   name?: string
   alias?: string
+  /** 'worldsedge' nas linhas que vieram da World's Edge (a lista do aom.gg); ausente nas do aomstats. */
+  source?: 'worldsedge'
+  /** Id do deus, nas linhas da World's Edge (o aomstats manda o nome em `god`). */
+  civ_id?: number
   [key: string]: unknown
 }
 
@@ -42,6 +48,8 @@ export interface MatchPlayer {
   god: string
   team: number | null
   win: boolean | null
+  /** Veio do aomstats (false: da World's Edge). */
+  fromAomstats?: boolean
 }
 
 export interface Match {
@@ -54,6 +62,8 @@ export interface Match {
   players: MatchPlayer[]
   /** Um arquivo por jogador que enviou o replay (o "2" ao lado do botão de download no aomstats). */
   replays: string[]
+  /** O aomstats conhece a partida (false: só a World's Edge, a lista do aom.gg). */
+  aomstats: boolean
 }
 
 /** Erro de rede ou CORS: o navegador não deixa ver qual dos dois, então tratamos juntos. */
@@ -92,6 +102,11 @@ export async function fetchMatchRows(profileId: number, before?: number): Promis
   return pages.flat()
 }
 
+/** "rm_oasis" de "rm_oasis", "rm_oasis.xs" ou "maps/rm_oasis" (a World's Edge às vezes manda caminho e extensão). */
+export function mapName(raw: string): string {
+  return raw.split(/[\\/]/).pop()!.replace(/\.\w+$/, '')
+}
+
 function playerName(row: MatchRow): string {
   for (const key of ['name', 'alias', 'player_name', 'profile_name']) {
     const v = row[key]
@@ -109,22 +124,37 @@ export function groupMatches(rows: MatchRow[]): Match[] {
       m = {
         id: row.match_id,
         start: row.startgametime,
-        map: row.mapname ?? '',
+        map: mapName(row.mapname ?? ''),
         duration: typeof row.duration === 'number' ? row.duration : null,
         description: row.description ?? '',
         leaderboard: typeof row.leaderboard_id === 'number' ? row.leaderboard_id : null,
         players: [],
         replays: [],
+        aomstats: false,
       }
       byId.set(row.match_id, m)
     }
+    if (row.source !== 'worldsedge' && !m.aomstats) {
+      // O aomstats tem os dados mais completos (modo, nome do deus): eles valem mais que os da World's Edge.
+      m.aomstats = true
+      if (row.mapname) m.map = row.mapname
+      if (typeof row.duration === 'number') m.duration = row.duration
+      if (typeof row.leaderboard_id === 'number') m.leaderboard = row.leaderboard_id
+      if (row.description) m.description = row.description
+      m.players = m.players.filter((p) => p.fromAomstats)
+    }
+    const fromAomstats = row.source !== 'worldsedge'
+    const known = m.players.findIndex((p) => p.profileId === row.profile_id)
+    // Jogador que veio só da World's Edge dá lugar à linha do aomstats.
+    if (known >= 0 && fromAomstats && !m.players[known]!.fromAomstats) m.players.splice(known, 1)
     if (!m.players.some((p) => p.profileId === row.profile_id)) {
       m.players.push({
         profileId: row.profile_id,
         name: playerName(row),
-        god: row.god == null ? '' : String(row.god),
+        god: row.god != null ? String(row.god) : row.civ_id != null ? (KNOWN_CIVS[row.civ_id] ?? '') : '',
         team: typeof row.team === 'number' ? row.team : null,
         win: row.win == null ? null : Boolean(row.win),
+        fromAomstats,
       })
     }
     if (row.replay_file && !m.replays.includes(row.replay_file)) m.replays.push(row.replay_file)
@@ -140,6 +170,26 @@ export function replayLink(file: string): string {
 export async function downloadReplay(file: string): Promise<Uint8Array> {
   const res = await get(`/static/replays/${encodeURIComponent(file)}`)
   return new Uint8Array(await res.arrayBuffer())
+}
+
+/**
+ * Partidas recentes da conta na World's Edge (API oficial do jogo; é a lista que o aom.gg mostra), pelo nosso servidor,
+ * no formato das linhas do aomstats. Pega também partidas que o aomstats não registrou.
+ */
+export async function fetchWorldsEdgeRows(profileId: number): Promise<MatchRow[]> {
+  if (BASE === AOMSTATS) return []
+  let res: Response
+  try {
+    res = await fetch(`${BASE}/history/we/matches/${profileId}`)
+  } catch (err) {
+    throw new BlockedError(err instanceof Error ? err.message : String(err))
+  }
+  if (!res.ok) {
+    const detail = await res.json().then((b: { error?: string }) => b.error, () => null)
+    throw new Error(`a World's Edge não listou as partidas (${detail ?? res.status})`)
+  }
+  const { rows } = (await res.json()) as { rows: MatchRow[] }
+  return Array.isArray(rows) ? rows.map((r) => ({ ...r, source: 'worldsedge' as const })) : []
 }
 
 /** Quais destas partidas têm replay na World's Edge (API oficial do jogo, a mesma do aom.gg), pelo nosso servidor. */
@@ -304,5 +354,19 @@ export async function uploadFingerprints(payload: {
     return ((await res.json()) as { status: 'saved' | 'replaced' | 'exists' }).status
   } catch {
     return null
+  }
+}
+
+/**
+ * Baixa o replay de uma partida: do aomstats quando ele tem o arquivo (e da World's Edge se o aomstats já apagou), ou
+ * direto da World's Edge. `file` escolhe um dos arquivos do aomstats; sem ele, o primeiro.
+ */
+export async function downloadMatchReplay(match: Pick<Match, 'id' | 'replays'>, file = match.replays[0]): Promise<{ bytes: Uint8Array; from: 'aomstats' | 'worldsedge' }> {
+  if (!file) return { bytes: await downloadWorldsEdgeReplay(match.id), from: 'worldsedge' }
+  try {
+    return { bytes: await downloadReplay(file), from: 'aomstats' }
+  } catch (err) {
+    if (err instanceof BlockedError) throw err
+    return { bytes: await downloadWorldsEdgeReplay(match.id), from: 'worldsedge' }
   }
 }

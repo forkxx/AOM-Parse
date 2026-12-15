@@ -137,7 +137,7 @@ function Footer() {
               <a href="#/analisar">Analisar replay</a>
             </li>
             <li>
-              <a href="#/perfil">Perfil do AOM Stats</a>
+              <a href="#/perfil">Perfil do jogador</a>
             </li>
             <li>
               <a href="#/smurf-detector">Smurf Detector</a>

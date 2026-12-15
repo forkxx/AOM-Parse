@@ -310,7 +310,7 @@ function radarLegendSplit(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: num
 }
 
 /** Um teclado 1..0 colorido pelo uso. Devolve a altura usada. */
-function keyboard(ctx: Ctx, name: string, color: string, values: number[] | null, max: number, x: number, y: number, w: number, nameSize: number, maxKey = 999) {
+export function keyboard(ctx: Ctx, name: string, color: string, values: number[] | null, max: number, x: number, y: number, w: number, nameSize: number, maxKey = 999) {
   font(ctx, BODY, nameSize, 700)
   ctx.fillStyle = color
   ctx.textAlign = 'left'

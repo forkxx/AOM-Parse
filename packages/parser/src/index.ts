@@ -197,9 +197,20 @@ export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
  * A tabela completa virá do XMB "civs" embutido no próprio replay (fase 1).
  */
 export const KNOWN_CIVS: Readonly<Record<number, string>> = {
+  2: 'Hades',
+  3: 'Poseidon',
+  4: 'Ra',
+  5: 'Isis',
   6: 'Set',
+  7: 'Thor',
   8: 'Odin',
+  9: 'Loki',
+  12: 'Gaia',
+  13: 'Freyr',
   14: 'Fuxi',
+  15: 'Nuwa',
+  16: 'Shennong',
   18: 'Tsukuyomi',
+  22: 'Tezcatlipoca',
   23: 'Quetzalcoatl',
 }

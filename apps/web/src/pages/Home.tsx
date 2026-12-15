@@ -16,7 +16,7 @@ export function Home() {
             Analisar um replay
           </a>
           <a className="button secondary" href="#/perfil">
-            Ver um perfil do AOM Stats
+            Ver o perfil de um jogador
           </a>
         </div>
       </section>
@@ -35,7 +35,7 @@ export function Home() {
             <IconUser />
           </span>
           <h2>Perfil</h2>
-          <p>Cole um perfil do aomstats.io, veja as partidas recentes e analise o replay de qualquer uma.</p>
+          <p>Cole um perfil do aomstats.io ou do aom.gg: partidas recentes das duas fontes, heatmap de hotkeys, hábitos e um cartão para compartilhar.</p>
           <span className="go">Abrir</span>
         </a>
         <a className="feature" href="#/smurf-detector">
