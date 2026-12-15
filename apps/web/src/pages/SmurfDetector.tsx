@@ -681,50 +681,74 @@ function ProfilesTable({
   civName: (id: number) => string
   histories: Record<string, HistoryMatch[]>
 }) {
+  const [showAll, setShowAll] = useState(false)
   const hasHistory = Object.keys(histories).length > 0
   const sorted = [...profiles].sort(
     (a, b) => Number(suspects.includes(b.key)) - Number(suspects.includes(a.key)) || b.replays.length - a.replays.length,
   )
+  const shown = showAll ? sorted : sorted.slice(0, TABLE_MAX)
   return (
-    <table className="players">
-      <thead>
-        <tr>
-          <th>Conta</th>
-          <th>Replays</th>
-          <th>Deuses</th>
-          <th>eAPM</th>
-          <th>Ctrl+N/min</th>
-          {hasHistory && <th title="Partidas de até 6 min perdidas, no histórico do aomstats">Derrotas curtas</th>}
-        </tr>
-      </thead>
-      <tbody>
-        {sorted.map((p) => (
-          <tr key={p.key}>
-            <td>
-              {suspects.includes(p.key) && <span className="badge">suspeita</span>}{' '}
-              {p.profileId ? <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a> : p.name}
-            </td>
-            <td>{p.replays.length}</td>
-            <td>
-              <span className="god-list">
-                {[...p.civs]
-                  .sort((a, b) => b[1] - a[1])
-                  .map(([id, n]) => (
-                    <span key={id} className="god-chip">
-                      <GodPortrait god={civName(id)} small />
-                      {civName(id)}
-                      {n > 1 ? ` ×${n}` : ''}
-                    </span>
-                  ))}
-              </span>
-            </td>
-            <td>{Math.round(p.features.eapm)}</td>
-            <td>{p.features.cgAssignPerMin.toFixed(1).replace('.', ',')}</td>
-            {hasHistory && <td>{shortLosses(histories[p.key])}</td>}
+    <>
+      <table className="players">
+        <thead>
+          <tr>
+            <th>Conta</th>
+            <th>Replays</th>
+            <th>Deuses</th>
+            <th>eAPM</th>
+            <th>Ctrl+N/min</th>
+            {hasHistory && <th title="Partidas de até 6 min perdidas, no histórico do aomstats">Derrotas curtas</th>}
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {shown.map((p) => (
+            <tr key={p.key}>
+              <td>
+                {suspects.includes(p.key) && <span className="badge">suspeita</span>}{' '}
+                {p.profileId ? <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a> : p.name}
+              </td>
+              <td>{p.replays.length}</td>
+              <td>
+                <GodList civs={p.civs} civName={civName} />
+              </td>
+              <td>{Math.round(p.features.eapm)}</td>
+              <td>{p.features.cgAssignPerMin.toFixed(1).replace('.', ',')}</td>
+              {hasHistory && <td>{shortLosses(histories[p.key])}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {sorted.length > TABLE_MAX && (
+        <button type="button" className="linklike" onClick={() => setShowAll((v) => !v)}>
+          {showAll ? `Mostrar só as ${TABLE_MAX} primeiras` : `Mostrar todas (${sorted.length})`}
+        </button>
+      )}
+    </>
+  )
+}
+
+/** No máximo 10 contas e 10 deuses por conta na tabela; o resto abre num botão. */
+const TABLE_MAX = 10
+
+function GodList({ civs, civName }: { civs: ProfileFingerprint['civs']; civName: (id: number) => string }) {
+  const [open, setOpen] = useState(false)
+  const sorted = [...civs].sort((a, b) => b[1] - a[1])
+  const shown = open ? sorted : sorted.slice(0, TABLE_MAX)
+  return (
+    <span className="god-list">
+      {shown.map(([id, n]) => (
+        <span key={id} className="god-chip">
+          <GodPortrait god={civName(id)} small />
+          {civName(id)}
+          {n > 1 ? ` ×${n}` : ''}
+        </span>
+      ))}
+      {sorted.length > TABLE_MAX && (
+        <button type="button" className="linklike" onClick={() => setOpen((v) => !v)}>
+          {open ? 'ver menos' : `+${sorted.length - TABLE_MAX} ver todos`}
+        </button>
+      )}
+    </span>
   )
 }
 
