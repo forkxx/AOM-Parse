@@ -69,7 +69,7 @@ export async function loadAccountPrints(
       const { bytes, from } = await downloadMatchReplay(m)
       const replay = await readReplay(bytes)
       for (const p of replay.players) {
-        const god = m.players.find((x) => x.profileId === p.profileId)?.god
+        const god = m.players.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
         if (god && !/^\d+$/.test(god)) gods[p.civId] = god
       }
       const mine = fingerprintReplay(replay).find((f) => f.profileId === profileId)

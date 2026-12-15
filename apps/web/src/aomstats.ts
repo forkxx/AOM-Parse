@@ -107,6 +107,37 @@ export function mapName(raw: string): string {
   return raw.split(/[\\/]/).pop()!.replace(/\.\w+$/, '')
 }
 
+/**
+ * Todas as partidas da conta no aomstats: pagina cada ranking para trás até acabar (no máximo `maxPages` páginas por
+ * ranking). `onPage` recebe o total de partidas encontradas até agora; `cancelled` interrompe entre páginas.
+ */
+export async function fetchAllMatchRows(
+  profileId: number,
+  opts: { maxPages?: number; onPage?: (matches: number) => void; cancelled?: () => boolean } = {},
+): Promise<MatchRow[]> {
+  const all: MatchRow[] = []
+  const ids = new Set<number>()
+  await Promise.all(
+    LEADERBOARDS.map(async (lb) => {
+      let before: number | undefined
+      for (let page = 0; page < (opts.maxPages ?? 40); page++) {
+        if (opts.cancelled?.()) return
+        const rows = await fetchLeaderboardRows(profileId, lb.id, before)
+        all.push(...rows)
+        rows.forEach((r) => ids.add(r.match_id))
+        opts.onPage?.(ids.size)
+        const starts = rows.map((r) => r.startgametime).filter((t) => t > 0)
+        if (!starts.length) return
+        const next = Math.min(...starts) - 1
+        // Página que não anda para trás (ou vazia): acabou.
+        if (before !== undefined && next >= before) return
+        before = next
+      }
+    }),
+  )
+  return all
+}
+
 function playerName(row: MatchRow): string {
   for (const key of ['name', 'alias', 'player_name', 'profile_name']) {
     const v = row[key]
