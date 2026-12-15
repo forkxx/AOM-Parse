@@ -45,9 +45,15 @@ const WE_BLOB = /^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\//
 
 /** Para cada partida com replay na World's Edge, o maior arquivo enviado: Map<matchId, { url, size }>. */
 async function weReplayFiles(ids) {
-  const res = await fetch(`${WE_API}/getReplayFiles?title=athens&matchIDs=${encodeURIComponent(`[${ids.join(',')}]`)}`, {
-    headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' },
-  })
+  let res
+  // 429/5xx: a API às vezes recusa pedidos em sequência; tenta de novo até 2 vezes.
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${WE_API}/getReplayFiles?title=athens&matchIDs=${encodeURIComponent(`[${ids.join(',')}]`)}`, {
+      headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' },
+    })
+    if (res.ok || attempt >= 2 || (res.status !== 429 && res.status < 500)) break
+    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
+  }
   if (!res.ok) throw new Error(`World's Edge respondeu ${res.status}`)
   const data = await res.json()
   const out = new Map()
@@ -188,7 +194,8 @@ async function history(request, url, env) {
     const id = Number(weReplay[1])
     const f = (await weReplayFiles([id])).get(id)
     if (!f) return json({ error: 'sem replay na World\'s Edge' }, 404)
-    const blob = await fetch(f.url)
+    let blob = await fetch(f.url)
+    if (!blob.ok && blob.status >= 500) blob = await fetch(f.url)
     if (!blob.ok) return json({ error: `World's Edge respondeu ${blob.status}` }, 502)
     return new Response(blob.body, {
       headers: { ...CORS, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' },

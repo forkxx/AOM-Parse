@@ -158,8 +158,16 @@ export async function worldsEdgeAvailable(ids: number[]): Promise<Set<number>> {
 
 /** Baixa o replay de uma partida da World's Edge, pelo nosso servidor (o arquivo dela não tem CORS). */
 export async function downloadWorldsEdgeReplay(matchId: number): Promise<Uint8Array> {
-  const res = await fetch(`${BASE}/history/we/replay/${matchId}`)
-  if (!res.ok) throw new Error(`a World's Edge não entregou o replay (${res.status})`)
+  let res = await fetch(`${BASE}/history/we/replay/${matchId}`)
+  for (let attempt = 1; res.status >= 500 && attempt <= 2; attempt++) {
+    // Falha passageira da API (pedidos em sequência): espera um pouco e tenta de novo.
+    await new Promise((r) => setTimeout(r, 2000 * attempt))
+    res = await fetch(`${BASE}/history/we/replay/${matchId}`)
+  }
+  if (!res.ok) {
+    const detail = await res.json().then((b: { error?: string }) => b.error, () => null)
+    throw new Error(`a World's Edge não entregou o replay (${detail ?? res.status})`)
+  }
   return new Uint8Array(await res.arrayBuffer())
 }
 
