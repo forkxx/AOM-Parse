@@ -53,7 +53,7 @@ export interface CollectReport {
   opponentsAdded: number
   /** Partidas com replay que ficaram para a próxima execução (limite de replays ou de tempo). */
   pending: number
-  /** Replays que vieram da World's Edge (não estavam no aomstats). */
+  /** Replays baixados da World's Edge (a fonte preferida; o aomstats é a reserva). */
   worldsEdge: number
   /** Partidas processadas de novo por causa de uma correção do parser. */
   reparsed: number
@@ -63,7 +63,7 @@ export interface CollectReport {
 
 export const DEFAULTS = {
   maxProfiles: 200,
-  maxReplays: 150,
+  maxReplays: 300,
   maxOpponents: 1500,
   noReplayAfterSecs: 2 * 86400,
   opponentRecheckSecs: 20 * 3600,
@@ -344,22 +344,28 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   ]
 
   // Consultas à World's Edge em lotes: ao chegar numa partida sem resposta, pergunta por ela e pelas próximas da fila.
+  // Os links dela expiram em poucos minutos, por isso a consulta é feita perto do download, e de novo se o link expirou.
   const weFound = new Map<number, WeReplay | null>()
   async function weLookup(from: number): Promise<void> {
     const ids: number[] = []
-    for (let j = from; j < queue.length && ids.length < WE_BATCH; j++) {
-      const q = queue[j]!
-      if (!weFound.has(q.id) && (j === from || !q.replays.length)) ids.push(q.id)
-    }
+    for (let j = from; j < queue.length && ids.length < WE_BATCH; j++) if (!weFound.has(queue[j]!.id)) ids.push(queue[j]!.id)
     const found = await we!.replayFiles(ids)
     for (const id of ids) weFound.set(id, found.get(id) ?? null)
   }
   async function fromWorldsEdge(i: number): Promise<Uint8Array | null> {
-    if (!weFound.has(queue[i]!.id)) await weLookup(i)
-    const r = weFound.get(queue[i]!.id)
+    const id = queue[i]!.id
+    if (!weFound.has(id)) await weLookup(i)
+    let r = weFound.get(id)
     if (!r) return null
     if (r.size > MAX_REPLAY_BYTES) throw new Error(`Replay grande demais na World's Edge (${Math.round(r.size / 1048576)} MB)`)
-    return we!.download(r.url)
+    try {
+      return await we!.download(r.url)
+    } catch {
+      // Link expirado (403): pede um novo só para esta partida.
+      r = (await we!.replayFiles([id])).get(id) ?? null
+      if (!r) return null
+      return we!.download(r.url)
+    }
   }
 
   /** Partida que não deu para reprocessar: mantém a leitura antiga e só tenta de novo numa versão nova do parser. */
@@ -378,33 +384,33 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     }
     let file = m.replays[0] ?? 'worldsedge'
     try {
+      // A World's Edge primeiro (é a API oficial do jogo e poupa o aomstats, um site da comunidade); o aomstats fica de
+      // reserva para o que ela não tem ou quando ela falha.
       let bytes: Uint8Array | null = null
-      if (m.replays.length) {
-        downloads++
+      let weError: unknown = null
+      if (we) {
         try {
-          bytes = await client.replay(file)
-        } catch (err) {
-          // O aomstats pode ter apagado o arquivo entre a listagem e o download: tenta a World's Edge.
-          if (!we) throw err
           bytes = await fromWorldsEdge(i)
-          if (!bytes) throw err
-          file = 'worldsedge'
-          report.worldsEdge++
+        } catch (err) {
+          weError = err
         }
-      } else {
-        bytes = we ? await fromWorldsEdge(i) : null
-        if (!bytes) {
-          if (reparse.has(m.id)) {
-            await keepOld(m, 'Sem replay para reprocessar em nenhuma fonte')
-          } else if (now() - m.start > opts.noReplayAfterSecs) {
-            await saveMatch(db, m, 'no_replay', now(), { error: NO_REPLAY_ERROR })
-            report.noReplay++
-          }
-          continue
-        }
-        downloads++
-        report.worldsEdge++
       }
+      if (bytes) {
+        file = 'worldsedge'
+        report.worldsEdge++
+      } else if (m.replays.length) {
+        bytes = await client.replay(file)
+      } else {
+        if (weError) throw weError
+        if (reparse.has(m.id)) {
+          await keepOld(m, 'Sem replay para reprocessar em nenhuma fonte')
+        } else if (now() - m.start > opts.noReplayAfterSecs) {
+          await saveMatch(db, m, 'no_replay', now(), { error: NO_REPLAY_ERROR })
+          report.noReplay++
+        }
+        continue
+      }
+      downloads++
       report.fingerprints += await parseAndStore(db, bytes, m, file, now())
       report.parsed++
       if (reparse.has(m.id)) report.reparsed++

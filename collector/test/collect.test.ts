@@ -233,4 +233,24 @@ describe('coletor', () => {
     expect(r2.reparsed).toBe(0)
     expect(we.lookups).toHaveLength(1)
   })
+
+  it("prefere a World's Edge ao aomstats e pede link novo quando o antigo expirou", async () => {
+    const db = memoryDb()
+    const m = await fakeMatch(60, 'oasis-odi-vs-fux.mythrec')
+    const client = fakeClient({ 1: [m] })
+    const we = fakeWe({ 60: 'oasis-odi-vs-fux.mythrec' })
+    let first = true
+    const download = we.download
+    we.download = async (url) => {
+      if (first) {
+        first = false
+        throw new Error("World's Edge respondeu 403")
+      }
+      return download(url)
+    }
+    const r = await collect(db, client, { ...opts([1]), worldsEdge: we })
+    expect(r).toMatchObject({ parsed: 1, errors: 0, worldsEdge: 1 })
+    expect(client.downloads).toEqual([])
+    expect(we.lookups).toEqual([[60], [60]])
+  })
 })

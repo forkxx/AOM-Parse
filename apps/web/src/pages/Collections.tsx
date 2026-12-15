@@ -45,7 +45,7 @@ const REPO = 'https://github.com/forkxx/aom-parse'
 /** Limite de armazenamento do D1 grátis. */
 const DB_LIMIT = 5 * 1024 ** 3
 /** Replays baixados por execução (collector/src/collect.ts). */
-const REPLAYS_PER_RUN = 150
+const REPLAYS_PER_RUN = 300
 
 const SOURCE_LABEL: Record<string, string> = {
   seed: 'Contas fixas (lista do projeto)',
@@ -75,13 +75,14 @@ function lasted(r: Run) {
   return m < 1 ? '<1 min' : `${m} min`
 }
 
-/** Próximo horário do agendamento: minuto 17 das horas pares (UTC), como em .github/workflows/collector.yml. */
-export function nextRun(nowMs: number): Date {
-  const d = new Date(nowMs)
-  d.setUTCMinutes(17, 0, 0)
-  if (d.getUTCHours() % 2) d.setUTCHours(d.getUTCHours() + 1)
-  if (d.getTime() <= nowMs) d.setUTCHours(d.getUTCHours() + 2)
-  return d
+/**
+ * Próxima coleta: cada execução agenda a seguinte para 1 hora depois do próprio início (.github/workflows/collector.yml).
+ * Se já passou da hora, ela está na fila do GitHub e começa em instantes.
+ */
+export function nextRun(nowMs: number, lastStartSec: number | null): Date | null {
+  if (lastStartSec == null) return null
+  const at = (lastStartSec + 3600) * 1000
+  return at > nowMs ? new Date(at) : null
 }
 
 const STATUS_LABEL: Record<Run['status'], string> = { running: 'Rodando', ok: 'Concluída', error: 'Falhou' }
@@ -131,29 +132,29 @@ export function Collections() {
     }
   }, [])
 
-  const next = nextRun(Date.now())
 
   return (
     <>
       <h1>Coletas</h1>
       <p>
         O aomstats apaga os replays a cada patch do jogo (e as partidas Custom em cerca de 1 dia). Por isso o AOM Parse
-        passa pelas partidas a cada 2 horas, baixa os replays do aomstats ou, quando ele não tem, da API oficial do jogo
-        (World's Edge, a mesma do aom.gg), roda o parser e guarda o resumo e a impressão digital de hábitos de cada jogador no nosso banco. É desse banco que o
+        passa pelas partidas a cada hora, baixa os replays da API oficial do jogo (World's Edge, a mesma do aom.gg) ou,
+        quando ela não tem, do aomstats, roda o parser e guarda o resumo e a impressão digital de hábitos de cada jogador no nosso banco. É desse banco que o
         Smurf Detector compara contas depois que os replays somem. <a href={`${REPO}/blob/main/docs/historico.md`}>Como funciona</a>
       </p>
 
       {error && <p className="notice error">Não deu para ler a situação das coletas: {error}</p>}
       {!status && !error && <p className="muted">Carregando…</p>}
 
-      {status && <CollectionsBody status={status} next={next} />}
+      {status && <CollectionsBody status={status} />}
     </>
   )
 }
 
-function CollectionsBody({ status, next }: { status: CollectorStatus; next: Date }) {
+function CollectionsBody({ status }: { status: CollectorStatus }) {
   const { totals, sources, runs, errors, now } = status
   const last = runs[0]
+  const next = nextRun(now * 1000, last?.started_at ?? null)
   const running = runs.find((r) => r.status === 'running')
   const lastDone = runs.find((r) => r.status !== 'running')
   const dbBytes = runs.find((r) => r.db_bytes != null)?.db_bytes ?? null
@@ -179,7 +180,7 @@ function CollectionsBody({ status, next }: { status: CollectorStatus; next: Date
         ) : (
           <strong>Nenhuma coleta registrada ainda.</strong>
         )}{' '}
-        Próxima: {next.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.
+        {next ? `Próxima: ${next.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : 'Próxima: em instantes.'}
       </section>
 
       <dl className="stats">

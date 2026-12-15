@@ -34,8 +34,10 @@ centenas de milhares de partidas e a coleta fica muito abaixo do limite diário.
 
 ## Coletor
 
-Workflow **Coletar histórico** ([`.github/workflows/collector.yml`](../.github/workflows/collector.yml)), a cada 2 horas
-e manualmente (Actions → Coletar histórico → Run workflow, com ids extras opcionais). Em cada execução:
+Workflow **Coletar histórico** ([`.github/workflows/collector.yml`](../.github/workflows/collector.yml)), a cada hora:
+cada execução, no último passo, espera completar 1 hora desde o próprio início e dispara a próxima (se não houver outra na
+fila). O agendamento do GitHub fica só de reserva, a cada 3 horas, porque atrasa e pula execuções (em dez/2026 rodou uma
+vez em 24 h). Também roda manualmente (Actions → Coletar histórico → Run workflow, com ids extras opcionais). Em cada execução:
 
 1. Garante as contas de `tracked.json` como `seed`.
 2. **Brasileiros:** lê o dump semanal do ranking do aomstats (`/api/db_dumps`, gerado aos domingos) só quando o
@@ -43,10 +45,11 @@ e manualmente (Actions → Coletar histórico → Run workflow, com ids extras o
    `COUNTRY_ACTIVE_DAYS` mudam isso).
 3. Lista as partidas recentes (três rankings) de até 200 contas: semente e site sempre; brasileiros e adversários
    depois de 20 h sem verificação e só se jogaram nos últimos 45 dias. Usa no máximo metade do tempo da execução.
-4. Baixa até 150 replays novos, **partidas 1v1 primeiro (ranqueadas ou Custom)**, depois equipes ranqueadas e por último equipes Custom, das mais recentes para as mais
+4. Baixa até 300 replays novos, **partidas 1v1 primeiro (ranqueadas ou Custom)**, depois equipes ranqueadas e por último equipes Custom, das mais recentes para as mais
    antigas; roda o parser e grava o resumo e as impressões digitais de todos os jogadores. O que não couber fica para a
    próxima execução.
-5. **World's Edge:** partidas sem replay no aomstats (Custom, que o aomstats guarda por ~1 dia; replays acima de
+5. **World's Edge:** os replays são baixados primeiro da API oficial do jogo e só do aomstats quando ela não tem ou falha
+   (o link dela expira em minutos; se expirou, pede outro). Também são procuradas lá as partidas sem replay no aomstats (Custom, que o aomstats guarda por ~1 dia; replays acima de
    10 MB, que ele não guarda; arquivos já apagados) são procuradas na API oficial do jogo, a mesma de onde vem o botão
    "Download replay" do aom.gg (veja [fontes-de-dados.md](fontes-de-dados.md#3-api-da-relic-link--worlds-edge)).
    Ela guarda os replays por meses. As consultas vão em lotes de 10 partidas, com 1 s entre requisições. Partidas
@@ -70,7 +73,7 @@ execução só avisa e termina sem erro.
 | Contas brasileiras no ranking do aomstats | 31.183 (1.369 ativas em 7 dias, 2.747 em 30 dias, 5.331 em 90 dias) |
 | Partidas com pelo menos um brasileiro | ~1.550 por dia (de ~6.500 no total), ~3,4 jogadores por partida |
 | Espaço no D1 | ~15 KB por partida → ~700 MB por mês se todas fossem guardadas; os 5 GB grátis duram ~7 meses |
-| Download do aomstats | replays de 5 a 13 MB; por isso o limite de ~1.800 replays por dia (150 a cada 2 h) |
+| Download | replays de 5 a 13 MB. A World's Edge (Microsoft) é a fonte preferida; o aomstats, site da comunidade, fica de reserva. Até 300 replays por hora |
 | GitHub Actions | repositório público: minutos ilimitados |
 
 A aba **Coletas** do site (`#/coletas`, lida de `GET /history/collector`) mostra a coleta atual ou a última, a próxima,
