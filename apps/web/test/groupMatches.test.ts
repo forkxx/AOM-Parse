@@ -37,3 +37,14 @@ describe('groupMatches com aomstats e World\'s Edge', () => {
     expect(mapName('maps/rm_blue_lagoon.xs')).toBe('rm_blue_lagoon')
   })
 })
+
+describe('withRealIds', () => {
+  it('troca o id negativo de um envio pelo id real da partida, sem duplicar', async () => {
+    const { withRealIds } = await import('../src/aomstats')
+    const m = (match_id: number, real_id: number | null = null) => ({ match_id, start: 1, map: 'x', duration: null, leaderboard: null, players: [], real_id })
+    const f = (match_id: number) => ({ match_id, slot: 1, profile_id: 1, name: 'a', civ_id: 1, god: null, version: 1, data: {} }) as never
+    const h = withRealIds({ profileId: 1, matches: [m(-5, 77), m(-6, 88), m(88)], fingerprints: [f(-5), f(-6), f(88)] })
+    expect(h.matches.map((x) => x.match_id)).toEqual([77, -6, 88])
+    expect(h.fingerprints.map((x) => x.match_id)).toEqual([77, -6, 88])
+  })
+})

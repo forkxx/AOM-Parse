@@ -177,6 +177,7 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     if (old && Number(old.match_id) < 0) {
       await db.query('DELETE FROM fingerprints WHERE match_id = ?', [Number(old.match_id)])
       await db.query('DELETE FROM matches WHERE match_id = ?', [Number(old.match_id)])
+      await db.query('DELETE FROM upload_matches WHERE match_id = ?', [Number(old.match_id)])
     }
     await db.query('INSERT OR REPLACE INTO match_guids (guid, match_id) VALUES (?, ?)', [guid, m.id])
   }

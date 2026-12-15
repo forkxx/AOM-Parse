@@ -87,7 +87,7 @@ export function Profile() {
   function keepPrint(replay: Replay, match: Match, profileId: number): boolean {
     const prints = fingerprintReplay(replay)
     // Todos os jogadores da partida entram no banco também (o arquivo, não).
-    void savePrints(replay, match.start, prints)
+    void savePrints(replay, match.start, match.id, prints)
     const mine = prints.find((f) => f.profileId === profileId)
     if (!mine) return false
     setPrints((p) => ({ ...p, [match.id]: { matchId: match.id, start: match.start, data: mine } }))
@@ -147,7 +147,7 @@ export function Profile() {
             (rows) => ({ rows, error: null as unknown }),
             (error: unknown) => ({ rows: [] as MatchRow[], error }),
           )
-      const stored = more ? Promise.resolve(null) : fetchStoredHistory(id, 50)
+      const stored = more ? Promise.resolve(null) : fetchStoredHistory(id, limit === ALL ? 1000 : 50)
       const [a, w, db] = await Promise.all([aomstats, we, stored])
       if (a.error && (more || w.error)) throw a.error
       const notes: string[] = []
@@ -232,7 +232,7 @@ export function Profile() {
       const replay = await readReplay(bytes)
       learnGods(replay, match)
       if (loadedFor) keepPrint(replay, match, loadedFor)
-      else void savePrints(replay, match.start)
+      else void savePrints(replay, match.start, match.id)
       next = { status: 'done', replay }
     } catch (err) {
       toast('error', 'Não foi possível abrir o replay', err instanceof Error ? err.message : String(err))
