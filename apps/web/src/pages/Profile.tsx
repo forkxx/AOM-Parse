@@ -31,6 +31,7 @@ import { useToast } from '../ui/Toast'
 import { MatchSkeletons } from '../ui/Skeleton'
 import { GodPortrait } from '../ui/gods'
 import { MapThumb } from '../ui/MapThumb'
+import { savePrints } from '../savePrints'
 
 type ReplayState = { status: 'loading' } | { status: 'done'; replay: Replay } | { status: 'error'; message: string; blocked: boolean }
 
@@ -84,7 +85,10 @@ export function Profile() {
 
   /** Guarda a impressão digital do perfil buscado neste replay. */
   function keepPrint(replay: Replay, match: Match, profileId: number): boolean {
-    const mine = fingerprintReplay(replay).find((f) => f.profileId === profileId)
+    const prints = fingerprintReplay(replay)
+    // Todos os jogadores da partida entram no banco também (o arquivo, não).
+    void savePrints(replay, match.start, prints)
+    const mine = prints.find((f) => f.profileId === profileId)
     if (!mine) return false
     setPrints((p) => ({ ...p, [match.id]: { matchId: match.id, start: match.start, data: mine } }))
     return true
@@ -228,6 +232,7 @@ export function Profile() {
       const replay = await readReplay(bytes)
       learnGods(replay, match)
       if (loadedFor) keepPrint(replay, match, loadedFor)
+      else void savePrints(replay, match.start)
       next = { status: 'done', replay }
     } catch (err) {
       toast('error', 'Não foi possível abrir o replay', err instanceof Error ? err.message : String(err))
