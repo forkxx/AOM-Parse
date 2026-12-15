@@ -559,3 +559,6 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .habits { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.6rem 1.25rem; }
 .habit { display: grid; grid-template-columns: 1fr auto; align-items: baseline; }
 .habit .progress { grid-column: 1 / -1; }
+.habits[style] .progress i { background: var(--habit); }
+.player-habits + .player-habits { margin-top: 1rem; }
+.player-habits h4 { margin: 0 0 0.45rem; font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem; }

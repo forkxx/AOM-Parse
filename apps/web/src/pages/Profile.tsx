@@ -28,6 +28,7 @@ import { KeysCard } from '../SmurfVisuals'
 import { ShareReport } from '../share/ShareReport'
 import { HABITS, drawProfileCard, profileCardData } from '../share/profileCard'
 import { prettyMap } from '../share/replayReport'
+import { HabitBars } from '../Habits'
 import { duration } from './Analyze'
 import { useToast } from '../ui/Toast'
 import { MatchSkeletons } from '../ui/Skeleton'
@@ -417,20 +418,7 @@ function PlayerProfile({
           <div className="pair-viz">
             <h3>Hábitos de comando</h3>
             <p className="muted">A mesma impressão digital que o Smurf Detector compara, somando os replays do perfil.</p>
-            <div className="habits">
-              {HABITS.map((h) => {
-                const v = h.get(profile.features)
-                return (
-                  <div key={h.label} className="habit">
-                    <span>{h.label}</span>
-                    <b>{v == null ? '—' : `${Math.round(v * 100)}%`}</b>
-                    <div className="progress">
-                      <i style={{ width: `${Math.round((v ?? 0) * 100)}%` }} />
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
+            <HabitBars values={HABITS.map((h) => h.get(profile.features))} />
           </div>
           {draw && !running && <ShareReport draw={draw} fileName={`perfil-${name}`} label="Gerar cartão do perfil (stories, 1:1 e 16:9)" />}
         </>
