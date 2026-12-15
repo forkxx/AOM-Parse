@@ -20,7 +20,7 @@ export function HotkeyMatches({ query, profileId, name }: { query: HotkeyFeature
     | { status: 'idle' }
     | { status: 'loading' }
     | { status: 'error'; message: string }
-    | { status: 'done'; matches: Match[]; total: number; ownReplays: number | null }
+    | { status: 'done'; matches: Match[]; total: number }
   >({ status: 'idle' })
   if (!query?.cgAssignKeys) return null
 
@@ -28,9 +28,8 @@ export function HotkeyMatches({ query, profileId, name }: { query: HotkeyFeature
     setState({ status: 'loading' })
     try {
       const { accounts } = await fetchHotkeyIndex()
-      // Conta já no banco: o padrão dela em todas as partidas guardadas é mais firme que o de uma partida só.
-      const own = profileId != null ? accounts.find((a) => a[0] === profileId) : undefined
-      const base = own ? own[3] : query!
+      // Sempre o padrão desta partida (não o da conta no banco): a pergunta é "quem joga como nesta partida".
+      const base = query!
       const matches: Match[] = []
       for (const [id, accName, replays, data] of accounts) {
         if (id === profileId) continue
@@ -38,7 +37,7 @@ export function HotkeyMatches({ query, profileId, name }: { query: HotkeyFeature
         if (score != null) matches.push({ id, name: accName, replays, score })
       }
       matches.sort((a, b) => b.score - a.score)
-      setState({ status: 'done', matches: matches.slice(0, TOP), total: accounts.length, ownReplays: own ? own[2] : null })
+      setState({ status: 'done', matches: matches.slice(0, TOP), total: accounts.length })
     } catch (err) {
       setState({ status: 'error', message: err instanceof Error ? err.message : String(err) })
     }
@@ -54,9 +53,9 @@ export function HotkeyMatches({ query, profileId, name }: { query: HotkeyFeature
   return (
     <div className="hotkey-matches">
       <p className="muted">
-        Contas com o padrão de hotkeys mais parecido com o de {name}
-        {state.ownReplays ? ` (nos ${state.ownReplays} replays dele guardados no banco)` : ' (nesta partida)'}, entre{' '}
-        {state.total.toLocaleString('pt-BR')} contas do banco que usam grupos de controle:
+        Contas do banco com o padrão de hotkeys mais parecido com o de {name} <strong>nesta partida</strong>, entre{' '}
+        {state.total.toLocaleString('pt-BR')} contas que usam grupos de controle
+        {profileId != null ? ' (a própria conta fica de fora)' : ''}:
       </p>
       {state.matches.length === 0 ? (
         <p className="muted">Nenhuma conta do banco para comparar.</p>
