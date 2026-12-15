@@ -548,3 +548,5 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .hotkey-matches li { margin: 0.15rem 0; }
 .hotkey-matches .compare { margin-left: 0.35rem; }
 .hotkey-matches .small { font-size: 0.78rem; }
+.replay-keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.55rem; }
+.replay-keys li { display: flex; flex-direction: column; gap: 0.2rem; }

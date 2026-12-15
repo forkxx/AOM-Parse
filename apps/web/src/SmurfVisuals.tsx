@@ -1,6 +1,7 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { Features, ProfileFingerprint } from '@aom-parse/parser'
 import { Gauge, KeyHeat, Radar } from './ui/charts'
+import { prettyMap } from './share/replayReport'
 
 /**
  * Peças visuais do Smurf Detector: medidor de semelhança (sugestão 14), radar das impressões digitais
@@ -95,22 +96,49 @@ export function PairRadar({ a, b, profiles }: { a: ProfileFingerprint; b: Profil
 }
 
 export function PairKeys({ a, b }: { a: ProfileFingerprint; b: ProfileFingerprint }) {
+  const [perReplay, setPerReplay] = useState(false)
   const ka = a.features.cgAssignKeys
   const kb = b.features.cgAssignKeys
   if (!ka && !kb) return null
   const max = Math.max(0.01, ...(ka ?? []), ...(kb ?? []))
+  // Cor por replay na mesma escala para as duas contas.
+  const replayMax = Math.max(0.01, ...[a, b].flatMap((p) => p.replays.flatMap((r) => r.features.cgAssignKeys ?? [])))
   return (
     <div className="pair-viz">
       <h3>Teclas de grupo de controle</h3>
-      <p className="muted">Parte dos Ctrl+N feita em cada tecla, somando os replays de cada conta.</p>
+      <p className="muted">
+        {perReplay
+          ? 'Parte dos Ctrl+N feita em cada tecla, em cada replay analisado de cada conta.'
+          : 'Parte dos Ctrl+N feita em cada tecla, somando os replays de cada conta.'}{' '}
+        <button className="linklike" onClick={() => setPerReplay((v) => !v)}>
+          {perReplay ? 'Ver a soma' : `Ver em cada replay (${a.replays.length} + ${b.replays.length})`}
+        </button>
+      </p>
       <div className="keyboards">
         {[a, b].map((p) => (
           <div key={p.key} className="keyboard">
             <h4>{p.name}</h4>
-            {p.features.cgAssignKeys ? (
-              <KeyHeat values={p.features.cgAssignKeys} max={max} format={pct} />
+            {!perReplay ? (
+              p.features.cgAssignKeys ? (
+                <KeyHeat values={p.features.cgAssignKeys} max={max} format={pct} />
+              ) : (
+                <p className="muted">Não usou grupos de controle.</p>
+              )
             ) : (
-              <p className="muted">Não usou grupos de controle.</p>
+              <ol className="replay-keys">
+                {p.replays.map((r, i) => (
+                  <li key={i}>
+                    <span className="muted small">
+                      {i + 1}. {prettyMap(r.map)} · {Math.round(r.minutes)} min
+                    </span>
+                    {r.features.cgAssignKeys ? (
+                      <KeyHeat values={r.features.cgAssignKeys} max={replayMax} format={pct} />
+                    ) : (
+                      <p className="muted small">Sem Ctrl+N neste replay.</p>
+                    )}
+                  </li>
+                ))}
+              </ol>
             )}
           </div>
         ))}
