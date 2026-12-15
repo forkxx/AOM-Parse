@@ -43,7 +43,7 @@ const REPO = 'https://github.com/forkxx/aom-parse'
 const hashPath = () => window.location.hash.replace(/^#\/?/, '')
 
 function currentRoute(): Route {
-  const hash = hashPath()
+  const hash = hashPath().split('?')[0]!
   if (/^relatorio\//.test(hash)) return 'relatorios'
   return hash in routes ? (hash as Route) : ''
 }

@@ -242,6 +242,18 @@ export const searchDb = (q: string) =>
 
 export const similarInDb = (profileId: number) => historyGet<DbSimilar>(`/history/similar/${profileId}`)
 
+/** Conta do banco com o padrão de hotkeys: [profile_id, nome, replays, campos de grupos de controle]. */
+export type HotkeyAccount = [number, string, number, import('@aom-parse/parser').HotkeyFeatures]
+let hotkeyIndex: Promise<{ accounts: HotkeyAccount[]; computedAt: number | null }> | null = null
+/** Padrão de hotkeys das contas do banco (baixado uma vez por visita). */
+export function fetchHotkeyIndex() {
+  hotkeyIndex ??= historyGet<{ accounts: HotkeyAccount[]; computedAt: number | null }>('/history/hotkeys').catch((err: unknown) => {
+    hotkeyIndex = null
+    throw err
+  })
+  return hotkeyIndex
+}
+
 /**
  * Envia ao banco as impressões digitais de um replay lido no navegador (o arquivo não sai do aparelho).
  * Devolve 'saved', 'exists' (a partida já estava no banco) ou null se não deu para enviar.

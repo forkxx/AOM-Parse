@@ -265,6 +265,16 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     setPendingSave(true)
   }
 
+  // #/smurf-detector?contas=1,2 (link "comparar" da busca por padrão de hotkeys): já preenche e analisa.
+  useEffect(() => {
+    if (saved) return
+    const param = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('contas')
+    const list = (param ?? '').split(',').map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
+    if (!list.length) return
+    history.replaceState(null, '', '#/smurf-detector')
+    compareFromDb(list)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   /** Vindo da busca no banco: põe as contas nos campos e analisa (o banco é usado primeiro, o aomstats completa). */
   function compareFromDb(list: number[]) {
     setInputs(list.map(String))

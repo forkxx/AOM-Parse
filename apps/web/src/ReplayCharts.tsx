@@ -1,5 +1,6 @@
 import { useMemo, useState, type ComponentType, type CSSProperties } from 'react'
-import type { MatchSummary, ReplayPlayer } from '@aom-parse/parser'
+import type { HotkeyFeatures, MatchSummary, ReplayPlayer } from '@aom-parse/parser'
+import { HotkeyMatches } from './HotkeyMatches'
 import { duration } from './pages/Analyze'
 import type { EventKind, PlayerStats, TimelineEvent } from './replayStats'
 import { ERA_COLORS, KeyHeat, LineChart, type EraRow } from './ui/charts'
@@ -14,11 +15,14 @@ export function ReplayCharts({
   stats,
   summary,
   colors,
+  hotkeys,
 }: {
   players: ReplayPlayer[]
   stats: PlayerStats[]
   summary: MatchSummary
   colors: string[]
+  /** Padrão de hotkeys de cada jogador (por id), para a busca no banco. Sem ele, usa só as teclas desta partida. */
+  hotkeys?: Record<number, HotkeyFeatures>
 }) {
   const name = (id: number) => players.find((p) => p.id === id)?.name ?? `Jogador ${id}`
   const color = (k: number) => colors[k % colors.length]!
@@ -59,13 +63,35 @@ export function ReplayCharts({
         </div>
       </section>
 
-      <GroupKeys stats={stats} name={name} />
+      <GroupKeys
+        stats={stats}
+        name={name}
+        profileId={(id) => players.find((p) => p.id === id)?.profileId ?? null}
+        hotkeys={(s) => hotkeys?.[s.id] ?? keysOnly(s, summary.durationSecs)}
+      />
       <BuildOrder stats={stats} eras={eras} name={name} totalMin={totalMin} color={color} />
     </div>
   )
 }
 
-function GroupKeys({ stats, name }: { stats: PlayerStats[]; name: (id: number) => string }) {
+/** Padrão de hotkeys só com o que um relatório salvo tem: as teclas do Ctrl+N desta partida e a frequência. */
+function keysOnly(s: PlayerStats, durationSecs: number): HotkeyFeatures | null {
+  const total = s.groupKeys.reduce((a, b) => a + b, 0)
+  if (!total) return null
+  return { cgAssignKeys: s.groupKeys.map((v) => v / total), cgAssignPerMin: durationSecs > 0 ? total / (durationSecs / 60) : undefined }
+}
+
+function GroupKeys({
+  stats,
+  name,
+  profileId,
+  hotkeys,
+}: {
+  stats: PlayerStats[]
+  name: (id: number) => string
+  profileId: (id: number) => number | null
+  hotkeys: (s: PlayerStats) => HotkeyFeatures | null
+}) {
   const max = Math.max(1, ...stats.flatMap((s) => s.groupKeys))
   const any = stats.some((s) => s.groupKeys.some((v) => v > 0))
   return (
@@ -81,6 +107,7 @@ function GroupKeys({ stats, name }: { stats: PlayerStats[]; name: (id: number) =
               <div key={s.id} className="keyboard">
                 <h4>{name(s.id)}</h4>
                 <KeyHeat values={s.groupKeys} max={max} format={(v) => String(v)} />
+                <HotkeyMatches query={hotkeys(s)} profileId={profileId(s.id)} name={name(s.id)} />
               </div>
             ))}
           </div>

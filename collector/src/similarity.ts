@@ -7,6 +7,8 @@ import {
   aggregateFingerprints,
   compareProfiles,
   estimateRegion,
+  hotkeyFeatures,
+  type HotkeyFeatures,
   selfSimilarity,
   type ProfileFingerprint,
   type RegionEstimate,
@@ -29,6 +31,13 @@ export interface ProfileRow {
   lastMatch: number
   civs: Record<number, number>
   selfScore: number | null
+}
+
+export interface HotkeyRow {
+  profileId: number
+  name: string
+  replays: number
+  data: HotkeyFeatures
 }
 
 export interface SimilarRow {
@@ -101,7 +110,16 @@ export function computeSimilarity(rows: StoredRow[], opts: SimilarityOptions = S
     list.sort((a, b) => b.score - a.score)
     list.slice(0, opts.top).forEach((x, rank) => similar.push({ profileId: id, rank, ...x }))
   }
-  return { profiles, similar, compared: aggregated.length }
+  // Padrão de hotkeys das contas comparáveis que usam grupos de controle.
+  const hotkeys: HotkeyRow[] = aggregated
+    .filter((a) => a.fp.features.cgAssignKeys)
+    .map((a) => ({ profileId: a.id, name: a.fp.name, replays: a.matches.size, data: roundDeep(hotkeyFeatures(a.fp.features)) }))
+  return { profiles, similar, hotkeys, compared: aggregated.length }
+}
+
+/** Arredonda números (4 casas) para a lista baixada pelo site ficar pequena. */
+function roundDeep<T>(x: T): T {
+  return JSON.parse(JSON.stringify(x, (_k, v: unknown) => (typeof v === 'number' ? Math.round(v * 10000) / 10000 : v))) as T
 }
 
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`)
@@ -109,7 +127,7 @@ const r4 = (x: number | null) => (x === null || !Number.isFinite(x) ? null : Mat
 
 /** Comandos SQL que trocam o conteúdo de `profiles` e `similar` (cada um com até ~50 KB, para a API do D1). */
 export function similaritySql(result: ReturnType<typeof computeSimilarity>, now: number): string[] {
-  const out = ['DELETE FROM similar;', 'DELETE FROM profiles;']
+  const out = ['DELETE FROM similar;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;']
   for (let i = 0; i < result.profiles.length; i += 200) {
     const chunk = result.profiles.slice(i, i + 200)
     out.push(
@@ -123,6 +141,14 @@ export function similaritySql(result: ReturnType<typeof computeSimilarity>, now:
     out.push(
       `INSERT INTO similar (profile_id, rank, other_id, score, together) VALUES\n${chunk
         .map((s) => `(${[s.profileId, s.rank, s.otherId, q(r4(s.score)), s.together].join(', ')})`)
+        .join(',\n')};`,
+    )
+  }
+  for (let i = 0; i < result.hotkeys.length; i += 60) {
+    const chunk = result.hotkeys.slice(i, i + 60)
+    out.push(
+      `INSERT INTO hotkeys (profile_id, name, replays, data) VALUES\n${chunk
+        .map((h) => `(${[h.profileId, q(h.name), h.replays, q(JSON.stringify(h.data))].join(', ')})`)
         .join(',\n')};`,
     )
   }
