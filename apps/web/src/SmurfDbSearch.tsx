@@ -23,7 +23,7 @@ export function SmurfDbSearch({
 }: {
   /** Compara duas contas em detalhe (carrega as impressões digitais delas na análise abaixo). */
   onCompare: (ids: number[]) => void
-  /** Analisa a conta ao vivo (aomstats + banco), para quando o banco ainda não tem o suficiente. */
+  /** Analisa a conta ao vivo (aomstats, World's Edge e banco), para quando o banco ainda não tem o suficiente. */
   onLive: (id: number) => void
   busy: boolean
 }) {
@@ -148,7 +148,7 @@ function DbResult({
       ) : few ? (
         <p className="notice warning">
           <strong>Poucas partidas no banco ({t.storedReplays}).</strong> A comparação com o banco precisa de pelo menos{' '}
-          {MIN_REPLAYS}. Envie mais replays dela ou analise ao vivo.
+          {MIN_REPLAYS}. Envie mais replays dela ou analise ao vivo: o site lê os replays dela no aomstats e no aom.gg (World's Edge) e mostra o padrão de comportamento e as contas mais parecidas.
         </p>
       ) : notComputed ? (
         <p className="notice info">
@@ -188,7 +188,7 @@ function DbResult({
 
       <div className="row">
         <button className="button secondary" disabled={busy} onClick={() => onLive(t.profileId)}>
-          Analisar ao vivo (aomstats + banco)
+          Analisar ao vivo (aomstats, aom.gg e banco)
         </button>
         <button className="linklike" onClick={onBack}>
           Voltar à busca

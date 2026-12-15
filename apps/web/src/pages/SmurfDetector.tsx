@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   FINGERPRINT_VERSION,
   PARSER_VERSION,
@@ -30,7 +30,9 @@ import {
   downloadReplay,
   downloadWorldsEdgeReplay,
   worldsEdgeAvailable,
+  fetchAllMatchRows,
   fetchMatchRows,
+  fetchWorldsEdgeRows,
   fetchStoredHistory,
   groupMatches,
   trackProfile,
@@ -44,6 +46,7 @@ import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
 import { regionRow } from '../RegionEvidence'
+import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -55,6 +58,10 @@ const LEVEL_LABEL: Record<Level, string> = {
   inferido: 'inferido',
   cabeçalho: 'cabeçalho',
 }
+
+/** "Todos" no seletor de replays por conta. */
+const ALL = 0
+const PER_PROFILE = [3, 5, 8, 12, 20, 30, 50, 100, ALL]
 
 const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
 
@@ -112,6 +119,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
   const [pair, setPair] = useState<[string, string] | null>(null)
+  /** Andamento da análise ao vivo (some no fim). */
+  const [progress, setProgress] = useState<{ text: string; done: number; total: number } | null>(null)
+  const cancelRef = useRef(false)
 
   const idsFromInputs = [...new Set(inputs.flatMap(idsIn))]
   const ids = idsFromInputs
@@ -147,6 +157,16 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
 
   const say = (s: Status) => setLog((l) => [...l, s])
 
+  /** Uma conta só pedida: mostra o padrão de comportamento dela e as contas do banco mais parecidas. */
+  const soloKeys = suspects.filter((k) => /^\d+$/.test(k))
+  const solo = soloKeys.length === 1 ? (byKey.get(soloKeys[0]!) ?? null) : null
+  const soloStarts = useMemo(() => new Map<string, number>((histories[soloKeys[0] ?? ''] ?? []).map((h) => [`match:${h.matchId}`, h.start])), [histories, soloKeys[0]]) // eslint-disable-line react-hooks/exhaustive-deps
+  const soloRecord = { wins: 0, losses: 0 }
+  for (const h of histories[soloKeys[0] ?? ''] ?? []) {
+    if (h.win === true) soloRecord.wins++
+    else if (h.win === false) soloRecord.losses++
+  }
+
   useEffect(() => {
     if (!pendingSave || busy) return
     setPendingSave(false)
@@ -175,22 +195,35 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     setLog([])
     setSuspects((s) => [...new Set([...s, ...ids.map(String)])])
     const seenMatches = new Set(entries.map((e) => e.source))
+    cancelRef.current = false
+    const want = perProfile === ALL ? Number.POSITIVE_INFINITY : perProfile
     for (const id of ids) {
+      if (cancelRef.current) break
       try {
         say({ kind: 'info', text: `Perfil ${id}: buscando partidas…` })
+        setProgress({ text: `Perfil ${id}: buscando partidas…`, done: 0, total: 0 })
         trackProfile(id)
-        // O histórico guardado pelo coletor tem as partidas cujo replay o aomstats já apagou (depois de um patch).
-        const [fetched, stored] = await Promise.all([
-          fetchMatchRows(id).then(
+        // O histórico guardado pelo coletor tem as partidas cujo replay o aomstats já apagou (depois de um patch). A
+        // World's Edge (a lista do aom.gg) acrescenta as partidas recentes que o aomstats não registrou.
+        const aomRows =
+          perProfile === ALL
+            ? fetchAllMatchRows(id, {
+                cancelled: () => cancelRef.current,
+                onPage: (n) => setProgress({ text: `Perfil ${id}: ${n} partidas encontradas no aomstats…`, done: 0, total: 0 }),
+              })
+            : fetchMatchRows(id)
+        const [fetched, weRows, stored] = await Promise.all([
+          aomRows.then(
             (rows) => ({ rows, error: null as unknown }),
             (error: unknown) => ({ rows: [] as Awaited<ReturnType<typeof fetchMatchRows>>, error }),
           ),
-          fetchStoredHistory(id, Math.max(perProfile, 20)),
+          fetchWorldsEdgeRows(id).catch(() => [] as Awaited<ReturnType<typeof fetchWorldsEdgeRows>>),
+          fetchStoredHistory(id, perProfile === ALL ? 50 : Math.max(perProfile, 20)),
         ])
         if (stored) setRegions((r) => ({ ...r, [String(id)]: stored.region ?? null }))
-        if (fetched.error && !stored?.fingerprints.length) throw fetched.error
-        if (fetched.error) say({ kind: 'error', text: `Perfil ${id}: ${describe(fetched.error)} Usando só o histórico guardado.` })
-        const rows = fetched.rows
+        if (fetched.error && !stored?.fingerprints.length && !weRows.length) throw fetched.error
+        if (fetched.error) say({ kind: 'error', text: `Perfil ${id}: ${describe(fetched.error)} Usando só o histórico guardado e a World's Edge.` })
+        const rows = [...fetched.rows, ...weRows]
         const country = rows.find((r) => r.profile_id === id && typeof r.country === 'string' && r.country)?.country
         if (typeof country === 'string') setCountries((c) => ({ ...c, [String(id)]: country.toUpperCase() }))
         const all = groupMatches(rows)
@@ -234,15 +267,16 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         const weChecked = new Set<number>()
         let weOk = true
         for (const c of sorted) {
-          if (chosen.length >= perProfile) break
+          if (chosen.length >= want || cancelRef.current) break
           if (c.replay || c.stored) {
             chosen.push(c)
             continue
           }
-          // No máximo 60 partidas procuradas na World's Edge por conta, de 10 em 10.
-          if (!weOk || weChecked.size >= 60) continue
+          // No máximo 60 partidas procuradas na World's Edge por conta, de 10 em 10 (sem limite em "Todos").
+          if (!weOk || (perProfile !== ALL && weChecked.size >= 60)) continue
           if (!weChecked.has(c.id)) {
             const batch = sorted.filter((x) => !x.replay && !x.stored && !weChecked.has(x.id)).slice(0, 10)
+            setProgress({ text: `Perfil ${id}: procurando replays na World's Edge (${weChecked.size + batch.length} partidas)…`, done: 0, total: 0 })
             batch.forEach((x) => weChecked.add(x.id))
             try {
               const available = await worldsEdgeAvailable(batch.map((x) => x.id))
@@ -261,7 +295,12 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         let ok = 0
         let fromDb = 0
         let fromWe = 0
-        for (const m of chosen) {
+        for (const [i, m] of chosen.entries()) {
+          if (cancelRef.current) {
+            say({ kind: 'info', text: `Perfil ${id}: parado a pedido, com ${ok} de ${chosen.length} replays.` })
+            break
+          }
+          setProgress({ text: `Perfil ${id}: lendo replays`, done: i, total: chosen.length })
           const source = `match:${m.id}`
           if (seenMatches.has(source)) {
             ok++
@@ -293,7 +332,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             // Aprende os nomes dos deuses: o aomstats diz o nome, o replay diz o id.
             const learned: Record<number, string> = {}
             for (const p of replay.players) {
-              const god = m.players?.find((x) => x.profileId === p.profileId)?.god
+              const god = m.players?.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
               if (god && !/^\d+$/.test(god)) learned[p.civId] = god
             }
             setCivNames((c) => ({ ...c, ...learned }))
@@ -315,6 +354,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
       }
     }
+    setProgress(null)
     setBusy(false)
     setPendingSave(true)
   }
@@ -460,9 +500,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         <label className="muted">
           Replays por conta{' '}
           <select value={perProfile} onChange={(e) => setPerProfile(Number(e.target.value))}>
-            {[3, 5, 8, 12, 20].map((n) => (
+            {PER_PROFILE.map((n) => (
               <option key={n} value={n}>
-                {n}
+                {n === ALL ? 'Todos' : n}
               </option>
             ))}
           </select>
@@ -470,6 +510,11 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         <button className={`button${busy ? ' loading' : ''}`} disabled={!ids.length || busy} onClick={() => void analyzeProfiles()}>
           {busy ? 'Analisando…' : ids.length > 1 ? `Cruzar ${ids.length} contas` : ids.length === 1 ? 'Analisar 1 conta' : 'Cole pelo menos um link'}
         </button>
+        {busy && (
+          <button className="button secondary" onClick={() => (cancelRef.current = true)}>
+            Parar
+          </button>
+        )}
         {entries.length > 0 && (
           <button className="button secondary" disabled={busy} onClick={reset}>
             Limpar tudo
@@ -491,6 +536,24 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
           ? 'Lendo…'
           : 'Bônus: envie replays (.mythrec / .mythrec.gz). Cada jogador vira um perfil, e as impressões digitais (não o arquivo) entram no banco para ajudar as próximas análises.'}
       </label>
+
+      {progress && (
+        <div className="smurf-progress">
+          <p className="muted">
+            {progress.text}
+            {progress.total > 0 ? `: ${progress.done} de ${progress.total}…` : ''}
+          </p>
+          <div className={`progress${progress.total ? '' : ' indeterminate'}`}>
+            <i style={progress.total ? { width: `${(progress.done / progress.total) * 100}%` } : undefined} />
+          </div>
+        </div>
+      )}
+      {perProfile === ALL && !busy && !entries.length && (
+        <p className="muted small">
+          "Todos" lê todas as partidas da conta que tiverem replay (banco, aomstats e World's Edge). Pode levar vários minutos e
+          baixar centenas de MB; dá para parar a qualquer momento.
+        </p>
+      )}
 
       {log.length > 0 && (
         <ul className="smurf-log">
@@ -532,6 +595,26 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         <>
           <h2>Contas analisadas</h2>
           <ProfilesTable profiles={profiles} suspects={suspects} civName={civName} histories={histories} />
+
+          {solo && !busy && (
+            <section className="card player-profile solo-profile">
+              <h2>Padrão de comportamento de {solo.name}</h2>
+              <p className="muted">
+                Só esta conta, sem comparar com ninguém: {solo.replays.length} replay{solo.replays.length === 1 ? '' : 's'} analisado
+                {solo.replays.length === 1 ? '' : 's'}.
+              </p>
+              <BehaviorReport
+                profile={solo}
+                profileId={Number(solo.key)}
+                name={solo.name}
+                wins={soloRecord.wins}
+                losses={soloRecord.losses}
+                godName={civName}
+                starts={solo.replays.map((r) => soloStarts.get((r as Entry).source) ?? null)}
+              />
+              <SimilarAccounts profileId={Number(solo.key)} profile={solo} onCompare={compareFromDb} />
+            </section>
+          )}
 
           {targets.length >= 2 && (
             <>

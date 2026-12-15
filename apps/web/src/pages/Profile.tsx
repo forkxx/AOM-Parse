@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import {
   FINGERPRINT_VERSION,
   KNOWN_CIVS,
@@ -13,6 +13,7 @@ import { parseProfileId } from '../profileId'
 import {
   BlockedError,
   downloadMatchReplay,
+  fetchAllMatchRows,
   fetchLeaderboardRows,
   fetchStoredHistory,
   fetchWorldsEdgeRows,
@@ -24,28 +25,24 @@ import {
   type Match,
   type MatchRow,
 } from '../aomstats'
-import { KeysCard } from '../SmurfVisuals'
-import { ShareReport } from '../share/ShareReport'
-import { HABITS, drawProfileCard, profileCardData } from '../share/profileCard'
-import { prettyMap } from '../share/replayReport'
-import { HabitBars } from '../Habits'
+import { BehaviorReport } from '../BehaviorReport'
 import { duration } from './Analyze'
 import { useToast } from '../ui/Toast'
 import { MatchSkeletons } from '../ui/Skeleton'
 import { GodPortrait } from '../ui/gods'
 import { MapThumb } from '../ui/MapThumb'
-import { godImage } from '../ui/gameArt'
 
 type ReplayState = { status: 'loading' } | { status: 'done'; replay: Replay } | { status: 'error'; message: string; blocked: boolean }
 
 const dateFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
-const dayFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
 
 /** Replay do perfil buscado já lido (no navegador ou no banco), com a data da partida para ordenar. */
 type Print = { matchId: number; start: number; data: ReplayFingerprint }
 type Build = { running: boolean; done: number; total: number; fromWe: number; fromDb: number; failed: number }
 /** Chave de um replay na tela: o arquivo do aomstats, ou `we:<partida>` quando só a World's Edge tem. */
 const weKey = (id: number) => `we:${id}`
+/** "Todos" no seletor de replays do perfil. */
+const ALL = 0
 
 function mapLabel(map: string) {
   return map.replace(/^rm_/, '').replace(/_/g, ' ') || '?'
@@ -68,6 +65,9 @@ export function Profile() {
   const [prints, setPrints] = useState<Record<number, Print>>({})
   const [civNames, setCivNames] = useState<Record<number, string>>({})
   const [limit, setLimit] = useState(10)
+  /** Partidas já listadas na busca de "Todos" (some quando a lista termina). */
+  const [paging, setPaging] = useState<number | null>(null)
+  const cancelRef = useRef(false)
   const [build, setBuild] = useState<Build | null>(null)
 
   const matches = groupMatches(rows)
@@ -76,7 +76,7 @@ export function Profile() {
   function learnGods(replay: Replay, match?: Match) {
     const learned: Record<number, string> = {}
     for (const p of replay.players) {
-      const god = match?.players.find((x) => x.profileId === p.profileId)?.god
+      const god = match?.players.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
       if (god && !/^\d+$/.test(god)) learned[p.civId] = god
     }
     if (Object.keys(learned).length) setCivNames((c) => ({ ...c, ...learned }))
@@ -98,7 +98,9 @@ export function Profile() {
     const todo = list.filter((m) => !have.has(m.id) && (m.replays.length > 0 || available.has(m.id))).slice(0, Math.max(0, want - have.size))
     const state: Build = { running: true, done: 0, total: todo.length, fromWe: 0, fromDb: have.size, failed: 0 }
     setBuild({ ...state })
+    cancelRef.current = false
     for (const m of todo) {
+      if (cancelRef.current) break
       try {
         const { bytes, from } = await downloadMatchReplay(m)
         const replay = await readReplay(bytes)
@@ -124,7 +126,13 @@ export function Profile() {
     try {
       // Cada ranking pagina sozinho: um cursor global pularia partidas do ranking com menos jogos.
       const targets = LEADERBOARDS.filter((lb) => !more || cursors[lb.id] != null)
-      const aomstats = Promise.all(targets.map((lb) => fetchLeaderboardRows(id, lb.id, more ? (cursors[lb.id] ?? undefined) : undefined))).then(
+      // "Todos": a lista inteira do aomstats de uma vez (sem "Carregar mais antigas").
+      const everything = !more && limit === ALL
+      const aomstats = (
+        everything
+          ? fetchAllMatchRows(id, { onPage: (n) => setPaging(n) }).then((rows) => [rows])
+          : Promise.all(targets.map((lb) => fetchLeaderboardRows(id, lb.id, more ? (cursors[lb.id] ?? undefined) : undefined)))
+      ).then(
         (pages) => ({ pages, error: null as unknown }),
         (error: unknown) => ({ pages: null, error }),
       )
@@ -144,7 +152,8 @@ export function Profile() {
       setWarnings(more ? warnings : notes)
 
       const next: Record<number, number | null> = more ? { ...cursors } : {}
-      if (a.pages) {
+      setPaging(null)
+      if (a.pages && !everything) {
         targets.forEach((lb, i) => {
           const starts = (a.pages[i] ?? []).map((r) => r.startgametime).filter((t) => t > 0)
           next[lb.id] = starts.length ? Math.min(...starts) - 1 : null
@@ -186,7 +195,8 @@ export function Profile() {
       setLoading(false)
 
       // Partidas sem replay no aomstats: procura na World's Edge (as 30 mais recentes, de 10 em 10).
-      const missing = list.filter((m) => !m.replays.length).slice(0, 30)
+      const want = limit === ALL ? Number.POSITIVE_INFINITY : limit
+      const missing = list.filter((m) => !m.replays.length).slice(0, limit === ALL ? undefined : 30)
       let available = new Set<number>()
       if (missing.length) {
         try {
@@ -198,8 +208,8 @@ export function Profile() {
       setWeAvail(available)
       const recent = Object.values(fromDb)
         .sort((x, y) => y.start - x.start)
-        .slice(0, limit)
-      await buildProfile(id, list, new Set(recent.map((p) => p.matchId)), available, limit)
+        .slice(0, limit === ALL ? undefined : limit)
+      await buildProfile(id, list, new Set(recent.map((p) => p.matchId)), available, want)
     } catch (err) {
       setError({ message: err instanceof Error ? err.message : String(err), blocked: err instanceof BlockedError })
     } finally {
@@ -251,9 +261,9 @@ export function Profile() {
         <label className="muted small">
           Replays no perfil{' '}
           <select value={limit} onChange={(e) => setLimit(Number(e.target.value))} disabled={loading || busy}>
-            {[5, 10, 20, 30].map((n) => (
+            {[5, 10, 20, 30, 50, 100, ALL].map((n) => (
               <option key={n} value={n}>
-                {n}
+                {n === ALL ? 'Todos' : n}
               </option>
             ))}
           </select>
@@ -279,7 +289,8 @@ export function Profile() {
           civNames={civNames}
           build={build}
           limit={limit}
-          onMore={() => void buildProfile(loadedFor, matches, new Set(Object.keys(prints).map(Number)), weAvail, Object.keys(prints).length + limit)}
+          onMore={() => void buildProfile(loadedFor, matches, new Set(Object.keys(prints).map(Number)), weAvail, limit === ALL ? Number.POSITIVE_INFINITY : Object.keys(prints).length + limit)}
+          onCancel={() => (cancelRef.current = true)}
         />
       )}
 
@@ -291,6 +302,7 @@ export function Profile() {
         </p>
       )}
 
+      {paging != null && <p className="muted">{paging} partidas encontradas no aomstats até agora…</p>}
       {loading && !matches.length && <MatchSkeletons />}
 
       {matches.map((m) => (
@@ -321,6 +333,7 @@ function PlayerProfile({
   build,
   limit,
   onMore,
+  onCancel,
 }: {
   profileId: number
   matches: Match[]
@@ -329,6 +342,7 @@ function PlayerProfile({
   build: Build | null
   limit: number
   onMore: () => void
+  onCancel: () => void
 }) {
   const list = useMemo(() => Object.values(prints).sort((a, b) => b.start - a.start), [prints])
   const profile = useMemo(() => (list.length ? aggregateFingerprints(String(profileId), list.map((p) => p.data)) : null), [list, profileId])
@@ -341,12 +355,6 @@ function PlayerProfile({
     if (me?.win === true) wins++
     else if (me?.win === false) losses++
   }
-  const card = useMemo(
-    () => (profile ? profileCardData(profile, { profileId, name, wins, losses, godName }) : null),
-    [profile, profileId, name, wins, losses, civNames], // eslint-disable-line react-hooks/exhaustive-deps
-  )
-  const draw = useMemo(() => (card ? (ctx: CanvasRenderingContext2D, f: Parameters<typeof drawProfileCard>[1], assets: Parameters<typeof drawProfileCard>[3]) => drawProfileCard(ctx, f, card, assets) : null), [card])
-  const profileArt = useMemo(() => (card ? card.gods.map((g) => godImage(g.name)) : []), [card])
   const running = build?.running ?? false
   const canMore = !running && matches.some((m) => !prints[m.id] && m.replays.length > 0)
 
@@ -357,7 +365,10 @@ function PlayerProfile({
         <>
           <p>
             Lendo replays para montar o perfil: {build.done + build.failed} de {build.total}
-            {build.fromDb ? ` (mais ${build.fromDb} que o banco já tinha)` : ''}…
+            {build.fromDb ? ` (mais ${build.fromDb} que o banco já tinha)` : ''}…{' '}
+            <button className="linklike" onClick={onCancel}>
+              Parar
+            </button>
           </p>
           <div className="progress">
             <i style={{ width: `${build.total ? ((build.done + build.failed) / build.total) * 100 : 0}%` }} />
@@ -374,60 +385,23 @@ function PlayerProfile({
           .{' '}
           {canMore && (
             <button className="linklike" onClick={onMore}>
-              Ler mais {limit}
+              {limit === ALL ? 'Ler o resto' : `Ler mais ${limit}`}
             </button>
           )}
         </p>
       )}
       {!profile && !running && <p>Nenhum replay deste jogador pôde ser lido, então não há perfil de hábitos.</p>}
       {profile && (
-        <>
-          <dl className="stats">
-            <div>
-              <dt>eAPM</dt>
-              <dd>{Math.round(profile.features.eapm)}</dd>
-            </div>
-            <div>
-              <dt>Ctrl+N por minuto</dt>
-              <dd>{profile.features.cgAssignPerMin.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</dd>
-            </div>
-            <div>
-              <dt>Primeiro Ctrl+N</dt>
-              <dd>{profile.features.cgFirstSec == null ? '—' : duration(profile.features.cgFirstSec)}</dd>
-            </div>
-            <div>
-              <dt>Ações no 1º minuto</dt>
-              <dd>{profile.features.firstMinuteActions == null ? '—' : Math.round(profile.features.firstMinuteActions)}</dd>
-            </div>
-            <div>
-              <dt>Mais jogados</dt>
-              <dd className="god-list">
-                {[...profile.civs]
-                  .sort((a, b) => b[1] - a[1])
-                  .slice(0, 3)
-                  .map(([c, n]) => (
-                    <span key={c} className="god-chip">
-                      <GodPortrait god={godName(c)} small />
-                      {godName(c)} ({n})
-                    </span>
-                  ))}
-              </dd>
-            </div>
-          </dl>
-          <KeysCard
-            profiles={[profile]}
-            replayLabel={(r, i) => {
-              const p = list[i]
-              return `${p?.start ? `${dayFmt.format(new Date(p.start * 1000))} · ` : ''}${prettyMap(r.map)} · ${godName(r.civId)} · ${Math.round(r.minutes)} min`
-            }}
-          />
-          <div className="pair-viz">
-            <h3>Hábitos de comando</h3>
-            <p className="muted">A mesma impressão digital que o Smurf Detector compara, somando os replays do perfil.</p>
-            <HabitBars values={HABITS.map((h) => h.get(profile.features))} />
-          </div>
-          {draw && !running && <ShareReport draw={draw} fileName={`perfil-${name}`} label="Gerar cartão do perfil (stories, 1:1 e 16:9)" art={profileArt} />}
-        </>
+        <BehaviorReport
+          profile={profile}
+          profileId={profileId}
+          name={name}
+          wins={wins}
+          losses={losses}
+          godName={godName}
+          starts={list.map((p) => p.start || null)}
+          showShare={!running}
+        />
       )}
     </section>
   )
