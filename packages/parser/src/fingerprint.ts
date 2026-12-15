@@ -130,6 +130,31 @@ export interface Features {
   povRecallPerMin?: number | null
   /** As mesmas seleções de grupo, por tecla. Só de quem gravou. Inferido. */
   povRecallKeys?: number[] | null
+  /*
+   * Medidas da versão 3 do parser (dez/2026). Opcionais: as impressões digitais guardadas antes delas não têm o campo,
+   * e a comparação ignora o que falta de um dos lados.
+   */
+  /** eAPM no início (0 a 8 min), no meio (8 a 16) e no fim (16+) da partida. null sem 2 minutos naquela fase. Direto. */
+  eapmEarly?: number | null
+  eapmMid?: number | null
+  eapmLate?: number | null
+  /** Ordens de treino por clique de fila (rajada no mesmo tick e na mesma construção). Inferido. */
+  trainPerBatch?: number | null
+  /** Itens tirados da fila de produção por minuto. Direto. */
+  cancelQueuePerMin?: number | null
+  /** Fração dos Ctrl+N feitos numa tecla que já tinha sido usada antes (refazer o grupo). Direto. */
+  cgRedoFrac?: number | null
+  /** Segundo da primeira construção. Direto. */
+  firstBuildSec?: number | null
+  /** Segundo da passagem para a Era Clássica, Heroica e Mítica. Direto (pelo nome da tecnologia). */
+  classicalSec?: number | null
+  heroicSec?: number | null
+  mythicSec?: number | null
+  /** Por minuto: troca de postura, troca de formação, unidades deletadas e ordem de parar. Direto. */
+  stancePerMin?: number | null
+  formationPerMin?: number | null
+  deletePerMin?: number | null
+  stopPerMin?: number | null
 }
 
 export interface ReplayFingerprint {
@@ -241,6 +266,18 @@ export function fingerprintPlayer(
   let prequeues = 0
   let firstMinute = 0
   let firstResearch: number | null = null
+  let firstBuild: number | null = null
+  // eAPM por fase: ações e minutos em cada fase (0-8, 8-16, 16+).
+  const PHASE_MIN = [0, 8, 16]
+  const phaseActions = [0, 0, 0]
+  let trainBatches = 0
+  let cancels = 0
+  let stances = 0
+  let formations = 0
+  let deletes = 0
+  let stops = 0
+  const usedKeys = new Set<number>()
+  let redoEvents = 0
 
   for (let i = 0; i < cmds.length; i++) {
     const c = cmds[i]!
@@ -257,6 +294,8 @@ export function fingerprintPlayer(
         assignKeys[key]++
         lastAssign = id
         assignSizes.push({ key, size: 0 })
+        if (usedKeys.has(key)) redoEvents++
+        usedKeys.add(key)
         if (c.tick < OPENING_TICKS) openingKeys[key]++
         if (firstAssign === null) firstAssign = c.tick / TICKS_PER_SECOND
       }
@@ -273,6 +312,8 @@ export function fingerprintPlayer(
     if (c.eapm) {
       const minute = Math.floor((c.tick - startTick) / TICKS_PER_SECOND / 60)
       if (minute < APM_CURVE_MINUTES) curve[minute]++
+      const absMin = c.tick / TICKS_PER_SECOND / 60
+      phaseActions[absMin >= 16 ? 2 : absMin >= 8 ? 1 : 0]!++
       if (c.tick < 60 * TICKS_PER_SECOND) firstMinute++
       if (prevTick >= 0) {
         const dt = (c.tick - prevTick) / TICKS_PER_SECOND
@@ -324,9 +365,11 @@ export function fingerprintPlayer(
         const next = cmds[i + 1]
         const burst = (o?: GameCommand) => o && o.type === 2 && o.tick === c.tick && sameSet(o.units, c.units)
         if (burst(prev) || burst(next)) burstTrains++
+        if (!burst(prev)) trainBatches++
         break
       }
       case 3:
+        if (firstBuild === null) firstBuild = c.tick / TICKS_PER_SECOND
         builds++
         if (c.pre[0]! & 2) shiftBuilds++
         break
@@ -339,9 +382,32 @@ export function fingerprintPlayer(
       case 72:
         prequeues++
         break
+      case 45:
+        cancels++
+        break
+      case 25:
+        stances++
+        break
+      case 48:
+        formations++
+        break
+      case 7:
+        deletes++
+        break
+      case 9:
+        stops++
+        break
     }
   }
 
+  // Minutos de cada fase dentro do trecho analisado.
+  const fromMin = startTick / TICKS_PER_SECOND / 60
+  const toMin = endTick / TICKS_PER_SECOND / 60
+  const phaseRate = (i: number) => {
+    const lo = Math.max(fromMin, PHASE_MIN[i]!)
+    const hi = Math.min(toMin, PHASE_MIN[i + 1] ?? Infinity)
+    return hi - lo >= 2 ? phaseActions[i]! / (hi - lo) : null
+  }
   const pov = ctx.recorderPlayer === playerId ? povSelection(log, playerId, minutes, inWindow) : null
   const curveMinutes = Math.min(APM_CURVE_MINUTES, Math.ceil(minutes))
   return {
@@ -385,6 +451,17 @@ export function fingerprintPlayer(
       povSelectPerMin: pov?.selectPerMin ?? null,
       povRecallPerMin: pov?.recallPerMin ?? null,
       povRecallKeys: pov?.recallKeys ?? null,
+      eapmEarly: phaseRate(0),
+      eapmMid: phaseRate(1),
+      eapmLate: phaseRate(2),
+      trainPerBatch: ratio(trains, trainBatches),
+      cancelQueuePerMin: cancels / minutes,
+      cgRedoFrac: ratio(redoEvents, assignEvents),
+      firstBuildSec: startTick === 0 ? firstBuild : null,
+      stancePerMin: stances / minutes,
+      formationPerMin: formations / minutes,
+      deletePerMin: deletes / minutes,
+      stopPerMin: stops / minutes,
     },
   }
 }
@@ -486,6 +563,24 @@ function avgScalar(xs: (number | null)[], ws: number[]): number | null {
   return total ? sum / total : null
 }
 
+/** Campos escalares opcionais da versão 3 (média ponderada, como os outros). */
+const V3_SCALARS = [
+  'eapmEarly',
+  'eapmMid',
+  'eapmLate',
+  'trainPerBatch',
+  'cancelQueuePerMin',
+  'cgRedoFrac',
+  'firstBuildSec',
+  'classicalSec',
+  'heroicSec',
+  'mythicSec',
+  'stancePerMin',
+  'formationPerMin',
+  'deletePerMin',
+  'stopPerMin',
+] as const satisfies readonly (keyof Features)[]
+
 export function aggregateFingerprints(key: string, replays: ReplayFingerprint[]): ProfileFingerprint {
   const f = replays.map((r) => r.features)
   const ws = replays.map((r) => replayWeight(r.minutes))
@@ -526,6 +621,7 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
       povSelectPerMin: avgScalar(f.map((x) => x.povSelectPerMin ?? null), ws),
       povRecallPerMin: avgScalar(f.map((x) => x.povRecallPerMin ?? null), ws),
       povRecallKeys: avgDist(f.map((x) => x.povRecallKeys ?? null), ws),
+      ...Object.fromEntries(V3_SCALARS.map((k) => [k, avgScalar(f.map((x) => x[k] ?? null), ws)])),
     },
   }
 }
@@ -704,6 +800,8 @@ export const GROUP_SPECS: GroupSpec[] = [
       weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, cosineSimilarity)),
       weighted(0.5, scalar('Primeiro Ctrl+N (s)', (f) => f.cgFirstSec, 0.5, (x) => num(x, 0), log1p)),
       scalar('Ctrl+N por minuto', (f) => f.cgAssignPerMin, 0.5, (x) => num(x), log1p),
+      // Calibração com 27 replays (dez/2026): AUC 0,69.
+      scalar('Refaz o grupo na mesma tecla', (f) => f.cgRedoFrac ?? null, 0.1, pct),
     ],
   },
   {
@@ -736,9 +834,13 @@ export const GROUP_SPECS: GroupSpec[] = [
     level: 'direto',
     weight: 2,
     description:
-      'Ações efetivas por minuto (eAPM, sem contar eventos automáticos), o formato da curva de APM ao longo da partida e o intervalo típico entre uma ação e outra.',
+      'Ações efetivas por minuto (eAPM, sem contar eventos automáticos), no geral e em cada fase da partida (início, meio e fim), o formato da curva de APM e o intervalo típico entre uma ação e outra.',
     specs: [
       scalar('eAPM médio', (f) => f.eapm, 0.25, (x) => num(x, 0), Math.log),
+      // eAPM por fase (calibração de 27 replays: AUC 0,72 no início, 0,68 no meio, 0,64 no fim).
+      scalar('eAPM no início (0 a 8 min)', (f) => f.eapmEarly ?? null, 0.25, (x) => num(x, 0), Math.log),
+      scalar('eAPM no meio (8 a 16 min)', (f) => f.eapmMid ?? null, 0.25, (x) => num(x, 0), Math.log),
+      weighted(0.5, scalar('eAPM no fim (16 min ou mais)', (f) => f.eapmLate ?? null, 0.25, (x) => num(x, 0), Math.log)),
       {
         label: 'Formato da curva de APM',
         // Depende do andamento de cada partida (lutas, avanço de era). Ficou no acaso nas duas calibrações (AUC 0,52
@@ -769,6 +871,9 @@ export const GROUP_SPECS: GroupSpec[] = [
       scalar('Treino em rajada (inferido)', (f) => f.trainBurst, 0.15, pct),
       scalar('Fila automática por min', (f) => f.autoqueuePerMin, 0.2, (x) => num(x, 2), log1p),
       scalar('Pré-fila por min', (f) => f.prequeuePerMin, 0.2, (x) => num(x, 2), log1p),
+      // Calibração de 27 replays: AUC 0,61. Tirar da fila não separou (0,54): só informativo.
+      scalar('Unidades por clique de fila (inferido)', (f) => f.trainPerBatch ?? null, 0.2, (x) => num(x), log1p),
+      weighted(0, scalar('Itens tirados da fila por min', (f) => f.cancelQueuePerMin ?? null, 0.2, (x) => num(x, 2), log1p)),
     ],
   },
   {
@@ -786,6 +891,11 @@ export const GROUP_SPECS: GroupSpec[] = [
       weighted(0, scalar('Clique no chão', (f) => f.groundFrac, 0.1, pct)),
       scalar('Ordem repetida em até 2s', (f) => f.repeatFrac, 0.08, pct),
       scalar('Pontos de encontro por construção', (f) => f.rallyPerBuild, 0.5, (x) => num(x), log1p),
+      // Raros na maioria das partidas: na calibração de 27 replays ficaram no acaso (AUC 0,42 a 0,52). Só informativos.
+      weighted(0, scalar('Troca de postura por min', (f) => f.stancePerMin ?? null, 0.2, (x) => num(x, 2), log1p)),
+      weighted(0, scalar('Troca de formação por min', (f) => f.formationPerMin ?? null, 0.2, (x) => num(x, 2), log1p)),
+      weighted(0, scalar('Unidades deletadas por min', (f) => f.deletePerMin ?? null, 0.2, (x) => num(x, 2), log1p)),
+      weighted(0, scalar('Ordem de parar por min', (f) => f.stopPerMin ?? null, 0.2, (x) => num(x, 2), log1p)),
     ],
   },
   {
@@ -809,10 +919,15 @@ export const GROUP_SPECS: GroupSpec[] = [
     level: 'direto',
     weight: 1,
     description:
-      'Ações no primeiro minuto e momento da primeira pesquisa. Depende bastante do deus e do mapa, por isso pesa menos.',
+      'Ações no primeiro minuto, momento da primeira pesquisa, da primeira construção e das passagens de era. Depende bastante do deus e do mapa, por isso pesa menos.',
     specs: [
       scalar('Ações no 1º minuto', (f) => f.firstMinuteActions, 0.3, (x) => num(x, 0), log1p),
       scalar('1ª pesquisa (s)', (f) => f.firstResearchSec, 0.25, (x) => num(x, 0), Math.log),
+      // Calibração de 27 replays: Clássica AUC 0,63, Heroica 0,58; Mítica (0,52) e 1ª construção (0,56) só informam.
+      scalar('Passagem para a Clássica (s)', (f) => f.classicalSec ?? null, 0.15, (x) => num(x, 0), Math.log),
+      weighted(0.5, scalar('Passagem para a Heroica (s)', (f) => f.heroicSec ?? null, 0.15, (x) => num(x, 0), Math.log)),
+      weighted(0, scalar('Passagem para a Mítica (s)', (f) => f.mythicSec ?? null, 0.15, (x) => num(x, 0), Math.log)),
+      weighted(0, scalar('1ª construção (s)', (f) => f.firstBuildSec ?? null, 0.5, (x) => num(x, 0), log1p)),
     ],
   },
 ]

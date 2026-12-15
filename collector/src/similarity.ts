@@ -40,6 +40,13 @@ export interface HotkeyRow {
   data: HotkeyFeatures
 }
 
+export interface BehaviorRow {
+  profileId: number
+  name: string
+  replays: number
+  data: ProfileFingerprint['features']
+}
+
 export interface SimilarRow {
   profileId: number
   rank: number
@@ -114,12 +121,14 @@ export function computeSimilarity(rows: StoredRow[], opts: SimilarityOptions = S
   const hotkeys: HotkeyRow[] = aggregated
     .filter((a) => a.fp.features.cgAssignKeys)
     .map((a) => ({ profileId: a.id, name: a.fp.name, replays: a.matches.size, data: roundDeep(hotkeyFeatures(a.fp.features)) }))
-  return { profiles, similar, hotkeys, compared: aggregated.length }
+  // Impressão digital completa (sem os deuses) das contas comparáveis, para o site comparar uma análise ao vivo.
+  const behavior: BehaviorRow[] = aggregated.map((a) => ({ profileId: a.id, name: a.fp.name, replays: a.matches.size, data: roundDeep(a.fp.features, 1000) }))
+  return { profiles, similar, hotkeys, behavior, compared: aggregated.length }
 }
 
-/** Arredonda números (4 casas) para a lista baixada pelo site ficar pequena. */
-function roundDeep<T>(x: T): T {
-  return JSON.parse(JSON.stringify(x, (_k, v: unknown) => (typeof v === 'number' ? Math.round(v * 10000) / 10000 : v))) as T
+/** Arredonda números (4 casas, ou `scale`) para a lista baixada pelo site ficar pequena. */
+function roundDeep<T>(x: T, scale = 10000): T {
+  return JSON.parse(JSON.stringify(x, (_k, v: unknown) => (typeof v === 'number' ? Math.round(v * scale) / scale : v))) as T
 }
 
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`)
@@ -127,7 +136,7 @@ const r4 = (x: number | null) => (x === null || !Number.isFinite(x) ? null : Mat
 
 /** Comandos SQL que trocam o conteúdo de `profiles` e `similar` (cada um com até ~50 KB, para a API do D1). */
 export function similaritySql(result: ReturnType<typeof computeSimilarity>, now: number): string[] {
-  const out = ['DELETE FROM similar;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;']
+  const out = ['DELETE FROM similar;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;', 'DELETE FROM behavior;']
   for (let i = 0; i < result.profiles.length; i += 200) {
     const chunk = result.profiles.slice(i, i + 200)
     out.push(
@@ -148,6 +157,15 @@ export function similaritySql(result: ReturnType<typeof computeSimilarity>, now:
     const chunk = result.hotkeys.slice(i, i + 60)
     out.push(
       `INSERT INTO hotkeys (profile_id, name, replays, data) VALUES\n${chunk
+        .map((h) => `(${[h.profileId, q(h.name), h.replays, q(JSON.stringify(h.data))].join(', ')})`)
+        .join(',\n')};`,
+    )
+  }
+  // ~1,5 KB por conta: 25 por comando fica abaixo dos ~50 KB.
+  for (let i = 0; i < result.behavior.length; i += 25) {
+    const chunk = result.behavior.slice(i, i + 25)
+    out.push(
+      `INSERT INTO behavior (profile_id, name, replays, data) VALUES\n${chunk
         .map((h) => `(${[h.profileId, q(h.name), h.replays, q(JSON.stringify(h.data))].join(', ')})`)
         .join(',\n')};`,
     )

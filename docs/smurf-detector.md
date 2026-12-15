@@ -199,6 +199,26 @@ O par da Cafeína é o mais difícil dos três: a margem para o segundo colocado
 - Se o grupo "Seleção" é tão bom quanto parece (26 pares, quase todos do Klaus, do Phantom e do Oyarzabal).
 - Se 70% é o limiar certo. Ele foi escolhido acima do máximo de 629 pares, mas com mais contas algum par de pessoas diferentes vai passar.
 
+## Medidas novas da versão 3 do parser (dez/2026)
+
+Todas vêm de comandos que o replay grava. A calibração usou os 27 replays do projeto (102 impressões digitais de jogadores com mais de 5 minutos, 77 pares da mesma conta em partidas diferentes e 4.859 pares de contas diferentes). AUC = chance de um par da mesma conta ficar mais parecido que um par de contas diferentes (0,5 = acaso).
+
+| Medida | Grupo | AUC | Peso |
+| --- | --- | --- | --- |
+| eAPM no início (0 a 8 min) | Ritmo | 0,72 | 1 |
+| eAPM no meio (8 a 16 min) | Ritmo | 0,68 | 1 |
+| eAPM no fim (16 min ou mais) | Ritmo | 0,64 | 0,5 |
+| Refaz o grupo na mesma tecla | Grupos de controle | 0,69 | 1 |
+| Passagem para a Clássica | Abertura | 0,63 | 1 |
+| Passagem para a Heroica | Abertura | 0,58 | 0,5 |
+| Unidades por clique de fila (inferido) | Shift e filas | 0,61 | 1 |
+| Itens tirados da fila, passagem para a Mítica, 1ª construção | | 0,52 a 0,56 | 0 (só informam) |
+| Postura, formação, unidades deletadas, ordem de parar | Ordens e cliques | 0,42 a 0,52 | 0 (só informam) |
+
+Com elas, a nota só de comportamento separou do mesmo jeito (AUC 0,948 contra 0,953 antes), com menos falsos alarmes: os pares de contas diferentes com 70% ou mais caíram de 41 para 23 (de 4.859), e os pares da mesma conta com 60% ou mais foram de 68 para 62 (de 77). O que o replay não grava não entrou: o tipo de unidade guardada em cada grupo (o replay só tem os ids das entidades) e as teclas apertadas.
+
+O coletor reprocessa todas as partidas guardadas com o parser novo (versão 3, 100 por execução), e o cálculo diário publica também a impressão digital completa de cada conta (`/history/behavior`), que o Smurf Detector com uma conta só usa para achar as 10 contas mais parecidas com a análise ao vivo.
+
 ## Dados para calibrar
 
 Esta sessão não conseguiu baixar replays do aomstats (a rede do ambiente bloqueia o site e o proxy). Para transformar a nota em uma probabilidade confiável:

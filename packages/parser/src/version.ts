@@ -3,7 +3,7 @@
  * `PARSER_CHANGES` quais builds do jogo foram afetados: o coletor (collector/) baixa e processa de novo as partidas
  * guardadas com uma versão anterior.
  */
-export const PARSER_VERSION = 2
+export const PARSER_VERSION = 3
 
 export interface ParserChange {
   version: number
@@ -17,6 +17,10 @@ export const PARSER_CHANGES: ParserChange[] = [
     version: 2,
     buildsBefore: 601511,
     note: 'prequeueTech com 13 bytes antes do build 601511; o parser antigo descartava o resto da partida',
+  },
+  {
+    version: 3,
+    note: 'novas medidas de comportamento (eAPM por fase, fila, refazer grupo, passagens de era, micro): todas as partidas',
   },
 ]
 

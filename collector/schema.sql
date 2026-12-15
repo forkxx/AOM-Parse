@@ -143,6 +143,15 @@ CREATE TABLE IF NOT EXISTS match_parser (
   note_version INTEGER
 );
 
+-- Impressão digital completa de comportamento de cada conta com partidas suficientes (Features agregadas, sem os
+-- deuses), refeita pelo cálculo diário. O Smurf Detector com uma conta só compara a análise ao vivo com todas elas.
+CREATE TABLE IF NOT EXISTS behavior (
+  profile_id INTEGER PRIMARY KEY,
+  name TEXT,
+  replays INTEGER NOT NULL,
+  data TEXT NOT NULL
+);
+
 -- Padrão de hotkeys (grupos de controle) de cada conta com partidas suficientes, refeito pelo cálculo diário. O site
 -- baixa esta lista para achar as contas com o padrão mais parecido com o de um jogador (relatório de replay).
 CREATE TABLE IF NOT EXISTS hotkeys (

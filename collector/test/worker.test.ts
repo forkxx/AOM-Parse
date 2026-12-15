@@ -153,6 +153,13 @@ describe('Worker /history', () => {
     expect(hk.accounts.map((a: unknown[]) => a[0]).sort()).toEqual(usesGroups.sort())
     for (const a of hk.accounts) expect(a[3].cgAssignKeys).toHaveLength(10)
 
+    // Impressão digital completa: todas as contas comparáveis, com as medidas novas.
+    const bh = await (await worker.fetch(new Request('https://x/history/behavior'), env)).json()
+    expect(bh.computedAt).toBe(77)
+    expect(bh.accounts.map((a: unknown[]) => a[0]).sort()).toEqual(prints.map((p) => p.data.profileId).sort())
+    for (const a of bh.accounts) expect(typeof a[3].eapm).toBe('number')
+    expect(bh.accounts[0][3]).toHaveProperty('eapmEarly')
+
     const { computeRegions, regionsSql } = await import('../src/similarity.js')
     const countries = new Map([[prints[1]!.data.profileId!, 'de']])
     const regions = computeRegions(rows.map((r) => ({ ...r, data: { ...r.data, setup: { ...r.data.setup!, server: 'brazilsouth' } } })), countries)
