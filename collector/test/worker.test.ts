@@ -204,4 +204,26 @@ describe('Worker /history', () => {
       vi.unstubAllGlobals()
     }
   })
+
+  it("responde 502 com o motivo quando a World's Edge falha, depois de tentar de novo", async () => {
+    let calls = 0
+    vi.stubGlobal('fetch', async () => {
+      calls++
+      return new Response('busy', { status: 503 })
+    })
+    vi.stubGlobal('setTimeout', (fn: () => void) => {
+      fn()
+      return 0
+    })
+    try {
+      const env = { DB: d1Binding(new DatabaseSync(':memory:')) }
+      const list = await worker.fetch(new Request('https://x/history/we/replays?ids=5,6'), env)
+      expect(list.status).toBe(502)
+      expect((await list.json()).error).toContain('503')
+      expect(calls).toBe(4)
+      expect((await worker.fetch(new Request('https://x/history/we/replay/5'), env)).status).toBe(502)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })

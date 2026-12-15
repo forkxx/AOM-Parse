@@ -200,7 +200,9 @@ export function Profile() {
       let available = new Set<number>()
       if (missing.length) {
         try {
-          available = await worldsEdgeAvailable(missing.map((m) => m.id))
+          available = await worldsEdgeAvailable(missing.map((m) => m.id), (n) =>
+            setWarnings((x) => [...x, `A World's Edge não respondeu para ${n} partidas; elas ficaram de fora.`]),
+          )
         } catch (err) {
           setWarnings((x) => [...x, `Não deu para procurar replays na World's Edge (${describe(err)}).`])
         }

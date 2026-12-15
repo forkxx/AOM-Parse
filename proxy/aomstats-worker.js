@@ -63,7 +63,7 @@ async function weFetch(path) {
   let res
   for (let attempt = 0; ; attempt++) {
     res = await fetch(`${WE_API}/${path}`, { headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' } })
-    if (res.ok || attempt >= 2 || (res.status !== 429 && res.status < 500)) break
+    if (res.ok || attempt >= 3 || (res.status !== 429 && res.status < 500)) break
     await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
   }
   if (!res.ok) throw new Error(`World's Edge respondeu ${res.status}`)
@@ -228,7 +228,13 @@ async function history(request, url, env) {
   if (url.pathname === '/history/we/replays' && request.method === 'GET') {
     const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
     if (!ids.length || ids.length > WE_BATCH) return json({ error: `de 1 a ${WE_BATCH} ids` }, 400)
-    const files = await weReplayFiles(ids)
+    let files
+    try {
+      files = await weReplayFiles(ids)
+    } catch (err) {
+      // Falha da World's Edge (429/5xx depois das novas tentativas): 502 com o motivo, não um 500 nosso.
+      return json({ error: err instanceof Error ? err.message : String(err) }, 502)
+    }
     const available = {}
     for (const [id, f] of files) available[id] = f.size
     return json({ available }, 200, 300)
@@ -244,7 +250,12 @@ async function history(request, url, env) {
   const weReplay = url.pathname.match(/^\/history\/we\/replay\/(\d{1,12})$/)
   if (weReplay && request.method === 'GET') {
     const id = Number(weReplay[1])
-    const f = (await weReplayFiles([id])).get(id)
+    let f
+    try {
+      f = (await weReplayFiles([id])).get(id)
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : String(err) }, 502)
+    }
     if (!f) return json({ error: 'sem replay na World\'s Edge' }, 404)
     let blob = await fetch(f.url)
     if (!blob.ok && blob.status >= 500) blob = await fetch(f.url)
