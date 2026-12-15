@@ -1,6 +1,6 @@
 // Service worker do AOM Parse: permite instalar o site como app e abrir sem internet.
 // Estratégia "rede primeiro": sempre tenta a versão mais nova e usa o cache só como reserva.
-const CACHE = 'aom-parse-v1'
+const CACHE = 'aom-parse-v2'
 
 self.addEventListener('install', () => self.skipWaiting())
 
@@ -17,8 +17,11 @@ self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return
 
+  // A página (index.html) é revalidada no servidor: o GitHub Pages manda cache de 10 min, e o navegador abria a
+  // versão anterior do site por até 10 min depois de uma publicação. Os outros arquivos têm hash no nome.
+  const network = request.mode === 'navigate' ? fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(request)
   event.respondWith(
-    fetch(request)
+    network
       .then((response) => {
         if (response.ok) {
           const copy = response.clone()
