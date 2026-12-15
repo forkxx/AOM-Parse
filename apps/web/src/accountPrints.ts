@@ -1,4 +1,5 @@
 import { FINGERPRINT_VERSION, fingerprintReplay, readReplay, type ReplayFingerprint } from '@aom-parse/parser'
+import { savePrints } from './savePrints'
 import {
   BlockedError,
   downloadMatchReplay,
@@ -72,7 +73,9 @@ export async function loadAccountPrints(
         const god = m.players.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
         if (god && !/^\d+$/.test(god)) gods[p.civId] = god
       }
-      const mine = fingerprintReplay(replay).find((f) => f.profileId === profileId)
+      const prints = fingerprintReplay(replay)
+      void savePrints(replay, m.start, prints)
+      const mine = prints.find((f) => f.profileId === profileId)
       if (!mine || skip(mine)) continue
       out.push({ start: m.start, print: mine })
       if (from === 'worldsedge') fromWe++

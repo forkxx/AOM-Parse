@@ -402,6 +402,8 @@ export async function uploadFingerprints(payload: {
   map: string
   durationSecs: number
   build: number | null
+  /** Início da partida (segundos), quando o site sabe. */
+  start?: number
   fingerprints: { slot: number; data: import('@aom-parse/parser').ReplayFingerprint }[]
 }): Promise<'saved' | 'replaced' | 'exists' | null> {
   if (BASE === AOMSTATS) return null

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import {
   FINGERPRINT_VERSION,
-  PARSER_VERSION,
   GROUP_SPECS,
   KNOWN_CIVS,
   accountSignals,
@@ -36,7 +35,6 @@ import {
   fetchStoredHistory,
   groupMatches,
   trackProfile,
-  uploadFingerprints,
   type Match,
   type RegionInfo,
   type StoredFingerprint,
@@ -47,6 +45,7 @@ import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
 import { regionRow } from '../RegionEvidence'
 import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
+import { savePrints } from '../savePrints'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -343,7 +342,10 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
               if (god && !/^\d+$/.test(god)) learned[p.civId] = god
             }
             setCivNames((c) => ({ ...c, ...learned }))
-            addEntries(fingerprintReplay(replay).map((f) => ({ ...f, source })))
+            const prints = fingerprintReplay(replay)
+            addEntries(prints.map((f) => ({ ...f, source })))
+            // O replay veio da internet: as impressões digitais entram no banco também.
+            void savePrints(replay, m.start, prints)
             if (replay.commands.error) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commands.error}).` })
             ok++
           } catch (err) {
@@ -399,21 +401,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         const prints = fingerprintReplay(replay)
         next.push(...prints.map((f) => ({ ...f, source })))
         // Bônus: as impressões digitais (não o arquivo) entram no banco e ajudam as próximas análises.
-        const guid = replay.settings?.gameGuid
-        if (guid) {
-          const slots = prints.map((f) => replay.players.find((p) => (f.profileId != null ? p.profileId === f.profileId : p.name === f.name))?.id)
-          const sent = await uploadFingerprints({
-            guid,
-            version: FINGERPRINT_VERSION,
-            parser: PARSER_VERSION,
-            map: replay.map,
-            durationSecs: replay.envelope.durationSecs,
-            build: replay.build?.number ?? null,
-            fingerprints: prints.flatMap((data, i) => (slots[i] ? [{ slot: slots[i]!, data }] : [])),
-          })
-          if (sent === 'saved' || sent === 'replaced') uploaded++
-          else if (sent === 'exists') alreadyIn++
-        }
+        const sent = await savePrints(replay, undefined, prints)
+        if (sent === 'saved' || sent === 'replaced') uploaded++
+        else if (sent === 'exists') alreadyIn++
         if (replay.commands.error) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commands.error}).` })
       } catch (err) {
         say({ kind: 'error', text: `${file.name}: ${describe(err)}` })
