@@ -142,6 +142,27 @@ export async function downloadReplay(file: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer())
 }
 
+/** Quais destas partidas têm replay na World's Edge (API oficial do jogo, a mesma do aom.gg), pelo nosso servidor. */
+export async function worldsEdgeAvailable(ids: number[]): Promise<Set<number>> {
+  const out = new Set<number>()
+  if (BASE === AOMSTATS) return out
+  for (let i = 0; i < ids.length; i += 10) {
+    const chunk = ids.slice(i, i + 10)
+    const res = await fetch(`${BASE}/history/we/replays?ids=${chunk.join(',')}`)
+    if (!res.ok) throw new Error(`o servidor respondeu ${res.status} ao procurar na World's Edge`)
+    const { available } = (await res.json()) as { available: Record<string, number> }
+    for (const id of Object.keys(available)) out.add(Number(id))
+  }
+  return out
+}
+
+/** Baixa o replay de uma partida da World's Edge, pelo nosso servidor (o arquivo dela não tem CORS). */
+export async function downloadWorldsEdgeReplay(matchId: number): Promise<Uint8Array> {
+  const res = await fetch(`${BASE}/history/we/replay/${matchId}`)
+  if (!res.ok) throw new Error(`a World's Edge não entregou o replay (${res.status})`)
+  return new Uint8Array(await res.arrayBuffer())
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Histórico guardado pelo coletor (banco D1 atrás do proxy; veja docs/historico.md)
 // ---------------------------------------------------------------------------------------------------------------

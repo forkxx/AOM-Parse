@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 // @ts-expect-error: o Worker é JavaScript puro, sem tipos.
 import worker from '../../proxy/aomstats-worker.js'
 import { collect, DEFAULTS } from '../src/collect.js'
@@ -163,5 +163,38 @@ describe('Worker /history', () => {
     expect(prof.region.zone).toBe('SA')
     const byId = await (await worker.fetch(new Request(`https://x/history/search?q=${prints[1]!.data.profileId}`), env)).json()
     expect(byId.results).toHaveLength(1)
+  })
+
+  it("repassa os replays da World's Edge (o navegador não tem CORS no Azure Blob)", async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', async (u: string) => {
+      calls.push(String(u))
+      if (String(u).includes('getReplayFiles'))
+        return new Response(
+          JSON.stringify({
+            result: { code: 0 },
+            replayFiles: [
+              { matchhistory_id: 5, url: 'https://abc.blob.core.windows.net/a', size: 10 },
+              { matchhistory_id: 5, url: 'https://abc.blob.core.windows.net/b', size: 20 },
+              { matchhistory_id: 6, url: 'https://abc.blob.core.windows.net/c', size: -1 },
+              { matchhistory_id: 7, url: 'https://evil.example/x', size: 30 },
+            ],
+          }),
+        )
+      return new Response(new Uint8Array([1, 2, 3]))
+    })
+    try {
+      const env = { DB: d1Binding(new DatabaseSync(':memory:')) }
+      const list = await worker.fetch(new Request('https://x/history/we/replays?ids=5,6,7'), env)
+      expect(await list.json()).toEqual({ available: { 5: 20 } })
+      const file = await worker.fetch(new Request('https://x/history/we/replay/5'), env)
+      expect(file.headers.get('Access-Control-Allow-Origin')).toBe('*')
+      expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([1, 2, 3])
+      expect(calls.at(-1)).toBe('https://abc.blob.core.windows.net/b')
+      expect((await worker.fetch(new Request('https://x/history/we/replay/6'), env)).status).toBe(404)
+      expect((await worker.fetch(new Request('https://x/history/we/replays?ids='), env)).status).toBe(400)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

@@ -26,6 +26,8 @@ import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryD
 import {
   BlockedError,
   downloadReplay,
+  downloadWorldsEdgeReplay,
+  worldsEdgeAvailable,
   fetchMatchRows,
   fetchStoredHistory,
   groupMatches,
@@ -208,21 +210,55 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
           storedPrints.set(f.match_id, [...(storedPrints.get(f.match_id) ?? []), f])
         }
         setCivNames((c) => ({ ...learnedFromDb, ...c }))
-        type Candidate = { id: number; start: number; replay?: string; stored?: StoredFingerprint[]; players?: Match['players'] }
+        type Candidate = {
+          id: number
+          start: number
+          replay?: string
+          stored?: StoredFingerprint[]
+          players?: Match['players']
+          /** Tem replay na World's Edge (API oficial do jogo, a mesma do aom.gg). */
+          we?: boolean
+        }
         const candidates = new Map<number, Candidate>()
-        for (const m of all) if (m.replays.length) candidates.set(m.id, { id: m.id, start: m.start, replay: m.replays[0], players: m.players })
+        // Também as partidas sem replay no aomstats: a World's Edge guarda por meses, inclusive Custom e acima de 10 MB.
+        for (const m of all) candidates.set(m.id, { id: m.id, start: m.start, replay: m.replays[0], players: m.players })
         for (const m of stored?.matches ?? []) {
           const prints = storedPrints.get(m.match_id)
           if (!prints) continue
           candidates.set(m.match_id, { ...candidates.get(m.match_id), id: m.match_id, start: m.start, stored: prints })
         }
-        const chosen = [...candidates.values()].sort((a, b) => b.start - a.start).slice(0, perProfile)
+        const sorted = [...candidates.values()].sort((a, b) => b.start - a.start)
+        const chosen: Candidate[] = []
+        const weChecked = new Set<number>()
+        let weOk = true
+        for (const c of sorted) {
+          if (chosen.length >= perProfile) break
+          if (c.replay || c.stored) {
+            chosen.push(c)
+            continue
+          }
+          // No máximo 60 partidas procuradas na World's Edge por conta, de 10 em 10.
+          if (!weOk || weChecked.size >= 60) continue
+          if (!weChecked.has(c.id)) {
+            const batch = sorted.filter((x) => !x.replay && !x.stored && !weChecked.has(x.id)).slice(0, 10)
+            batch.forEach((x) => weChecked.add(x.id))
+            try {
+              const available = await worldsEdgeAvailable(batch.map((x) => x.id))
+              for (const x of batch) if (available.has(x.id)) x.we = true
+            } catch (err) {
+              weOk = false
+              say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
+            }
+          }
+          if (c.we) chosen.push(c)
+        }
         if (!chosen.length) {
-          say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats nem no histórico guardado.` })
+          say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats, na World's Edge nem no histórico guardado.` })
           continue
         }
         let ok = 0
         let fromDb = 0
+        let fromWe = 0
         for (const m of chosen) {
           const source = `match:${m.id}`
           if (seenMatches.has(source)) {
@@ -237,7 +273,21 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             continue
           }
           try {
-            const replay = await readReplay(await downloadReplay(m.replay!))
+            let bytes: Uint8Array
+            if (!m.replay) {
+              bytes = await downloadWorldsEdgeReplay(m.id)
+              fromWe++
+            } else {
+              try {
+                bytes = await downloadReplay(m.replay)
+              } catch (err) {
+                // O aomstats pode ter apagado o arquivo: tenta a World's Edge.
+                if (err instanceof BlockedError) throw err
+                bytes = await downloadWorldsEdgeReplay(m.id)
+                fromWe++
+              }
+            }
+            const replay = await readReplay(bytes)
             // Aprende os nomes dos deuses: o aomstats diz o nome, o replay diz o id.
             const learned: Record<number, string> = {}
             for (const p of replay.players) {
@@ -255,7 +305,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         }
         say({
           kind: 'info',
-          text: `Perfil ${id}: ${ok} de ${chosen.length} replays analisados${fromDb ? ` (${fromDb} do histórico guardado)` : ''}.`,
+          text: `Perfil ${id}: ${ok} de ${chosen.length} replays analisados${
+            [fromDb ? `${fromDb} do histórico guardado` : '', fromWe ? `${fromWe} da World's Edge` : ''].filter(Boolean).join(', ').replace(/^(.+)$/, ' ($1)')
+          }.`,
         })
       } catch (err) {
         say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
@@ -454,7 +506,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             {missing.length === 1 ? `A conta ${missing[0]} não tem` : `As contas ${missing.join(', ')} não têm`}{' '}
             replays para analisar
           </strong>{' '}
-          (nem no nosso banco, nem no aomstats). Envie alguns replays dela no campo acima e o relatório é gerado e salvo
+          (nem no nosso banco, nem no aomstats, nem na World's Edge). Envie alguns replays dela no campo acima e o relatório é gerado e salvo
           em seguida. Sem isso, ela fica de fora da comparação.
         </section>
       )}

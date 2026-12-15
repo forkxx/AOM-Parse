@@ -9,6 +9,10 @@
 //   GET  /history/stats                 tamanho do banco
 //   GET  /history/collector             situação das coletas (aba "Coletas" do site)
 //   GET  /history/search?q=             contas do banco por nome ou id
+// Replays da World's Edge, a API oficial do jogo (a mesma do botão de download do aom.gg). O navegador não fala com ela
+// direto: os arquivos ficam num Azure Blob sem CORS.
+//   GET  /history/we/replays?ids=1,2,3          quais dessas partidas (até 10) têm replay lá: { available: { "<id>": bytes } }
+//   GET  /history/we/replay/{matchId}           o arquivo do replay (o maior enviado pelos jogadores)
 //   GET  /history/hotkeys               padrão de hotkeys de cada conta comparável (calculado uma vez por dia)
 //   GET  /history/similar/{id}          as contas mais parecidas (calculadas uma vez por dia; docs/analise-pelo-banco.md)
 //   POST /history/upload                impressões digitais de um replay enviado no site (o arquivo não vem)
@@ -34,6 +38,26 @@ const MAX_UPLOADS = 20000
 const MAX_UPLOAD_BYTES = 200_000
 /** Limite de contas pedidas pelo site, para ninguém encher o banco. */
 const MAX_SITE_TRACKED = 3000
+
+const WE_API = 'https://athens-live-api.worldsedgelink.com/community/leaderboard'
+const WE_BATCH = 10
+const WE_BLOB = /^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\//
+
+/** Para cada partida com replay na World's Edge, o maior arquivo enviado: Map<matchId, { url, size }>. */
+async function weReplayFiles(ids) {
+  const res = await fetch(`${WE_API}/getReplayFiles?title=athens&matchIDs=${encodeURIComponent(`[${ids.join(',')}]`)}`, {
+    headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' },
+  })
+  if (!res.ok) throw new Error(`World's Edge respondeu ${res.status}`)
+  const data = await res.json()
+  const out = new Map()
+  for (const f of data.replayFiles || []) {
+    if (typeof f.matchhistory_id !== 'number' || typeof f.url !== 'string' || !WE_BLOB.test(f.url) || !(f.size > 0)) continue
+    const cur = out.get(f.matchhistory_id)
+    if (!cur || f.size > cur.size) out.set(f.matchhistory_id, { url: f.url, size: f.size })
+  }
+  return out
+}
 
 const json = (body, status = 200, cache = 0) =>
   new Response(JSON.stringify(body), {
@@ -150,6 +174,25 @@ async function history(request, url, env) {
       ).results
     }
     return json({ results, computedAt: computed ? Number(computed.value) : null }, 200, 60)
+  }
+  if (url.pathname === '/history/we/replays' && request.method === 'GET') {
+    const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
+    if (!ids.length || ids.length > WE_BATCH) return json({ error: `de 1 a ${WE_BATCH} ids` }, 400)
+    const files = await weReplayFiles(ids)
+    const available = {}
+    for (const [id, f] of files) available[id] = f.size
+    return json({ available }, 200, 300)
+  }
+  const weReplay = url.pathname.match(/^\/history\/we\/replay\/(\d{1,12})$/)
+  if (weReplay && request.method === 'GET') {
+    const id = Number(weReplay[1])
+    const f = (await weReplayFiles([id])).get(id)
+    if (!f) return json({ error: 'sem replay na World\'s Edge' }, 404)
+    const blob = await fetch(f.url)
+    if (!blob.ok) return json({ error: `World's Edge respondeu ${blob.status}` }, 502)
+    return new Response(blob.body, {
+      headers: { ...CORS, 'Content-Type': 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' },
+    })
   }
   if (url.pathname === '/history/hotkeys' && request.method === 'GET') {
     // Padrão de hotkeys de todas as contas comparáveis (o site calcula as mais parecidas com um jogador).
