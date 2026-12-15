@@ -1,6 +1,9 @@
+import { useState } from 'react'
+import { mapImage } from './gameArt'
+
 /**
- * Miniatura do mapa (sugestão 6): um desenho abstrato gerado a partir do nome, sempre igual para o mesmo mapa.
- * Não usa imagens do jogo.
+ * Miniatura do mapa: o minimapa do jogo quando o site tem a imagem (public/game/maps). Sem imagem, ou se ela
+ * não carregar, um desenho abstrato gerado a partir do nome, sempre igual para o mesmo mapa.
  */
 const PALETTES = [
   ['#a9c9de', '#5a7f99', '#e8f1f7'],
@@ -18,7 +21,17 @@ function hash(text: string) {
   return h >>> 0
 }
 
-export function MapThumb({ name }: { name: string }) {
+export function MapThumb({ name, map }: { name: string; map?: string }) {
+  const src = mapImage(map ?? name)
+  const [failed, setFailed] = useState<string | null>(null)
+  if (src && failed !== src) {
+    return (
+      <div className="map-thumb has-art" aria-hidden="true">
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} />
+        <span>{name}</span>
+      </div>
+    )
+  }
   const h = hash(name.toLowerCase())
   const [a, b, c] = PALETTES[h % PALETTES.length]!
   const x1 = 20 + (h % 40)

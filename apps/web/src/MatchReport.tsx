@@ -8,6 +8,8 @@ import { ShareReport, type ReportDrawer } from './share/ShareReport'
 import { drawReplayReport, prettyMap, type ReplayCardData } from './share/replayReport'
 import { ReplayCharts } from './ReplayCharts'
 import { GodPortrait, PantheonSeal } from './ui/gods'
+import { MapThumb } from './ui/MapThumb'
+import { godImage, mapImage } from './ui/gameArt'
 import { HabitBars } from './Habits'
 import { CompareWithAccount } from './CompareWithAccount'
 import { HABITS } from './share/profileCard'
@@ -110,6 +112,11 @@ export function MatchReport({ replay, saved }: { replay?: Replay; saved?: Replay
     <div className="report">
       {replay && <SavedReportLink state={save} />}
       <dl className="stats">
+        {mapImage(data.map) && (
+          <div className="stats-map">
+            <MapThumb name={prettyName(data.map.replace(/^rm_/, ''))} map={data.map} />
+          </div>
+        )}
         <div>
           <dt>Mapa</dt>
           <dd className="capitalize">{prettyName(data.map.replace(/^rm_/, '')) || '?'}</dd>
@@ -314,5 +321,6 @@ function ReplayShare({ data: report, summary }: { data: ReplayReportData; summar
     [report, summary],
   )
   const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawReplayReport(ctx, f, data, assets), [data])
-  return <ShareReport draw={draw} fileName={`replay-${prettyMap(report.map)}`} />
+  const art = useMemo(() => [mapImage(data.map), ...data.players.map((p) => (p.god ? godImage(p.god) : null))], [data])
+  return <ShareReport draw={draw} fileName={`replay-${prettyMap(report.map)}`} art={art} />
 }

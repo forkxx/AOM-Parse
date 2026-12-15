@@ -34,6 +34,7 @@ import { useToast } from '../ui/Toast'
 import { MatchSkeletons } from '../ui/Skeleton'
 import { GodPortrait } from '../ui/gods'
 import { MapThumb } from '../ui/MapThumb'
+import { godImage } from '../ui/gameArt'
 
 type ReplayState = { status: 'loading' } | { status: 'done'; replay: Replay } | { status: 'error'; message: string; blocked: boolean }
 
@@ -345,6 +346,7 @@ function PlayerProfile({
     [profile, profileId, name, wins, losses, civNames], // eslint-disable-line react-hooks/exhaustive-deps
   )
   const draw = useMemo(() => (card ? (ctx: CanvasRenderingContext2D, f: Parameters<typeof drawProfileCard>[1], assets: Parameters<typeof drawProfileCard>[3]) => drawProfileCard(ctx, f, card, assets) : null), [card])
+  const profileArt = useMemo(() => (card ? card.gods.map((g) => godImage(g.name)) : []), [card])
   const running = build?.running ?? false
   const canMore = !running && matches.some((m) => !prints[m.id] && m.replays.length > 0)
 
@@ -399,12 +401,16 @@ function PlayerProfile({
             </div>
             <div>
               <dt>Mais jogados</dt>
-              <dd>
+              <dd className="god-list">
                 {[...profile.civs]
                   .sort((a, b) => b[1] - a[1])
                   .slice(0, 3)
-                  .map(([c, n]) => `${godName(c)} (${n})`)
-                  .join(', ')}
+                  .map(([c, n]) => (
+                    <span key={c} className="god-chip">
+                      <GodPortrait god={godName(c)} small />
+                      {godName(c)} ({n})
+                    </span>
+                  ))}
               </dd>
             </div>
           </dl>
@@ -420,7 +426,7 @@ function PlayerProfile({
             <p className="muted">A mesma impressão digital que o Smurf Detector compara, somando os replays do perfil.</p>
             <HabitBars values={HABITS.map((h) => h.get(profile.features))} />
           </div>
-          {draw && !running && <ShareReport draw={draw} fileName={`perfil-${name}`} label="Gerar cartão do perfil (stories, 1:1 e 16:9)" />}
+          {draw && !running && <ShareReport draw={draw} fileName={`perfil-${name}`} label="Gerar cartão do perfil (stories, 1:1 e 16:9)" art={profileArt} />}
         </>
       )}
     </section>
@@ -454,7 +460,7 @@ function MatchCard({
 
   return (
     <article className={`match${result ? ` ${result}` : ''}`}>
-      <MapThumb name={mapLabel(match.map)} />
+      <MapThumb name={mapLabel(match.map)} map={match.map} />
       <div>
         <div className="match-title">
           {mapLabel(match.map)}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { preloadImage } from '../ui/gameArt'
 import { FORMATS, canvasToBlob, loadAssets, renderToCanvas, slug, type Assets, type Ctx, type Format } from './canvas'
 
 export type ReportDrawer = (ctx: Ctx, format: Format, assets: Assets) => void
@@ -19,11 +20,14 @@ export function ShareReport({
   pages,
   fileName,
   label = 'Gerar imagens para compartilhar',
+  art = [],
 }: {
   draw?: ReportDrawer
   pages?: ReportPage[]
   fileName: string
   label?: string
+  /** Imagens do jogo (mapa, deuses) a carregar antes de desenhar; o desenho as pega com loadedImage. */
+  art?: (string | null)[]
 }) {
   const [open, setOpen] = useState(false)
   const list = useMemo<ReportPage[]>(() => pages ?? (draw ? [{ label: '', draw }] : []), [pages, draw])
@@ -32,14 +36,15 @@ export function ShareReport({
       <button className="button secondary share-toggle" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         {open ? 'Fechar imagens' : label}
       </button>
-      {open && <SharePanel pages={list} fileName={fileName} />}
+      {open && <SharePanel pages={list} fileName={fileName} art={art} />}
     </div>
   )
 }
 
 type Rendered = { page: number; format: Format; url: string; blob: Blob; name: string }
 
-function SharePanel({ pages, fileName }: { pages: ReportPage[]; fileName: string }) {
+function SharePanel({ pages, fileName, art }: { pages: ReportPage[]; fileName: string; art: (string | null)[] }) {
+  const artKey = [...new Set(art.filter((u): u is string => !!u))].join('|')
   const [images, setImages] = useState<Rendered[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const pagesRef = useRef(pages)
@@ -52,7 +57,7 @@ function SharePanel({ pages, fileName }: { pages: ReportPage[]; fileName: string
     const urls: string[] = []
     ;(async () => {
       try {
-        const assets = await loadAssets()
+        const [assets] = await Promise.all([loadAssets(), Promise.all(artKey.split('|').filter(Boolean).map(preloadImage))])
         const out: Rendered[] = []
         for (const [i, page] of pagesRef.current.entries()) {
           for (const format of FORMATS) {
@@ -73,7 +78,7 @@ function SharePanel({ pages, fileName }: { pages: ReportPage[]; fileName: string
       alive = false
       urls.forEach((u) => URL.revokeObjectURL(u))
     }
-  }, [pages, base, many])
+  }, [pages, base, many, artKey])
 
   function download(r: Rendered) {
     const a = document.createElement('a')

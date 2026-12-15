@@ -21,6 +21,7 @@ import {
   type ReplayFingerprint,
 } from '@aom-parse/parser'
 import { parseProfileId } from '../profileId'
+import { GodPortrait } from '../ui/gods'
 import { ShareReport, type ReportDrawer, type ReportPage } from '../share/ShareReport'
 import { drawSmurfDetails, drawSmurfSignature, type SmurfPairExtras } from '../share/smurfPairPages'
 import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
@@ -625,10 +626,17 @@ function ProfilesTable({
             </td>
             <td>{p.replays.length}</td>
             <td>
-              {[...p.civs]
-                .sort((a, b) => b[1] - a[1])
-                .map(([id, n]) => `${civName(id)}${n > 1 ? ` ×${n}` : ''}`)
-                .join(', ')}
+              <span className="god-list">
+                {[...p.civs]
+                  .sort((a, b) => b[1] - a[1])
+                  .map(([id, n]) => (
+                    <span key={id} className="god-chip">
+                      <GodPortrait god={civName(id)} small />
+                      {civName(id)}
+                      {n > 1 ? ` ×${n}` : ''}
+                    </span>
+                  ))}
+              </span>
             </td>
             <td>{Math.round(p.features.eapm)}</td>
             <td>{p.features.cgAssignPerMin.toFixed(1).replace('.', ',')}</td>
