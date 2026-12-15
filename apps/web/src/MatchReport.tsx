@@ -8,6 +8,8 @@ import { ShareReport, type ReportDrawer } from './share/ShareReport'
 import { drawReplayReport, prettyMap, type ReplayCardData } from './share/replayReport'
 import { ReplayCharts } from './ReplayCharts'
 import { GodPortrait, PantheonSeal } from './ui/gods'
+import { HabitBars } from './Habits'
+import { HABITS } from './share/profileCard'
 
 /** Cores dos jogadores na ordem do replay (as mesmas do gráfico). */
 export const COLORS = ['#4c8dff', '#ff5a52', '#3fc98a', '#e0b04a', '#b07cff', '#ff8ad8', '#5fd3e6', '#c9c9c9']
@@ -30,6 +32,8 @@ export interface ReplayReportData {
   summary: MatchSummary | null
   summaryError: string | null
   stats: PlayerStats[]
+  /** Hábitos de comando de cada jogador (id do jogador → valores na ordem de HABITS), só deste replay. */
+  habits?: Record<number, (number | null)[]>
 }
 
 export function replayReportData(replay: Replay): ReplayReportData {
@@ -51,6 +55,21 @@ export function replayReportData(replay: Replay): ReplayReportData {
     summary,
     summaryError,
     stats: replayStats(replay),
+    habits: replayHabits(replay),
+  }
+}
+
+/** Hábitos de comando de cada jogador calculados só com este replay (a mesma impressão digital do Smurf Detector). */
+function replayHabits(replay: Replay): Record<number, (number | null)[]> | undefined {
+  try {
+    const out: Record<number, (number | null)[]> = {}
+    for (const f of fingerprintReplay(replay)) {
+      const p = replay.players.find((x) => (f.profileId != null ? x.profileId === f.profileId : x.name === f.name))
+      if (p) out[p.id] = HABITS.map((h) => h.get(f.features))
+    }
+    return out
+  } catch {
+    return undefined
   }
 }
 
@@ -119,6 +138,28 @@ export function MatchReport({ replay, saved }: { replay?: Replay; saved?: Replay
             ))}
           </div>
           <ReplayCharts players={data.players} stats={data.stats} summary={summary} colors={COLORS} hotkeys={hotkeys} />
+          {data.habits && Object.keys(data.habits).length > 0 && (
+            <div className="charts">
+              <section className="chart-card">
+                <h3>Hábitos de comando</h3>
+                <p>A mesma impressão digital que o Smurf Detector compara, calculada só com este replay.</p>
+                {summary.players.map((s, i) => {
+                  const values = data.habits![s.player]
+                  if (!values) return null
+                  const color = COLORS[i % COLORS.length]!
+                  return (
+                    <div key={s.player} className="player-habits">
+                      <h4>
+                        <i className="team-dot" style={{ background: color }} />
+                        {data.players.find((p) => p.id === s.player)?.name ?? `Jogador ${s.player}`}
+                      </h4>
+                      <HabitBars values={values} color={color} />
+                    </div>
+                  )
+                })}
+              </section>
+            </div>
+          )}
           <ReplayShare data={data} summary={summary} />
         </>
       )}
