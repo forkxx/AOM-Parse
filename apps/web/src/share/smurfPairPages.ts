@@ -1,6 +1,7 @@
 // Imagens 2 e 3 do par no Smurf Detector, para postar em sequência depois da imagem 1 (nota e veredito):
 //   2. Impressão digital: medidor, faixas de leitura, observações e o radar lado a lado.
 //   3. Detalhes: teclas de grupo de controle, nota por hábito (medido/inferido) e conexão e configuração.
+//   4. eAPM por deus: barras agrupadas, uma cor por conta, com destaque para os deuses que as duas jogaram.
 // Só desenha o que a página já calculou.
 import { heat } from '../ui/charts'
 import {
@@ -42,6 +43,8 @@ export interface SmurfPairExtras {
   keys: { a: number[] | null; b: number[] | null }
   levels: { label: string; similarity: number | null; level: string }[]
   setup: { label: string; a: string; b: string; match: boolean | null }[]
+  /** eAPM médio por deus (os primeiros da lista da página: deuses em comum e os mais jogados). */
+  godEapm?: { god: string; a: number | null; b: number | null; na: number; nb: number; both: boolean }[]
 }
 
 const LEVEL_COLORS: Record<string, [string, string]> = {
@@ -488,4 +491,77 @@ export function drawSmurfDetails(ctx: Ctx, f: Format, d: SmurfPairData, e: Smurf
     const th = sectionTitle(ctx, 'Nota por hábito', rx, y + 6, 28)
     levelBars(ctx, e, rx, y + 6 + th, colW - 20, rowH, 1, 10)
   }
+}
+
+/** Página 4: eAPM médio de cada conta por deus, em barras agrupadas (mesma escala), com o nº de replays. */
+export function drawSmurfGodEapm(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '4/4') {
+  const area = frame(ctx, f, d, assets, page, 'eAPM POR DEUS')
+  const { x, w, bottom } = area
+  let y = area.y
+  const rows = e.godEapm ?? []
+  if (!rows.length) return
+  const s = f.id === 'square' ? 0.82 : 1
+  const common = rows.filter((r) => r.both).length
+  y += sectionTitle(
+    ctx,
+    'Ações efetivas por minuto com cada deus',
+    x,
+    y,
+    28 * s,
+    common ? `Entre parênteses, quantos replays. ${common} em comum, destacado${common === 1 ? '' : 's'}.` : 'Entre parênteses, quantos replays. Nenhum deus em comum.',
+  )
+  // Legenda: cor de cada conta.
+  font(ctx, BODY, 24 * s, 700)
+  ctx.textBaseline = 'middle'
+  let lx = x
+  for (const [name, color] of [
+    [d.a, COLOR_A],
+    [d.b, COLOR_B],
+  ] as const) {
+    roundRect(ctx, lx, y + 4 * s, 18 * s, 18 * s, 5 * s)
+    ctx.fillStyle = color
+    ctx.fill()
+    ctx.fillStyle = TEXT
+    const label = ellipsis(ctx, name, w / 2 - 40 * s)
+    ctx.fillText(label, lx + 28 * s, y + 13 * s)
+    lx += 28 * s + ctx.measureText(label).width + 40 * s
+  }
+  y += 44 * s
+  const max = Math.max(1, ...rows.flatMap((r) => [r.a ?? 0, r.b ?? 0]))
+  const gap = 12 * s
+  const rowH = Math.min(f.id === 'stories' ? 120 : 92 * s, (bottom - y - gap * (rows.length - 1)) / rows.length)
+  const labelW = Math.min(260 * s, w * 0.3)
+  const valueW = 130 * s
+  const barH = Math.max(8, Math.min(18 * s, rowH * 0.2))
+  for (const r of rows) {
+    if (r.both) glass(ctx, x - 14 * s, y - 4 * s, w + 28 * s, rowH + 8 * s, 14 * s)
+    font(ctx, BODY, Math.min(28 * s, rowH * 0.34), 700)
+    ctx.fillStyle = TEXT
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    const god = r.god.charAt(0).toUpperCase() + r.god.slice(1)
+    ctx.fillText(ellipsis(ctx, god, labelW - 10 * s), x, y + rowH * (r.both ? 0.36 : 0.5))
+    if (r.both) {
+      font(ctx, BODY, Math.min(18 * s, rowH * 0.22), 700)
+      ctx.fillStyle = GOLD
+      ctx.fillText('os dois', x, y + rowH * 0.72)
+    }
+    const bx = x + labelW
+    const bw = w - labelW - valueW
+    const lines: [number | null, number, string][] = [
+      [r.a, r.na, COLOR_A],
+      [r.b, r.nb, COLOR_B],
+    ]
+    lines.forEach(([v, n, color], i) => {
+      const cy = y + rowH * (i === 0 ? 0.32 : 0.68)
+      bar(ctx, bx, cy - barH / 2, bw, barH, v == null ? null : v / max, color)
+      font(ctx, BODY, Math.min(22 * s, rowH * 0.26), v == null ? 500 : 700)
+      ctx.fillStyle = v == null ? MUTED : TEXT
+      ctx.textAlign = 'right'
+      ctx.fillText(v == null ? '—' : `${Math.round(v)} (${n})`, x + w, cy)
+    })
+    ctx.textAlign = 'left'
+    y += rowH + gap
+  }
+  ctx.textBaseline = 'alphabetic'
 }

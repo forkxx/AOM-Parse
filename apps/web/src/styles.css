@@ -573,3 +573,14 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .player-habits h4 { margin: 0 0 0.45rem; font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem; }
 .compare-account form { flex-wrap: wrap; margin-bottom: 0.5rem; }
 .compare-account .card.pair { margin-top: 0.75rem; }
+
+/* eAPM por deus (par do Smurf Detector) */
+.god-eapm-legend { display: flex; gap: 1.2rem; font-size: 0.9rem; margin-bottom: 0.6rem; }
+.god-eapm { display: grid; gap: 0.35rem; }
+.god-eapm-row { display: grid; grid-template-columns: minmax(7rem, 10rem) 1fr; gap: 0.75rem; align-items: center; padding: 0.3rem 0.5rem; border-radius: 6px; }
+.god-eapm-row.both { background: rgba(224, 176, 74, 0.07); }
+.god-eapm-name { display: flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; text-transform: capitalize; }
+.god-eapm-name .badge { text-transform: none; font-size: 0.7rem; }
+.god-eapm-bars { display: grid; gap: 3px; }
+.god-eapm-line { display: grid; grid-template-columns: 1fr 4.5rem; gap: 0.5rem; align-items: center; }
+.god-eapm-line .bar-value { font-size: 0.8rem; }

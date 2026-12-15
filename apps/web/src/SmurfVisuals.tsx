@@ -156,3 +156,103 @@ export function KeysCard({ profiles, replayLabel }: { profiles: ProfileFingerpri
     </div>
   )
 }
+
+export interface GodEapmRow {
+  civId: number
+  god: string
+  /** eAPM médio da conta com este deus (ações somadas ÷ minutos somados), ou null se não jogou. */
+  a: number | null
+  b: number | null
+  na: number
+  nb: number
+  both: boolean
+}
+
+/** eAPM médio de cada conta por deus maior: primeiro os deuses que as duas jogaram, depois os mais jogados. */
+export function godEapmData(a: ProfileFingerprint, b: ProfileFingerprint, civName: (id: number) => string): GodEapmRow[] {
+  // Agrupa pelo nome do deus (dois ids podem ter o mesmo nome conhecido).
+  const sums = (p: ProfileFingerprint) => {
+    const m = new Map<string, { civId: number; actions: number; minutes: number; n: number }>()
+    for (const r of p.replays) {
+      const god = civName(r.civId)
+      const s = m.get(god) ?? { civId: r.civId, actions: 0, minutes: 0, n: 0 }
+      s.actions += r.features.eapm * r.minutes
+      s.minutes += r.minutes
+      s.n++
+      m.set(god, s)
+    }
+    return m
+  }
+  const sa = sums(a)
+  const sb = sums(b)
+  const gods = new Set([...sa.keys(), ...sb.keys()])
+  const avg = (s?: { actions: number; minutes: number }) => (s && s.minutes > 0 ? s.actions / s.minutes : null)
+  return [...gods]
+    .map((god) => {
+      const x = sa.get(god)
+      const y = sb.get(god)
+      return { civId: (x ?? y)!.civId, god, a: avg(x), b: avg(y), na: x?.n ?? 0, nb: y?.n ?? 0, both: !!x && !!y }
+    })
+    .sort((p, q) => Number(q.both) - Number(p.both) || q.na + q.nb - (p.na + p.nb) || p.god.localeCompare(q.god))
+}
+
+const GOD_EAPM_MAX = 10
+
+/** Barras agrupadas por deus: eAPM médio de cada conta, com o nº de replays; destaque para os deuses em comum. */
+export function GodEapmChart({ a, b, civName }: { a: ProfileFingerprint; b: ProfileFingerprint; civName: (id: number) => string }) {
+  const [all, setAll] = useState(false)
+  const rows = godEapmData(a, b, civName)
+  if (!rows.length) return null
+  const shown = all ? rows : rows.slice(0, GOD_EAPM_MAX)
+  const max = Math.max(1, ...rows.flatMap((r) => [r.a ?? 0, r.b ?? 0]))
+  const common = rows.filter((r) => r.both).length
+  const series = [
+    { key: 'a' as const, n: 'na' as const, name: a.name, color: '#e0b04a' },
+    { key: 'b' as const, n: 'nb' as const, name: b.name, color: '#2a9aa5' },
+  ]
+  return (
+    <div className="pair-viz">
+      <h3>eAPM por deus</h3>
+      <p className="muted">
+        Ações efetivas por minuto, na média dos replays com cada deus (entre parênteses, quantos replays).{' '}
+        {common ? `${common} deus${common === 1 ? '' : 'es'} em comum, marcado${common === 1 ? '' : 's'} e no topo.` : 'Nenhum deus em comum.'}
+      </p>
+      <div className="god-eapm-legend">
+        {series.map((s) => (
+          <span key={s.key}>
+            <i className="team-dot" style={{ background: s.color }} />
+            {s.name}
+          </span>
+        ))}
+      </div>
+      <div className="god-eapm">
+        {shown.map((r) => (
+          <div key={r.civId} className={`god-eapm-row${r.both ? ' both' : ''}`}>
+            <span className="god-eapm-name">
+              {r.god}
+              {r.both && <span className="badge">os dois</span>}
+            </span>
+            <span className="god-eapm-bars">
+              {series.map((s) => {
+                const v = r[s.key]
+                return (
+                  <span key={s.key} className="god-eapm-line" title={`${s.name} com ${r.god}: ${v == null ? 'não jogou' : `${Math.round(v)} eAPM em ${r[s.n]} replay${r[s.n] === 1 ? '' : 's'}`}`}>
+                    <span className="bar">
+                      {v != null && <span className="fill" style={{ width: `${(v / max) * 100}%`, '--c': s.color } as CSSProperties} />}
+                    </span>
+                    <span className="bar-value">{v == null ? '—' : `${Math.round(v)} (${r[s.n]})`}</span>
+                  </span>
+                )
+              })}
+            </span>
+          </div>
+        ))}
+      </div>
+      {rows.length > GOD_EAPM_MAX && (
+        <button type="button" className="linklike" onClick={() => setAll((v) => !v)}>
+          {all ? `Mostrar só os ${GOD_EAPM_MAX} primeiros` : `Mostrar todos (${rows.length})`}
+        </button>
+      )}
+    </div>
+  )
+}

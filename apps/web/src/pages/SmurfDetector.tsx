@@ -22,7 +22,7 @@ import {
 import { parseProfileId } from '../profileId'
 import { GodPortrait } from '../ui/gods'
 import { ShareReport, type ReportDrawer, type ReportPage } from '../share/ShareReport'
-import { drawSmurfDetails, drawSmurfSignature, type SmurfPairExtras } from '../share/smurfPairPages'
+import { drawSmurfDetails, drawSmurfGodEapm, drawSmurfSignature, type SmurfPairExtras } from '../share/smurfPairPages'
 import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
 import {
   BlockedError,
@@ -39,7 +39,7 @@ import {
   type RegionInfo,
   type StoredFingerprint,
 } from '../aomstats'
-import { PairGauge, PairKeys, PairRadar, radarData } from '../SmurfVisuals'
+import { GodEapmChart, PairGauge, PairKeys, PairRadar, godEapmData, radarData } from '../SmurfVisuals'
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
@@ -946,6 +946,7 @@ export function PairDetail({
       </ul>
       <PairRadar a={a} b={b} profiles={profiles} />
       <PairKeys a={a} b={b} />
+      <GodEapmChart a={a} b={b} civName={civName} />
 
       {groups.map((g) => (
         <details key={g.id} className="group">
@@ -999,6 +1000,7 @@ export function PairDetail({
         groups={groups}
         profiles={profiles}
         countries={countries}
+        civName={civName}
         behaviorOnly={behaviorOnly}
       />
     </section>
@@ -1019,10 +1021,12 @@ function PairShare({
   groups,
   profiles,
   countries,
+  civName,
   behaviorOnly = false,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
+  civName: (id: number) => string
   score: number
   title: string
   strength: string
@@ -1037,7 +1041,8 @@ function PairShare({
   const ca = countries[a.key]
   const cb = countries[b.key]
   if (!behaviorOnly && (ca || cb)) setup.unshift({ label: 'País do perfil', a: ca ?? '—', b: cb ?? '—', match: ca && cb ? ca === cb : null })
-  const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, title, notes, groups.map((g) => [g.label, g.similarity, g.level]), radar, setup])
+  const godEapm = godEapmData(a, b, civName).slice(0, 8)
+  const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, title, notes, groups.map((g) => [g.label, g.similarity, g.level]), radar, setup, godEapm])
   const pages = useMemo<ReportPage[]>(
     () => {
       const data: SmurfPairData = {
@@ -1058,14 +1063,18 @@ function PairShare({
         keys: { a: a.features.cgAssignKeys, b: b.features.cgAssignKeys },
         levels: groups.map((g) => ({ label: g.label, similarity: g.similarity, level: LEVEL_LABEL[g.level] })),
         setup,
+        godEapm,
       }
-      const draw1: ReportDrawer = (ctx, f, assets) => drawSmurfPair(ctx, f, data, assets, '1/3')
-      const draw2: ReportDrawer = (ctx, f, assets) => drawSmurfSignature(ctx, f, data, extras, assets, '2/3')
-      const draw3: ReportDrawer = (ctx, f, assets) => drawSmurfDetails(ctx, f, data, extras, assets, '3/3')
+      const n = godEapm.length ? 4 : 3
+      const draw1: ReportDrawer = (ctx, f, assets) => drawSmurfPair(ctx, f, data, assets, `1/${n}`)
+      const draw2: ReportDrawer = (ctx, f, assets) => drawSmurfSignature(ctx, f, data, extras, assets, `2/${n}`)
+      const draw3: ReportDrawer = (ctx, f, assets) => drawSmurfDetails(ctx, f, data, extras, assets, `3/${n}`)
+      const draw4: ReportDrawer = (ctx, f, assets) => drawSmurfGodEapm(ctx, f, data, extras, assets, `4/${n}`)
       return [
         { label: 'nota e veredito', draw: draw1 },
         { label: 'impressão digital lado a lado', draw: draw2 },
         { label: behaviorOnly ? 'teclas e hábitos' : 'teclas, hábitos e conexão', draw: draw3 },
+        ...(godEapm.length ? [{ label: 'eAPM por deus', draw: draw4 }] : []),
       ]
     },
     [key, behaviorOnly],
