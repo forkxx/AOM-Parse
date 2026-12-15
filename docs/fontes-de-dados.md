@@ -61,6 +61,8 @@ O **aom.gg** usa essa mesma API no botão "Download replay" (`/replays/{matchId}
 
 O coletor ([historico.md](historico.md)) usa essa API como fonte preferida. O Smurf Detector também: as partidas da conta sem replay no aomstats são procuradas lá pelo nosso Worker (`/history/we/replays?ids=` e `/history/we/replay/{id}`), porque os arquivos ficam num Azure Blob sem CORS.
 
+A página Perfil também junta as duas fontes: além das partidas do aomstats, pede ao Worker `/history/we/matches/{perfil}`, que chama `getRecentMatchHistory?title=athens&profile_ids=[perfil]` (a lista de partidas recentes que o aom.gg mostra) e devolve uma linha por jogador no formato das linhas do aomstats (`source: 'worldsedge'`, com `civ_id` no lugar do nome do deus). Quando a mesma partida está nas duas, valem os dados do aomstats. As partidas sem replay no aomstats são procuradas em `/history/we/replays`, e a página lê os replays mais recentes (banco, aomstats ou World's Edge) para montar o perfil do jogador: heatmap de hotkeys, hábitos de comando e o cartão em PNG.
+
 O aom.gg e o aomstats usam o mesmo id de perfil (o da Relic/World's Edge). Por isso o Smurf Detector, o Perfil e a busca no banco aceitam links de perfil dos dois sites (`apps/web/src/profileId.ts`) e tratam como a mesma conta. Links de partida ou de download de replay do aom.gg têm o id da partida e são recusados.
 
 Outras observações:

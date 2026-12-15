@@ -13,6 +13,8 @@
 // direto: os arquivos ficam num Azure Blob sem CORS.
 //   GET  /history/we/replays?ids=1,2,3          quais dessas partidas (até 10) têm replay lá: { available: { "<id>": bytes } }
 //   GET  /history/we/replay/{matchId}           o arquivo do replay (o maior enviado pelos jogadores)
+//   GET  /history/we/matches/{profileId}        partidas recentes da conta (getRecentMatchHistory, a lista do aom.gg),
+//                                               uma linha por jogador no formato das linhas do aomstats
 //   GET  /history/hotkeys               padrão de hotkeys de cada conta comparável (calculado uma vez por dia)
 //   GET  /history/similar/{id}          as contas mais parecidas (calculadas uma vez por dia; docs/analise-pelo-banco.md)
 //   POST /history/upload                impressões digitais de um replay enviado no site (o arquivo não vem)
@@ -45,17 +47,7 @@ const WE_BLOB = /^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\//
 
 /** Para cada partida com replay na World's Edge, o maior arquivo enviado: Map<matchId, { url, size }>. */
 async function weReplayFiles(ids) {
-  let res
-  // 429/5xx: a API às vezes recusa pedidos em sequência; tenta de novo até 2 vezes.
-  for (let attempt = 0; ; attempt++) {
-    res = await fetch(`${WE_API}/getReplayFiles?title=athens&matchIDs=${encodeURIComponent(`[${ids.join(',')}]`)}`, {
-      headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' },
-    })
-    if (res.ok || attempt >= 2 || (res.status !== 429 && res.status < 500)) break
-    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
-  }
-  if (!res.ok) throw new Error(`World's Edge respondeu ${res.status}`)
-  const data = await res.json()
+  const data = await weFetch(`getReplayFiles?title=athens&matchIDs=${encodeURIComponent(`[${ids.join(',')}]`)}`)
   const out = new Map()
   for (const f of data.replayFiles || []) {
     if (typeof f.matchhistory_id !== 'number' || typeof f.url !== 'string' || !WE_BLOB.test(f.url) || !(f.size > 0)) continue
@@ -63,6 +55,57 @@ async function weReplayFiles(ids) {
     if (!cur || f.size > cur.size) out.set(f.matchhistory_id, { url: f.url, size: f.size })
   }
   return out
+}
+
+/** Chamada à World's Edge com nova tentativa em 429/5xx (a API às vezes recusa pedidos em sequência). */
+async function weFetch(path) {
+  let res
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${WE_API}/${path}`, { headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' } })
+    if (res.ok || attempt >= 2 || (res.status !== 429 && res.status < 500)) break
+    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
+  }
+  if (!res.ok) throw new Error(`World's Edge respondeu ${res.status}`)
+  return res.json()
+}
+
+/**
+ * Partidas recentes da conta na World's Edge (as mesmas que o aom.gg lista), uma linha por jogador com os campos das
+ * linhas do aomstats (match_id, profile_id, startgametime, mapname, duration, team, win, name) mais civ_id e
+ * source = 'worldsedge'. O site junta com as do aomstats e mostra as que o aomstats não tem.
+ */
+async function weMatchRows(profileId) {
+  const data = await weFetch(`getRecentMatchHistory?title=athens&profile_ids=${encodeURIComponent(`[${profileId}]`)}`)
+  // code 0 = ok; outros (ex.: conta desconhecida) = nenhuma partida.
+  if (data.result && data.result.code) return []
+  const people = new Map()
+  for (const p of data.profiles || []) if (typeof p.profile_id === 'number') people.set(p.profile_id, p)
+  const rows = []
+  for (const m of data.matchHistoryStats || []) {
+    if (typeof m.id !== 'number') continue
+    const start = Number(m.startgametime) || 0
+    const end = Number(m.completiontime) || 0
+    for (const r of m.matchhistoryreportresults || []) {
+      if (typeof r.profile_id !== 'number') continue
+      const p = people.get(r.profile_id)
+      rows.push({
+        match_id: m.id,
+        profile_id: r.profile_id,
+        startgametime: start,
+        mapname: typeof m.mapname === 'string' ? m.mapname : '',
+        duration: end > start ? end - start : undefined,
+        description: typeof m.description === 'string' ? m.description : '',
+        team: typeof r.teamid === 'number' ? r.teamid : undefined,
+        civ_id: typeof r.civilization_id === 'number' ? r.civilization_id : typeof r.race_id === 'number' ? r.race_id : undefined,
+        win: r.resulttype === 1 ? true : r.resulttype === 0 ? false : undefined,
+        name: p && typeof p.alias === 'string' && p.alias ? p.alias : String(r.profile_id),
+        country: p && typeof p.country === 'string' ? p.country : undefined,
+        matchtype_id: typeof m.matchtype_id === 'number' ? m.matchtype_id : undefined,
+        source: 'worldsedge',
+      })
+    }
+  }
+  return rows
 }
 
 const json = (body, status = 200, cache = 0) =>
@@ -188,6 +231,14 @@ async function history(request, url, env) {
     const available = {}
     for (const [id, f] of files) available[id] = f.size
     return json({ available }, 200, 300)
+  }
+  const weMatches = url.pathname.match(/^\/history\/we\/matches\/(\d{1,12})$/)
+  if (weMatches && request.method === 'GET') {
+    try {
+      return json({ rows: await weMatchRows(Number(weMatches[1])) }, 200, 120)
+    } catch (err) {
+      return json({ error: err instanceof Error ? err.message : String(err) }, 502)
+    }
   }
   const weReplay = url.pathname.match(/^\/history\/we\/replay\/(\d{1,12})$/)
   if (weReplay && request.method === 'GET') {

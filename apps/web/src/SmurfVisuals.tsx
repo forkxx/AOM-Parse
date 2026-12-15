@@ -96,28 +96,35 @@ export function PairRadar({ a, b, profiles }: { a: ProfileFingerprint; b: Profil
 }
 
 export function PairKeys({ a, b }: { a: ProfileFingerprint; b: ProfileFingerprint }) {
+  return <KeysCard profiles={[a, b]} />
+}
+
+/**
+ * Teclas de grupo de controle de uma ou mais contas: a soma dos replays de cada uma, ou cada replay (mesma escala de
+ * cor para todas). Usado no par do Smurf Detector e no perfil do jogador.
+ */
+export function KeysCard({ profiles, replayLabel }: { profiles: ProfileFingerprint[]; replayLabel?: (r: ProfileFingerprint['replays'][number], i: number) => string }) {
   const [perReplay, setPerReplay] = useState(false)
-  const ka = a.features.cgAssignKeys
-  const kb = b.features.cgAssignKeys
-  if (!ka && !kb) return null
-  const max = Math.max(0.01, ...(ka ?? []), ...(kb ?? []))
-  // Cor por replay na mesma escala para as duas contas.
-  const replayMax = Math.max(0.01, ...[a, b].flatMap((p) => p.replays.flatMap((r) => r.features.cgAssignKeys ?? [])))
+  if (!profiles.some((p) => p.features.cgAssignKeys)) return null
+  const one = profiles.length === 1
+  const max = Math.max(0.01, ...profiles.flatMap((p) => p.features.cgAssignKeys ?? []))
+  const replayMax = Math.max(0.01, ...profiles.flatMap((p) => p.replays.flatMap((r) => r.features.cgAssignKeys ?? [])))
+  const label = replayLabel ?? ((r, i) => `${i + 1}. ${prettyMap(r.map)} · ${Math.round(r.minutes)} min`)
   return (
     <div className="pair-viz">
       <h3>Teclas de grupo de controle</h3>
       <p className="muted">
         {perReplay
-          ? 'Parte dos Ctrl+N feita em cada tecla, em cada replay analisado de cada conta.'
-          : 'Parte dos Ctrl+N feita em cada tecla, somando os replays de cada conta.'}{' '}
+          ? `Parte dos Ctrl+N feita em cada tecla, em cada replay analisado${one ? '' : ' de cada conta'}.`
+          : `Parte dos Ctrl+N feita em cada tecla, somando os replays${one ? ` analisados (${profiles[0]!.replays.length})` : ' de cada conta'}.`}{' '}
         <button className="linklike" onClick={() => setPerReplay((v) => !v)}>
-          {perReplay ? 'Ver a soma' : `Ver em cada replay (${a.replays.length} + ${b.replays.length})`}
+          {perReplay ? 'Ver a soma' : `Ver em cada replay (${profiles.map((p) => p.replays.length).join(' + ')})`}
         </button>
       </p>
-      <div className="keyboards">
-        {[a, b].map((p) => (
+      <div className={one ? 'keyboards one' : 'keyboards'}>
+        {profiles.map((p) => (
           <div key={p.key} className="keyboard">
-            <h4>{p.name}</h4>
+            {!one && <h4>{p.name}</h4>}
             {!perReplay ? (
               p.features.cgAssignKeys ? (
                 <KeyHeat values={p.features.cgAssignKeys} max={max} format={pct} />
@@ -128,9 +135,7 @@ export function PairKeys({ a, b }: { a: ProfileFingerprint; b: ProfileFingerprin
               <ol className="replay-keys">
                 {p.replays.map((r, i) => (
                   <li key={i}>
-                    <span className="muted small">
-                      {i + 1}. {prettyMap(r.map)} · {Math.round(r.minutes)} min
-                    </span>
+                    <span className="muted small">{label(r, i)}</span>
                     {r.features.cgAssignKeys ? (
                       <KeyHeat values={r.features.cgAssignKeys} max={replayMax} format={pct} />
                     ) : (
