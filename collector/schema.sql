@@ -142,3 +142,12 @@ CREATE TABLE IF NOT EXISTS match_parser (
   note TEXT,
   note_version INTEGER
 );
+
+-- Padrão de hotkeys (grupos de controle) de cada conta com partidas suficientes, refeito pelo cálculo diário. O site
+-- baixa esta lista para achar as contas com o padrão mais parecido com o de um jogador (relatório de replay).
+CREATE TABLE IF NOT EXISTS hotkeys (
+  profile_id INTEGER PRIMARY KEY,
+  name TEXT,
+  replays INTEGER NOT NULL,
+  data TEXT NOT NULL
+);

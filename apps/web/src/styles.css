@@ -541,3 +541,10 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .region-line { font-size: 0.9rem; }
 .region-ok { color: var(--win); }
 .region-bad { color: var(--error); font-weight: 600; }
+.hotkey-search { margin-top: 0.5rem; font-weight: 600; font-size: 0.85rem; }
+.hotkey-matches { margin-top: 0.5rem; font-size: 0.85rem; }
+.hotkey-matches p { margin: 0.25rem 0; }
+.hotkey-matches ol { margin: 0.25rem 0; padding-left: 1.4rem; }
+.hotkey-matches li { margin: 0.15rem 0; }
+.hotkey-matches .compare { margin-left: 0.35rem; }
+.hotkey-matches .small { font-size: 0.78rem; }

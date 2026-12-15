@@ -1,4 +1,4 @@
-import { prettyName, summarizeReplay, type MatchSummary, type PlayerSummary, type Replay, type ReplayPlayer } from '@aom-parse/parser'
+import { fingerprintReplay, hotkeyFeatures, prettyName, summarizeReplay, type HotkeyFeatures, type MatchSummary, type PlayerSummary, type Replay, type ReplayPlayer } from '@aom-parse/parser'
 import { useCallback, useMemo } from 'react'
 import { replayStats, type PlayerStats } from './replayStats'
 import { useSaveReport } from './reports'
@@ -71,6 +71,20 @@ export function MatchReport({ replay, saved }: { replay?: Replay; saved?: Replay
   const data = useMemo(() => saved ?? replayReportData(replay!), [replay, saved])
   const { summary, summaryError: failure } = data
   const save = useSaveReport(replay ? data : null, replayReportTitle)
+  // Com o replay em mãos, a busca por padrão de hotkeys usa a impressão digital completa de cada jogador.
+  const hotkeys = useMemo(() => {
+    if (!replay) return undefined
+    try {
+      const out: Record<number, HotkeyFeatures> = {}
+      for (const f of fingerprintReplay(replay)) {
+        const p = replay.players.find((x) => (f.profileId != null ? x.profileId === f.profileId : x.name === f.name))
+        if (p) out[p.id] = hotkeyFeatures(f.features)
+      }
+      return out
+    } catch {
+      return undefined
+    }
+  }, [replay])
 
   return (
     <div className="report">
@@ -104,7 +118,7 @@ export function MatchReport({ replay, saved }: { replay?: Replay; saved?: Replay
               <PlayerCard key={s.player} players={data.players} summary={summary!} s={s} color={COLORS[i % COLORS.length]!} />
             ))}
           </div>
-          <ReplayCharts players={data.players} stats={data.stats} summary={summary} colors={COLORS} />
+          <ReplayCharts players={data.players} stats={data.stats} summary={summary} colors={COLORS} hotkeys={hotkeys} />
           <ReplayShare data={data} summary={summary} />
         </>
       )}

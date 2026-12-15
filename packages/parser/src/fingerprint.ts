@@ -919,3 +919,56 @@ export function selfSimilarity(p: ProfileFingerprint, civName?: CivNamer): numbe
     for (let j = i + 1; j < singles.length; j++) scores.push(compareProfiles(singles[i]!, singles[j]!, civName).score)
   return mean(scores)
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Padrão de hotkeys (busca "os mais parecidos no banco")
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Só os campos de grupos de controle, o que o banco guarda para a busca por padrão de hotkeys. */
+export type HotkeyFeatures = Partial<
+  Pick<Features, 'cgAssignKeys' | 'cgRoleKeys' | 'cgOpeningKeys' | 'cgAssignPerMin' | 'cgUseKeys' | 'cgCommandFrac'>
+>
+
+export function hotkeyFeatures(f: Features): HotkeyFeatures {
+  return {
+    cgAssignKeys: f.cgAssignKeys,
+    cgRoleKeys: f.cgRoleKeys,
+    cgOpeningKeys: f.cgOpeningKeys,
+    cgAssignPerMin: f.cgAssignPerMin,
+    cgUseKeys: f.cgUseKeys,
+    cgCommandFrac: f.cgCommandFrac,
+  }
+}
+
+/**
+ * Parecença do padrão de hotkeys (0..1): as mesmas medidas e pesos dos grupos "Grupos de controle" (peso 3) e "Uso dos
+ * grupos" (peso 2) da comparação completa. Diferente dela, uma medida que falta em qualquer um dos lados é só pulada,
+ * para dar para buscar com o que um relatório salvo tem (às vezes só as teclas do Ctrl+N de uma partida). null quando
+ * algum lado não usa grupos de controle.
+ */
+export function hotkeySimilarity(a: HotkeyFeatures, b: HotkeyFeatures): number | null {
+  if (!a.cgAssignKeys || !b.cgAssignKeys) return null
+  const parts: [number, number | null][] = []
+  const cos = (x?: number[] | null, y?: number[] | null) => (x && y ? cosineSimilarity(x, y) : null)
+  const sc = (x: number | null | undefined, y: number | null | undefined, scale: number, t = (v: number) => v) =>
+    x == null || y == null ? null : scalarSimilarity(t(x), t(y), scale)
+  // Grupos de controle (peso 3 dividido entre as medidas, como em GROUP_SPECS).
+  const groups: [number, number | null][] = [
+    [1, cos(a.cgAssignKeys, b.cgAssignKeys)],
+    [1, cos(a.cgRoleKeys, b.cgRoleKeys)],
+    [0.5, cos(a.cgOpeningKeys, b.cgOpeningKeys)],
+    [1, sc(a.cgAssignPerMin, b.cgAssignPerMin, 0.5, log1p)],
+  ]
+  const use: [number, number | null][] = [
+    [1, cos(a.cgUseKeys, b.cgUseKeys)],
+    [1, sc(a.cgCommandFrac, b.cgCommandFrac, 0.15)],
+  ]
+  const avg = (xs: [number, number | null][]) => {
+    let w = 0
+    let s = 0
+    for (const [wi, v] of xs) if (v != null) ((w += wi), (s += wi * v))
+    return w ? s / w : null
+  }
+  parts.push([3, avg(groups)], [2, avg(use)])
+  return avg(parts)
+}

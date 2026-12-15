@@ -9,6 +9,7 @@
 //   GET  /history/stats                 tamanho do banco
 //   GET  /history/collector             situação das coletas (aba "Coletas" do site)
 //   GET  /history/search?q=             contas do banco por nome ou id
+//   GET  /history/hotkeys               padrão de hotkeys de cada conta comparável (calculado uma vez por dia)
 //   GET  /history/similar/{id}          as contas mais parecidas (calculadas uma vez por dia; docs/analise-pelo-banco.md)
 //   POST /history/upload                impressões digitais de um replay enviado no site (o arquivo não vem)
 //   POST /history/track/{id}            pede ao coletor para acompanhar a conta (o Smurf Detector chama ao analisar)
@@ -149,6 +150,15 @@ async function history(request, url, env) {
       ).results
     }
     return json({ results, computedAt: computed ? Number(computed.value) : null }, 200, 60)
+  }
+  if (url.pathname === '/history/hotkeys' && request.method === 'GET') {
+    // Padrão de hotkeys de todas as contas comparáveis (o site calcula as mais parecidas com um jogador).
+    const [{ results }, computed] = await Promise.all([
+      env.DB.prepare('SELECT profile_id, name, replays, data FROM hotkeys').all(),
+      env.DB.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").first(),
+    ])
+    const accounts = results.map((r) => [r.profile_id, r.name, r.replays, JSON.parse(r.data)])
+    return json({ accounts, computedAt: computed ? Number(computed.value) : null }, 200, 600)
   }
   const similar = url.pathname.match(/^\/history\/similar\/(\d{1,12})$/)
   if (similar && request.method === 'GET') {

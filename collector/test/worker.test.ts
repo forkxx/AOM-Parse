@@ -146,6 +146,13 @@ describe('Worker /history', () => {
     expect(sim.similar[0]).toMatchObject({ other_id: prints[1]!.data.profileId, together: 1 })
     expect(sim.region).toBeNull()
 
+    // Padrão de hotkeys: só quem usa grupos de controle entra na lista.
+    const hk = await (await worker.fetch(new Request('https://x/history/hotkeys'), env)).json()
+    expect(hk.computedAt).toBe(77)
+    const usesGroups = prints.filter((p) => p.data.features.cgAssignKeys).map((p) => p.data.profileId)
+    expect(hk.accounts.map((a: unknown[]) => a[0]).sort()).toEqual(usesGroups.sort())
+    for (const a of hk.accounts) expect(a[3].cgAssignKeys).toHaveLength(10)
+
     const { computeRegions, regionsSql } = await import('../src/similarity.js')
     const countries = new Map([[prints[1]!.data.profileId!, 'de']])
     const regions = computeRegions(rows.map((r) => ({ ...r, data: { ...r.data, setup: { ...r.data.setup!, server: 'brazilsouth' } } })), countries)
