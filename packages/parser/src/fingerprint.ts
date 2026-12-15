@@ -828,10 +828,19 @@ const CIV_WEIGHT = 1
 
 export type CivNamer = (civId: number) => string
 
+export interface CompareOptions {
+  /**
+   * Só padrões de comportamento (grupos de controle, comandos, ritmo, filas, cliques, abertura): sem os deuses escolhidos.
+   * Usado para comparar o jogador de um replay com uma conta, onde o deus daquela partida não diz nada.
+   */
+  behaviorOnly?: boolean
+}
+
 export function compareProfiles(
   a: ProfileFingerprint,
   b: ProfileFingerprint,
   civName: CivNamer = (id) => `#${id}`,
+  opts: CompareOptions = {},
 ): Comparison {
   // Nenhum dos dois usa Ctrl+N: "0 por minuto" dos dois lados dava 100% nos grupos de controle, o sinal de maior peso.
   // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
@@ -858,6 +867,11 @@ export function compareProfiles(
     }
   })
 
+  if (!opts.behaviorOnly) groups.push(civGroup(a, b, civName))
+  return { score: weightedScore(groups), groups }
+}
+
+function civGroup(a: ProfileFingerprint, b: ProfileFingerprint, civName: CivNamer): GroupResult {
   const civDist = (p: ProfileFingerprint) => {
     const ids = [...new Set([...a.civs.keys(), ...b.civs.keys()])]
     return { ids, dist: normalize(ids.map((id) => p.civs.get(id) ?? 0)) ?? [] }
@@ -865,7 +879,7 @@ export function compareProfiles(
   const ca = civDist(a)
   const cb = civDist(b)
   const civLabels = ca.ids.map(civName)
-  groups.push({
+  return {
     id: 'deuses',
     label: 'Deuses escolhidos',
     level: 'cabeçalho',
@@ -875,8 +889,10 @@ export function compareProfiles(
     components: [
       { label: 'Deuses', weight: 1, a: topKeys(ca.dist, civLabels), b: topKeys(cb.dist, civLabels), similarity: distSimilarity(ca.dist, cb.dist) },
     ],
-  })
+  }
+}
 
+function weightedScore(groups: GroupResult[]): number {
   let wsum = 0
   let total = 0
   for (const g of groups) {
@@ -889,7 +905,7 @@ export function compareProfiles(
     wsum += g.weight
     total += g.weight * sim
   }
-  return { score: wsum ? total / wsum : 0, groups }
+  return wsum ? total / wsum : 0
 }
 
 export interface Ranking {
@@ -903,20 +919,20 @@ export interface Ranking {
 }
 
 /** Compara um perfil com todos os outros e com ele mesmo (replay a replay). */
-export function rankAgainst(target: ProfileFingerprint, others: ProfileFingerprint[], civName?: CivNamer): Ranking {
+export function rankAgainst(target: ProfileFingerprint, others: ProfileFingerprint[], civName?: CivNamer, opts?: CompareOptions): Ranking {
   const ranked = others
     .filter((o) => o.key !== target.key)
-    .map((profile) => ({ profile, score: compareProfiles(target, profile, civName).score }))
+    .map((profile) => ({ profile, score: compareProfiles(target, profile, civName, opts).score }))
     .sort((x, y) => y.score - x.score)
-  return { ranked, selfScore: selfSimilarity(target, civName) }
+  return { ranked, selfScore: selfSimilarity(target, civName, opts) }
 }
 
-export function selfSimilarity(p: ProfileFingerprint, civName?: CivNamer): number | null {
+export function selfSimilarity(p: ProfileFingerprint, civName?: CivNamer, opts?: CompareOptions): number | null {
   if (p.replays.length < 2) return null
   const singles = p.replays.map((r, i) => aggregateFingerprints(`${p.key}#${i}`, [r]))
   const scores: number[] = []
   for (let i = 0; i < singles.length; i++)
-    for (let j = i + 1; j < singles.length; j++) scores.push(compareProfiles(singles[i]!, singles[j]!, civName).score)
+    for (let j = i + 1; j < singles.length; j++) scores.push(compareProfiles(singles[i]!, singles[j]!, civName, opts).score)
   return mean(scores)
 }
 

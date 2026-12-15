@@ -1,0 +1,107 @@
+import { useMemo, useState } from 'react'
+import { KNOWN_CIVS, aggregateFingerprints, fingerprintReplay, type ProfileFingerprint, type Replay, type ReplayFingerprint } from '@aom-parse/parser'
+import { parseProfileId } from './profileId'
+import { loadAccountPrints } from './accountPrints'
+import { PairDetail } from './pages/SmurfDetector'
+
+type Result = { a: ProfileFingerprint; b: ProfileFingerprint; gods: Record<number, string>; info: string }
+
+/** Mesmo replay (o próprio jogo que está aberto): não pode contar como prova de que é a mesma pessoa. */
+const sameGame = (x: ReplayFingerprint, y: ReplayFingerprint) => x.map === y.map && x.commandCount === y.commandCount && Math.abs(x.minutes - y.minutes) < 0.05
+
+/**
+ * Compara um jogador do replay aberto com uma conta (link do aomstats ou do aom.gg), só pelos padrões de comportamento:
+ * o relatório do par do Smurf Detector, sem deuses, conexão nem região.
+ */
+export function CompareWithAccount({ replay }: { replay: Replay }) {
+  const prints = useMemo(() => {
+    try {
+      return fingerprintReplay(replay)
+    } catch {
+      return []
+    }
+  }, [replay])
+  const [player, setPlayer] = useState(0)
+  const [input, setInput] = useState('')
+  const [count, setCount] = useState(8)
+  const [busy, setBusy] = useState(false)
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null)
+  const [result, setResult] = useState<Result | null>(null)
+  const id = parseProfileId(input)
+  if (!prints.length) return null
+  const mine = prints[Math.min(player, prints.length - 1)]!
+
+  async function run() {
+    if (!id) return
+    setBusy(true)
+    setResult(null)
+    try {
+      const acc = await loadAccountPrints(id, count, { skip: (f) => sameGame(f, mine), onProgress: (text) => setStatus({ text }) })
+      if (!acc.prints.length) {
+        setStatus({ text: `Nenhum replay da conta ${id} pôde ser lido (aomstats, World's Edge e banco).`, error: true })
+        return
+      }
+      const a = aggregateFingerprints(`replay:${mine.profileId ?? mine.name}`, [mine])
+      a.name = `${mine.name} (neste replay)`
+      const b = aggregateFingerprints(`conta:${id}`, acc.prints)
+      b.name = `${acc.name ?? 'Conta'} (perfil ${id})`
+      const parts = [acc.fromDb ? `${acc.fromDb} do banco` : '', acc.fromWe ? `${acc.fromWe} da World's Edge (aom.gg)` : '', acc.failed ? `${acc.failed} não abriram` : '']
+      setResult({ a, b, gods: acc.gods, info: `${acc.prints.length} replays da conta${parts.some(Boolean) ? ` (${parts.filter(Boolean).join(', ')})` : ''}.` })
+      setStatus(null)
+    } catch (err) {
+      setStatus({ text: err instanceof Error ? err.message : String(err), error: true })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const civName = (civ: number) => result?.gods[civ] ?? KNOWN_CIVS[civ] ?? `deus #${civ}`
+  return (
+    <div className="charts">
+      <section className="chart-card compare-account">
+        <h3>Comparar com uma conta</h3>
+        <p>
+          Cole o link de um perfil do aomstats.io ou do aom.gg para ver a chance de um jogador deste replay ser aquela conta, só pelos
+          padrões de comportamento: teclas de grupo de controle, mix de comandos, ritmo (APM), Shift, cliques e abertura.
+        </p>
+        <form
+          className="row"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void run()
+          }}
+        >
+          <select value={player} onChange={(e) => setPlayer(Number(e.target.value))} disabled={busy} aria-label="Jogador do replay">
+            {prints.map((p, i) => (
+              <option key={i} value={i}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <input className="text" placeholder="Link do aomstats.io ou do aom.gg, ou o número do perfil" value={input} onChange={(e) => setInput(e.target.value)} />
+          <label className="muted small">
+            Replays da conta{' '}
+            <select value={count} onChange={(e) => setCount(Number(e.target.value))} disabled={busy}>
+              {[5, 8, 12, 20].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button className={`button${busy ? ' loading' : ''}`} type="submit" disabled={!id || busy}>
+            {busy ? 'Comparando…' : 'Comparar'}
+          </button>
+        </form>
+        {input && !id && <p className="muted">Não reconheci um id de perfil nesse texto.</p>}
+        {status && <p className={status.error ? 'error' : 'muted'}>{status.text}</p>}
+        {result && (
+          <>
+            <p className="muted">{result.info}</p>
+            <PairDetail a={result.a} b={result.b} profiles={[result.a, result.b]} civName={civName} histories={{}} countries={{}} regions={{}} behaviorOnly />
+          </>
+        )}
+      </section>
+    </div>
+  )
+}
