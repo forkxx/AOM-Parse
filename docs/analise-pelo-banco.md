@@ -84,6 +84,6 @@ padrões mais parecidos" lista as contas do banco com o padrão de grupos de con
   usa Ctrl+N. O site baixa a lista uma vez (`GET /history/hotkeys`, cache de 10 min) e compara no navegador.
 - A nota é `hotkeySimilarity` (parser): as medidas dos grupos "Grupos de controle" (peso 3) e "Uso dos grupos" (peso 2)
   do Smurf Detector; medidas que faltam de um lado são puladas.
-- Se o jogador já está no banco, a busca usa o padrão dele em todas as partidas guardadas; senão, o desta partida
-  (com o replay aberto, a impressão digital completa; num relatório salvo, só as teclas do Ctrl+N e a frequência).
+- A busca usa sempre o padrão desta partida, não o da conta no banco (com o replay aberto, a impressão digital
+  completa; num relatório salvo, só as teclas do Ctrl+N e a frequência). A própria conta fica de fora.
 - "comparar" abre o Smurf Detector já com as duas contas (`#/smurf-detector?contas=a,b`).
