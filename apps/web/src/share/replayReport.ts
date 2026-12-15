@@ -8,6 +8,7 @@ import {
   SOFT,
   TEAM_COLORS,
   TEXT,
+  circleImage,
   drawFooter,
   drawHeader,
   ellipsis,
@@ -16,12 +17,14 @@ import {
   glass,
   mentionPill,
   paintBackground,
+  roundedImage,
   shadowText,
   sparkline,
   type Assets,
   type Ctx,
   type Format,
 } from './canvas'
+import { godImage, loadedImage, mapImage } from '../ui/gameArt'
 
 export interface ReplayCardPlayer {
   name: string
@@ -81,16 +84,25 @@ function subtitle(p: ReplayCardPlayer) {
 /** Um painel de jogador. Painéis altos ganham nome grande, estatísticas embaixo e a curva de ações ao fundo. */
 function playerPanel(ctx: Ctx, p: ReplayCardPlayer, x: number, y: number, w: number, h: number, color: string, mention: boolean) {
   glass(ctx, x, y, w, h, 22, color)
-  const padL = 40
   const padR = 28
-  const inner = w - padL - padR
   const tall = h >= 230
   const st = stats(p)
+  // Retrato do deus à esquerda do nome, quando o site tem a imagem.
+  const portrait = loadedImage(p.god ? godImage(p.god) : null)
+  const av = portrait ? (tall ? Math.min(120, h * 0.34) : Math.min(68, h * 0.66)) : 0
+  const padL = 40 + (av ? av + 22 : 0)
+  const inner = w - padL - padR
 
   const sub = subtitle(p)
   if (p.curve && p.curve.length > 1) {
     const sh = tall ? h * 0.42 : h * 0.6
     sparkline(ctx, p.curve, x + 10, y + h - sh - 6, w - 16, sh, color, 0.35)
+  }
+
+  if (portrait) {
+    const cx = x + 40 + av / 2
+    const cy = tall ? y + 26 + av / 2 : y + h / 2
+    circleImage(ctx, portrait, cx, cy, av / 2, color)
   }
 
   ctx.textBaseline = 'alphabetic'
@@ -108,12 +120,13 @@ function playerPanel(ctx: Ctx, p: ReplayCardPlayer, x: number, y: number, w: num
       ctx.fillStyle = color
       ctx.fillText(ellipsis(ctx, sub, inner), x + padL, nameY + Math.min(46, h * 0.15))
     }
-    const colW = inner / st.length
+    const statsX = x + 40
+    const colW = (w - 40 - padR) / st.length
     const valSize = Math.min(78, h * 0.2, colW * 0.42)
     const labSize = Math.min(24, valSize * 0.4)
     const labY = y + h - 28
     st.forEach((s, i) => {
-      const cx = x + padL + i * colW
+      const cx = statsX + i * colW
       font(ctx, DISPLAY, valSize)
       ctx.fillStyle = TEXT
       ctx.fillText(s.value, cx, labY - labSize - 12)
@@ -188,7 +201,12 @@ export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, asse
   // Título: nome do mapa, grande, e a linha de detalhes.
   const title = prettyMap(data.map).toUpperCase()
   const titleBase = f.id === 'stories' ? 168 : f.id === 'wide' ? 150 : 128
-  const titleSize = fitSize(ctx, title, DISPLAY, titleBase, contentW)
+  // Minimapa do jogo à direita do título, quando o site tem a imagem.
+  const minimap = loadedImage(mapImage(data.map))
+  const mapSize = minimap ? (f.id === 'stories' ? 220 : f.id === 'wide' ? 190 : 160) : 0
+  const titleW = contentW - (mapSize ? mapSize + 32 : 0)
+  if (minimap) roundedImage(ctx, minimap, pad + contentW - mapSize, top + 84, mapSize, mapSize, 18, GOLD)
+  const titleSize = fitSize(ctx, title, DISPLAY, titleBase, titleW)
   font(ctx, DISPLAY, titleSize)
   ctx.textBaseline = 'alphabetic'
   ctx.textAlign = 'left'
@@ -198,8 +216,9 @@ export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, asse
   ctx.fillStyle = SOFT
   const details = [`${clock(data.durationSecs)} de partida`, data.build ? `build ${data.build}` : null].filter(Boolean).join('  ·  ')
   y += f.id === 'square' ? 50 : 58
-  ctx.fillText(details, pad, y)
+  ctx.fillText(ellipsis(ctx, details, titleW), pad, y)
   y += f.id === 'stories' ? 70 : 40
+  if (minimap) y = Math.max(y, top + 84 + mapSize + 28)
 
   const bottom = H - (f.id === 'stories' ? 120 : 44) - FOOTER_H - 48
   const areaH = bottom - y

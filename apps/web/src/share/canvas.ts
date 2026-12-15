@@ -360,3 +360,36 @@ export function slug(text: string) {
       .slice(0, 40) || 'relatorio'
   )
 }
+
+/** Imagem recortada em círculo, com borda colorida (retrato de deus). */
+export function circleImage(ctx: Ctx, img: CanvasImageSource, cx: number, cy: number, r: number, border: string) {
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.closePath()
+  ctx.clip()
+  ctx.drawImage(img, cx - r, cy - r, r * 2, r * 2)
+  ctx.restore()
+  ctx.save()
+  ctx.beginPath()
+  ctx.arc(cx, cy, r, 0, Math.PI * 2)
+  ctx.lineWidth = Math.max(2, r * 0.07)
+  ctx.strokeStyle = border
+  ctx.stroke()
+  ctx.restore()
+}
+
+/** Imagem num retângulo de cantos arredondados, com borda fina (minimapa). */
+export function roundedImage(ctx: Ctx, img: CanvasImageSource, x: number, y: number, w: number, h: number, r: number, border: string) {
+  ctx.save()
+  roundRect(ctx, x, y, w, h, r)
+  ctx.clip()
+  ctx.drawImage(img, x, y, w, h)
+  ctx.restore()
+  ctx.save()
+  roundRect(ctx, x, y, w, h, r)
+  ctx.lineWidth = 3
+  ctx.strokeStyle = border
+  ctx.stroke()
+  ctx.restore()
+}

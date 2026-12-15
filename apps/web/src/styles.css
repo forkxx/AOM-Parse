@@ -295,6 +295,8 @@ button.button.secondary { margin-top: 1rem; }
 .stats > div { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.8rem; }
 .stats dt { color: var(--muted); font-size: 0.8rem; }
 .stats dd { margin: 0; font-weight: 600; }
+.stats > .stats-map { padding: 0; overflow: hidden; }
+.stats-map .map-thumb { height: 100%; min-height: 64px; border-radius: 0; }
 .tree { max-height: 24rem; overflow: auto; background: var(--bg-deep); padding: 1rem; border-radius: 8px; font-size: 0.85rem; }
 
 .text {
@@ -328,6 +330,10 @@ button.button.secondary { margin-top: 1rem; }
 /* Sugestão 7: retrato do deus e selo do panteão. Retratos provisórios: inicial na cor do panteão. */
 .god-portrait { --c: var(--muted); flex: none; width: 34px; height: 34px; border-radius: 50%; display: inline-grid; place-items: center; font: 700 0.85rem/1 var(--font-title); color: #fff; border: 2px solid var(--c); background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 75%, #fff), color-mix(in srgb, var(--c) 45%, #000)); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5); }
 .god-portrait.small { width: 26px; height: 26px; font-size: 0.7rem; border-width: 1.5px; }
+.god-list { display: flex; flex-wrap: wrap; gap: 0.3rem 0.75rem; }
+.god-chip { display: inline-flex; align-items: center; gap: 0.35rem; white-space: nowrap; }
+.god-portrait.has-art { overflow: hidden; background: #111; }
+.god-portrait.has-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .seal { --c: var(--muted); display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.75rem; font-weight: 600; color: var(--c); padding: 0.1rem 0.5rem 0.1rem 0.35rem; border-radius: 999px; background: color-mix(in srgb, var(--c) 16%, transparent); white-space: nowrap; }
 .seal svg { width: 14px; height: 14px; }
 .player-cell { display: flex; align-items: center; gap: 0.6rem; }
@@ -339,7 +345,10 @@ button.button.secondary { margin-top: 1rem; }
 .match.win { border-left-color: var(--win); }
 .match.loss { border-left-color: var(--loss); }
 .map-thumb { position: relative; height: 78px; border-radius: 9px; overflow: hidden; }
-.map-thumb span { position: absolute; left: 6px; right: 6px; bottom: 4px; font-size: 0.7rem; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000; text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.map-thumb.has-art { background: #0d1014; }
+.map-thumb.has-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.map-thumb.has-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 55%, rgba(0, 0, 0, 0.7)); }
+.map-thumb span { z-index: 1; position: absolute; left: 6px; right: 6px; bottom: 4px; font-size: 0.7rem; font-weight: 600; color: #fff; text-shadow: 0 1px 3px #000; text-transform: capitalize; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .match-title { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; font-weight: 600; font-size: 1.05rem; text-transform: capitalize; }
 .result-pill { font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.55rem; border-radius: 999px; text-transform: none; background: rgba(63, 185, 80, 0.16); color: #56d364; }
 .result-pill.loss { background: rgba(248, 81, 73, 0.15); color: var(--error); }

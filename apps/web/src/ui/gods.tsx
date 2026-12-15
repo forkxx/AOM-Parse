@@ -1,8 +1,9 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
+import { godImage } from './gameArt'
 
 /**
- * Retrato do deus e selo do panteão (sugestão 7). Os retratos são provisórios: a inicial do deus na cor do
- * panteão. Nada aqui usa arte do jogo.
+ * Retrato do deus e selo do panteão. O retrato é a imagem do jogo (public/game/gods) com a borda na cor do
+ * panteão; sem imagem, ou se ela não carregar, a inicial do deus na cor do panteão.
  */
 
 export type Pantheon = 'grego' | 'egípcio' | 'nórdico' | 'atlante' | 'chinês' | 'japonês' | 'asteca'
@@ -43,6 +44,15 @@ export function GodPortrait({ god, small }: { god: string; small?: boolean }) {
   const p = pantheonOf(god)
   const color = p ? PANTHEONS[p].color : undefined
   const initial = god.trim()[0]?.toUpperCase() ?? '?'
+  const src = godImage(god)
+  const [failed, setFailed] = useState<string | null>(null)
+  if (src && failed !== src) {
+    return (
+      <span className={`god-portrait has-art${small ? ' small' : ''}`} style={color ? ({ '--c': color } as CSSProperties) : undefined} title={god} aria-hidden="true">
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} />
+      </span>
+    )
+  }
   return (
     <span className={`god-portrait${small ? ' small' : ''}`} style={color ? ({ '--c': color } as CSSProperties) : undefined} title={god || 'Deus desconhecido'} aria-hidden="true">
       {/^\d/.test(initial) ? '?' : initial}

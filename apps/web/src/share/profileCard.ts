@@ -3,6 +3,7 @@
 import type { ProfileFingerprint } from '@aom-parse/parser'
 import { heat } from '../ui/charts'
 import {
+  circleImage,
   BODY,
   DISPLAY,
   FOOTER_H,
@@ -28,6 +29,7 @@ import {
   type Format,
 } from './canvas'
 import { keyboard } from './smurfPairPages'
+import { godImage, loadedImage } from '../ui/gameArt'
 
 export interface ProfileCardData {
   name: string
@@ -218,7 +220,29 @@ function identity(ctx: Ctx, d: ProfileCardData, x: number, y: number, w: number,
   ctx.fillStyle = SOFT
   ctx.fillText(ellipsis(ctx, parts.join('  ·  '), w), x, y + h + 26 * s)
   h += 26 * s * 1.5
-  if (d.gods.length) {
+  const portraits = d.gods.map((g) => loadedImage(godImage(g.name)))
+  if (d.gods.length && portraits.some(Boolean)) {
+    // Retratos dos deuses mais jogados, cada um com o nome e o número de partidas.
+    const r = 20 * s
+    const cy = y + h + 10 * s + r
+    font(ctx, BODY, 24 * s, 700)
+    ctx.textBaseline = 'middle'
+    let cx = x
+    for (const [i, g] of d.gods.entries()) {
+      const label = `${g.name} (${g.count})`
+      const need = (portraits[i] ? r * 2 + 10 * s : 0) + ctx.measureText(label).width
+      if (cx + need > x + w) break
+      if (portraits[i]) {
+        circleImage(ctx, portraits[i]!, cx + r, cy, r, GOLD)
+        cx += r * 2 + 10 * s
+      }
+      ctx.fillStyle = GOLD
+      ctx.fillText(label, cx, cy)
+      cx += ctx.measureText(label).width + 26 * s
+    }
+    ctx.textBaseline = 'alphabetic'
+    h += r * 2 + 20 * s
+  } else if (d.gods.length) {
     font(ctx, BODY, 24 * s, 700)
     ctx.fillStyle = GOLD
     const text = `Mais jogados: ${d.gods.map((g) => `${g.name} (${g.count})`).join(', ')}`
