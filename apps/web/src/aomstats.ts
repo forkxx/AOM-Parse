@@ -298,8 +298,28 @@ export interface RegionInfo {
 export interface StoredHistory {
   profileId: number
   region?: RegionInfo | null
-  matches: { match_id: number; start: number; map: string; duration: number | null; leaderboard: number | null; players: MatchPlayer[] }[]
+  matches: { match_id: number; start: number; map: string; duration: number | null; leaderboard: number | null; players: MatchPlayer[]; real_id?: number | null }[]
   fingerprints: StoredFingerprint[]
+}
+
+/**
+ * Partidas enviadas pelo site ficam no banco com um id próprio (negativo); quando o site informou o id da partida no
+ * jogo (real_id), troca pelo id real, para a análise reconhecer a partida e não baixar o replay de novo.
+ */
+export function withRealIds(h: StoredHistory): StoredHistory {
+  const have = new Set(h.matches.map((m) => m.match_id))
+  const map = new Map<number, number>()
+  for (const m of h.matches) if (m.match_id < 0 && m.real_id && !have.has(m.real_id)) map.set(m.match_id, m.real_id)
+  if (!map.size) return h
+  const fix = (id: number) => map.get(id) ?? id
+  const seen = new Set<number>()
+  return {
+    ...h,
+    matches: h.matches
+      .map((m) => ({ ...m, match_id: fix(m.match_id) }))
+      .filter((m) => (seen.has(m.match_id) ? false : (seen.add(m.match_id), true))),
+    fingerprints: h.fingerprints.map((f) => ({ ...f, match_id: fix(f.match_id) })),
+  }
 }
 
 /** Partidas guardadas da conta, com a impressão digital de todos os jogadores. null se o histórico não estiver no ar. */
@@ -308,7 +328,7 @@ export async function fetchStoredHistory(profileId: number, limit: number): Prom
   try {
     const res = await fetch(`${BASE}/history/profile/${profileId}?limit=${limit}`)
     if (!res.ok) return null
-    return (await res.json()) as StoredHistory
+    return withRealIds((await res.json()) as StoredHistory)
   } catch {
     return null
   }
@@ -404,6 +424,8 @@ export async function uploadFingerprints(payload: {
   build: number | null
   /** Início da partida (segundos), quando o site sabe. */
   start?: number
+  /** Id da partida no jogo, quando o site sabe: a próxima análise acha a partida no banco sem baixar o replay. */
+  matchId?: number
   fingerprints: { slot: number; data: import('@aom-parse/parser').ReplayFingerprint }[]
 }): Promise<'saved' | 'replaced' | 'exists' | null> {
   if (BASE === AOMSTATS) return null

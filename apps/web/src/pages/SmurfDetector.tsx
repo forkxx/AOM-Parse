@@ -217,7 +217,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             (error: unknown) => ({ rows: [] as Awaited<ReturnType<typeof fetchMatchRows>>, error }),
           ),
           fetchWorldsEdgeRows(id).catch(() => [] as Awaited<ReturnType<typeof fetchWorldsEdgeRows>>),
-          fetchStoredHistory(id, perProfile === ALL ? 50 : Math.max(perProfile, 20)),
+          fetchStoredHistory(id, perProfile === ALL ? 1000 : Math.max(perProfile, 20)),
         ])
         if (stored) setRegions((r) => ({ ...r, [String(id)]: stored.region ?? null }))
         if (fetched.error && !stored?.fingerprints.length && !weRows.length) throw fetched.error
@@ -262,6 +262,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
           candidates.set(m.match_id, { ...candidates.get(m.match_id), id: m.match_id, start: m.start, stored: prints })
         }
         const sorted = [...candidates.values()].sort((a, b) => b.start - a.start)
+        // As partidas que já estão no banco usam a impressão digital guardada: nada a baixar nem ler de novo.
+        const inDb = sorted.filter((c) => c.stored).length
+        if (inDb) say({ kind: 'info', text: `Perfil ${id}: ${inDb} partida${inDb === 1 ? '' : 's'} já no nosso banco (sem baixar de novo).` })
         const chosen: Candidate[] = []
         const weChecked = new Set<number>()
         let weFails = 0
@@ -276,7 +279,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
           if (weFails >= 3 || (perProfile !== ALL && weChecked.size >= 60)) continue
           if (!weChecked.has(c.id)) {
             const batch = sorted.filter((x) => !x.replay && !x.stored && !weChecked.has(x.id)).slice(0, 10)
-            setProgress({ text: `Perfil ${id}: procurando replays na World's Edge (${weChecked.size + batch.length} partidas)…`, done: 0, total: 0 })
+            setProgress({ text: `Perfil ${id}: procurando replays na World's Edge (${weChecked.size + batch.length} partidas fora do banco)…`, done: 0, total: 0 })
             batch.forEach((x) => weChecked.add(x.id))
             try {
               const available = await worldsEdgeAvailable(batch.map((x) => x.id))
@@ -345,7 +348,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             const prints = fingerprintReplay(replay)
             addEntries(prints.map((f) => ({ ...f, source })))
             // O replay veio da internet: as impressões digitais entram no banco também.
-            void savePrints(replay, m.start, prints)
+            void savePrints(replay, m.start, m.id, prints)
             if (replay.commands.error) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commands.error}).` })
             ok++
           } catch (err) {
@@ -401,7 +404,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         const prints = fingerprintReplay(replay)
         next.push(...prints.map((f) => ({ ...f, source })))
         // Bônus: as impressões digitais (não o arquivo) entram no banco e ajudam as próximas análises.
-        const sent = await savePrints(replay, undefined, prints)
+        const sent = await savePrints(replay, undefined, undefined, prints)
         if (sent === 'saved' || sent === 'replaced') uploaded++
         else if (sent === 'exists') alreadyIn++
         if (replay.commands.error) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commands.error}).` })

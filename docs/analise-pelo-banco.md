@@ -52,7 +52,9 @@ Worker /history/*                       ▼
 - O banco usa o `gameguid` para não contar a mesma partida duas vezes (a do coletor e a do upload, ou dois uploads do
   mesmo jogo). Partidas enviadas ganham um id próprio (negativo) e a origem `upload`.
 - Além dos arquivos arrastados, todo replay que o site baixa e lê (Smurf Detector, Perfil, comparação com conta) manda as
-  impressões digitais do mesmo jeito. Quando o coletor pega a mesma partida, a versão dele substitui a do site.
+  impressões digitais do mesmo jeito, junto com o id da partida no jogo (tabela `upload_matches`). Na próxima análise
+  da conta, essas partidas e as do coletor saem do banco (até 1000 por conta) e não são baixadas de novo. Quando o
+  coletor pega a mesma partida, a versão dele substitui a do site.
 - Risco: qualquer um pode enviar dados. Por isso a origem fica guardada, cada envio é limitado (uma partida por vez,
   até 12 jogadores, tamanho máximo) e a tela mostra quantas partidas de cada conta vieram de upload. Se aparecer abuso,
   dá para filtrar ou apagar por origem sem afetar o que o coletor trouxe.

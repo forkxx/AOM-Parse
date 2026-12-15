@@ -130,6 +130,15 @@ describe('Worker /history', () => {
     expect((await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: newer }), env)).json()).status).toBe('exists')
     expect((await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: '{"guid":"x"}' }), env)).status).toBe(400)
 
+    // A análise ao vivo manda o id da partida no jogo: o histórico da conta passa a trazer real_id.
+    const live = JSON.stringify({ ...JSON.parse(newer), matchId: 4242 })
+    expect((await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: live }), env)).json()).status).toBe('exists')
+    const pid = prints[0]!.data.profileId
+    const hist = await (await worker.fetch(new Request(`https://x/history/profile/${pid}?limit=500`), env)).json()
+    expect(hist.matches).toHaveLength(1)
+    expect(hist.matches[0]).toMatchObject({ match_id: first.matchId, real_id: 4242 })
+    expect(hist.fingerprints).toHaveLength(2)
+
     // Antes do cálculo diário, a busca cai nas impressões digitais guardadas.
     const name = prints[0]!.data.name
     const found = await (await worker.fetch(new Request(`https://x/history/search?q=${encodeURIComponent(name.slice(0, 4))}`), env)).json()

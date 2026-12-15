@@ -4,8 +4,10 @@
 //
 // Também serve o histórico guardado pelo coletor (banco D1 "aom-parse-history", ligado como env.DB; veja
 // docs/historico.md):
-//   GET  /history/profile/{id}?limit=N  últimas N partidas guardadas da conta, com a impressão digital de todos os
-//                                       jogadores de cada uma (para comparar mesmo depois que o aomstats apagar o replay)
+//   GET  /history/profile/{id}?limit=N  últimas N partidas guardadas da conta (até 1000), com a impressão digital de todos
+//                                       os jogadores das 50 mais recentes e só a da conta nas outras (para comparar mesmo
+//                                       depois que o aomstats apagar o replay). Partidas enviadas pelo site trazem real_id,
+//                                       o id da partida no jogo, quando o site informou.
 //   GET  /history/stats                 tamanho do banco
 //   GET  /history/collector             situação das coletas (aba "Coletas" do site)
 //   GET  /history/search?q=             contas do banco por nome ou id
@@ -41,6 +43,9 @@ const MAX_UPLOADS = 20000
 const MAX_UPLOAD_BYTES = 200_000
 /** Limite de contas pedidas pelo site, para ninguém encher o banco. */
 const MAX_SITE_TRACKED = 3000
+/** Partidas da conta em /history/profile: até 1000, com todos os jogadores só nas 50 mais recentes. */
+const MAX_PROFILE_MATCHES = 1000
+const FULL_PROFILE_MATCHES = 50
 
 const WE_API = 'https://athens-live-api.worldsedgelink.com/community/leaderboard'
 const WE_BATCH = 10
@@ -130,24 +135,30 @@ async function history(request, url, env) {
   const profile = url.pathname.match(/^\/history\/profile\/(\d{1,12})$/)
   if (profile && request.method === 'GET') {
     const id = Number(profile[1])
-    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 20, 1), 50)
+    const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 20, 1), MAX_PROFILE_MATCHES)
     const { results: matches } = await env.DB.prepare(
-      `SELECT m.match_id, m.start, m.map, m.duration, m.leaderboard, m.players, m.build
-       FROM fingerprints f JOIN matches m ON m.match_id = f.match_id
+      `SELECT m.match_id, m.start, m.map, m.duration, m.leaderboard, m.players, m.build, u.real_id
+       FROM fingerprints f JOIN matches m ON m.match_id = f.match_id LEFT JOIN upload_matches u ON u.match_id = m.match_id
        WHERE f.profile_id = ? ORDER BY m.start DESC LIMIT ?`,
     )
       .bind(id, limit)
       .all()
     let fingerprints = []
     if (matches.length) {
-      const ids = matches.map((m) => m.match_id)
-      const res = await env.DB.prepare(
-        `SELECT match_id, slot, profile_id, name, civ_id, god, version, data FROM fingerprints
-         WHERE match_id IN (${ids.map(() => '?').join(',')})`,
-      )
-        .bind(...ids)
-        .all()
-      fingerprints = res.results.map((f) => ({ ...f, data: JSON.parse(f.data) }))
+      // Todos os jogadores das 50 mais recentes; nas mais antigas, só a conta pedida (para a resposta não pesar).
+      const ids = matches.slice(0, FULL_PROFILE_MATCHES).map((m) => m.match_id)
+      const [all, own] = await env.DB.batch([
+        env.DB.prepare(
+          `SELECT match_id, slot, profile_id, name, civ_id, god, version, data FROM fingerprints
+           WHERE match_id IN (${ids.map(() => '?').join(',')})`,
+        ).bind(...ids),
+        env.DB.prepare(
+          `SELECT f.match_id, f.slot, f.profile_id, f.name, f.civ_id, f.god, f.version, f.data
+           FROM fingerprints f JOIN matches m ON m.match_id = f.match_id
+           WHERE f.profile_id = ? ORDER BY m.start DESC LIMIT ? OFFSET ?`,
+        ).bind(id, Math.max(0, matches.length - ids.length), ids.length),
+      ])
+      fingerprints = [...all.results, ...own.results].map((f) => ({ ...f, data: JSON.parse(f.data) }))
     }
     const tracked = await env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first()
     const region = await regionOf(env, id)
@@ -341,7 +352,15 @@ async function history(request, url, env) {
     // Já no banco. Só um envio anterior pelo site, lido por um parser mais velho, é substituído (o coletor reprocessa
     // as partidas dele sozinho).
     const replace = known && known.match_id < 0 && known.parser < parser
-    if (known && !replace) return json({ status: 'exists', matchId: known.match_id })
+    // Id da partida no jogo, quando o site sabe (análise ao vivo): liga o envio à partida, para a próxima análise da
+    // conta achar a impressão digital no banco em vez de baixar o replay de novo.
+    const realId = Number.isSafeInteger(body.matchId) && body.matchId > 0 ? body.matchId : null
+    const linkReal = (mid) =>
+      env.DB.prepare('INSERT OR REPLACE INTO upload_matches (match_id, real_id) VALUES (?, ?)').bind(mid, realId)
+    if (known && !replace) {
+      if (realId && known.match_id < 0) await linkReal(known.match_id).run()
+      return json({ status: 'exists', matchId: known.match_id })
+    }
     if (!replace) {
       const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM matches WHERE replay_file = 'upload'").first()
       if (count.n >= MAX_UPLOADS) return json({ error: 'limite de envios atingido' }, 507)
@@ -368,6 +387,7 @@ async function history(request, url, env) {
         Number.isInteger(body.build) ? body.build : null,
         now,
       ),
+      ...(realId ? [linkReal(matchId)] : []),
       ...prints.map((f) =>
         env.DB.prepare(
           `INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data)

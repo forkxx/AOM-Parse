@@ -93,6 +93,13 @@ CREATE TABLE IF NOT EXISTS match_guids (
   match_id INTEGER NOT NULL
 );
 
+-- Partidas enviadas pelo site (id negativo) com o id delas no jogo, quando o site sabe (análise ao vivo).
+CREATE TABLE IF NOT EXISTS upload_matches (
+  match_id INTEGER PRIMARY KEY,
+  real_id INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS upload_matches_real ON upload_matches (real_id);
+
 -- Calculado uma vez por dia pelo workflow "Calcular semelhanças" (docs/analise-pelo-banco.md).
 -- profiles: uma linha por conta com impressão digital guardada (replays = partidas usadas, até as 30 mais recentes).
 CREATE TABLE IF NOT EXISTS profiles (

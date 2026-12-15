@@ -74,7 +74,7 @@ export async function loadAccountPrints(
         if (god && !/^\d+$/.test(god)) gods[p.civId] = god
       }
       const prints = fingerprintReplay(replay)
-      void savePrints(replay, m.start, prints)
+      void savePrints(replay, m.start, m.id, prints)
       const mine = prints.find((f) => f.profileId === profileId)
       if (!mine || skip(mine)) continue
       out.push({ start: m.start, print: mine })
