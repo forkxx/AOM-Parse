@@ -59,7 +59,7 @@ O AoM Retold usa o mesmo backend com o codinome **Athens**. Testado em dezembro 
 
 O **aom.gg** usa essa mesma API no botão "Download replay" (`/replays/{matchId}/download?...`). O site do aom.gg fica atrás de um bloqueio anti-robô (Vercel Security Checkpoint), então o coletor fala direto com a World's Edge, e não com o aom.gg.
 
-O coletor ([historico.md](historico.md)) usa essa API como segunda fonte, para as partidas que o aomstats não tem.
+O coletor ([historico.md](historico.md)) usa essa API como fonte preferida. O Smurf Detector também: as partidas da conta sem replay no aomstats são procuradas lá pelo nosso Worker (`/history/we/replays?ids=` e `/history/we/replay/{id}`), porque os arquivos ficam num Azure Blob sem CORS.
 
 O aom.gg e o aomstats usam o mesmo id de perfil (o da Relic/World's Edge). Por isso o Smurf Detector, o Perfil e a busca no banco aceitam links de perfil dos dois sites (`apps/web/src/profileId.ts`) e tratam como a mesma conta. Links de partida ou de download de replay do aom.gg têm o id da partida e são recusados.
 
