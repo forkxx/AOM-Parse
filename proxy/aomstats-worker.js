@@ -16,6 +16,7 @@
 //   GET  /history/we/matches/{profileId}        partidas recentes da conta (getRecentMatchHistory, a lista do aom.gg),
 //                                               uma linha por jogador no formato das linhas do aomstats
 //   GET  /history/hotkeys               padrão de hotkeys de cada conta comparável (calculado uma vez por dia)
+//   GET  /history/behavior              impressão digital completa de comportamento de cada conta comparável (idem)
 //   GET  /history/similar/{id}          as contas mais parecidas (calculadas uma vez por dia; docs/analise-pelo-banco.md)
 //   POST /history/upload                impressões digitais de um replay enviado no site (o arquivo não vem)
 //   POST /history/track/{id}            pede ao coletor para acompanhar a conta (o Smurf Detector chama ao analisar)
@@ -260,6 +261,18 @@ async function history(request, url, env) {
     ])
     const accounts = results.map((r) => [r.profile_id, r.name, r.replays, JSON.parse(r.data)])
     return json({ accounts, computedAt: computed ? Number(computed.value) : null }, 200, 600)
+  }
+  if (url.pathname === '/history/behavior' && request.method === 'GET') {
+    // Impressão digital completa de comportamento de cada conta comparável (o Smurf Detector com uma conta só compara a
+    // análise ao vivo com todas). A lista é montada como texto, sem JSON.parse de cada linha, para poupar CPU.
+    const [{ results }, computed] = await Promise.all([
+      env.DB.prepare('SELECT profile_id, name, replays, data FROM behavior').all(),
+      env.DB.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").first(),
+    ])
+    const accounts = results.map((r) => `[${r.profile_id},${JSON.stringify(r.name)},${r.replays},${r.data}]`).join(',')
+    return new Response(`{"accounts":[${accounts}],"computedAt":${computed ? Number(computed.value) : null}}`, {
+      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+    })
   }
   const similar = url.pathname.match(/^\/history\/similar\/(\d{1,12})$/)
   if (similar && request.method === 'GET') {

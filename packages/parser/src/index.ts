@@ -30,6 +30,7 @@ import { parseHeaderTree, type HeaderNode } from './header.js'
 import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
 import { parseCommandLog, type CommandLog } from './commands.js'
 import { fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
+import { summarizeReplay, type MatchSummary } from './summary.js'
 import { playerSetup } from './setup.js'
 import { parseXmbMap, readGameTables, type GameTables } from './xmb.js'
 import { matchSettings, playerExtras, readHeaderExtras, readSyncState, type HeaderExtras, type MatchSettings, type PlayerExtra } from './settings.js'
@@ -182,10 +183,22 @@ export async function readReplay(file: Uint8Array): Promise<Replay> {
 
 /** Impressão digital de cada jogador do replay (para o Smurf Detector). */
 export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
+  // Passagens de era (pelo nome da tecnologia, nas tabelas do próprio replay). Sem tabelas, ficam de fora.
+  let summary: MatchSummary | null = null
+  try {
+    summary = summarizeReplay(replay)
+  } catch {
+    summary = null
+  }
   return replay.players
     .map((p): ReplayFingerprint | null => {
       const f = fingerprintPlayer(replay, replay.commands, p.id)
       if (!f) return null
+      const ages = summary?.players.find((s) => s.player === p.id)?.ageUps ?? []
+      const ageSec = (age: string) => ages.find((a) => a.age === age)?.secs ?? null
+      f.features.classicalSec = ageSec('Clássica')
+      f.features.heroicSec = ageSec('Heroica')
+      f.features.mythicSec = ageSec('Mítica')
       const language = p.id === replay.recorderPlayer ? (replay.snapshot?.recorderLanguage ?? null) : null
       return { ...f, setup: { ...playerSetup(replay.profileKeys, p.id), language } }
     })

@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 import { needsReparse, PARSER_VERSION } from '../src/index.js'
 
 describe('versão do parser', () => {
-  it('pede reprocessamento só para builds afetados por uma correção posterior', () => {
+  it('pede reprocessamento para builds afetados por uma correção posterior', () => {
+    // Versão 2: só builds antigos (prequeueTech).
     expect(needsReparse(null, 595758)).toBe(true)
     expect(needsReparse(1, 592914)).toBe(true)
-    expect(needsReparse(1, 601511)).toBe(false)
+    // Versão 3 (novas medidas de comportamento) vale para todos os builds, inclusive sem build conhecido.
+    expect(needsReparse(1, 601511)).toBe(true)
+    expect(needsReparse(2, 610000)).toBe(true)
+    expect(needsReparse(2, null)).toBe(true)
     expect(needsReparse(PARSER_VERSION, 595758)).toBe(false)
-    expect(needsReparse(1, null)).toBe(false)
+    expect(needsReparse(PARSER_VERSION, null)).toBe(false)
   })
 })

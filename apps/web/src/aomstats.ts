@@ -364,6 +364,18 @@ export function fetchHotkeyIndex() {
   return hotkeyIndex
 }
 
+/** Conta do banco com a impressão digital completa de comportamento: [profile_id, nome, replays, Features]. */
+export type BehaviorAccount = [number, string, number, import('@aom-parse/parser').Features]
+let behaviorIndex: Promise<{ accounts: BehaviorAccount[]; computedAt: number | null }> | null = null
+/** Impressão digital completa das contas do banco (baixada uma vez por visita; calculada uma vez por dia). */
+export function fetchBehaviorIndex() {
+  behaviorIndex ??= historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>('/history/behavior').catch((err: unknown) => {
+    behaviorIndex = null
+    throw err
+  })
+  return behaviorIndex
+}
+
 /**
  * Envia ao banco as impressões digitais de um replay lido no navegador (o arquivo não sai do aparelho).
  * Devolve 'saved', 'exists' (a partida já estava no banco) ou null se não deu para enviar.

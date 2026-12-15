@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { hotkeyFeatures, hotkeySimilarity, type ProfileFingerprint } from '@aom-parse/parser'
-import { fetchHotkeyIndex, similarInDb } from './aomstats'
+import { compareProfiles, hotkeyFeatures, hotkeySimilarity, type ProfileFingerprint } from '@aom-parse/parser'
+import { fetchBehaviorIndex, fetchHotkeyIndex, similarInDb } from './aomstats'
 import { KeysCard } from './SmurfVisuals'
 import { HabitBars } from './Habits'
 import { ShareReport } from './share/ShareReport'
@@ -101,12 +101,13 @@ const TOP = 10
 type Similar = { id: number; name: string; replays: number | null; score: number }
 
 /**
- * As 10 contas do banco com o padrão mais parecido. Usa o cálculo diário do banco (impressão digital completa) quando a
- * conta já entrou nele; senão, compara o padrão de grupos de controle desta análise com o de todas as contas do banco.
+ * As 10 contas do banco com o padrão mais parecido com os replays desta análise. Compara a impressão digital completa de
+ * comportamento (sem os deuses) com a de todas as contas do banco, no navegador. Se essa lista ainda não existir no
+ * servidor, usa o cálculo diário do banco e, por último, só o padrão de grupos de controle.
  */
 export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: number; profile: ProfileFingerprint; onCompare?: (ids: number[]) => void }) {
   const [state, setState] = useState<
-    { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; list: Similar[]; source: 'db' | 'hotkeys'; total: number | null; computedAt: number | null }
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; list: Similar[]; source: 'behavior' | 'db' | 'hotkeys'; total: number | null; computedAt: number | null }
   >({ status: 'loading' })
   const query = useMemo(() => hotkeyFeatures(profile.features), [profile])
 
@@ -114,6 +115,17 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
     let alive = true
     setState({ status: 'loading' })
     ;(async () => {
+      const behavior = await fetchBehaviorIndex().catch(() => null)
+      if (behavior && behavior.accounts.length) {
+        const list: Similar[] = []
+        for (const [id, accName, replays, features] of behavior.accounts) {
+          if (id === profileId) continue
+          const other: ProfileFingerprint = { key: String(id), profileId: id, name: accName, replays: [], civs: new Map(), features }
+          list.push({ id, name: accName, replays, score: compareProfiles(profile, other, undefined, { behaviorOnly: true }).score })
+        }
+        list.sort((a, b) => b.score - a.score)
+        return { status: 'done' as const, list: list.slice(0, TOP), source: 'behavior' as const, total: behavior.accounts.length, computedAt: behavior.computedAt }
+      }
       const db = await similarInDb(profileId).catch(() => null)
       if (db && db.similar.length) {
         const list = db.similar.slice(0, TOP).map((s) => ({ id: s.other_id, name: s.name ?? String(s.other_id), replays: s.replays, score: s.score }))
@@ -136,7 +148,7 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
     return () => {
       alive = false
     }
-  }, [profileId, query])
+  }, [profileId, query, profile])
 
   return (
     <div className="pair-viz similar-accounts">
@@ -146,9 +158,11 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
       {state.status === 'done' && (
         <>
           <p className="muted">
-            {state.source === 'db'
+            {state.source === 'behavior'
+              ? `As ${TOP} contas mais parecidas entre ${state.total?.toLocaleString('pt-BR') ?? '?'} do banco, comparando a impressão digital completa de comportamento dos ${profile.replays.length} replays desta análise (grupos de controle, comandos, eAPM e ritmo, filas, cliques e abertura; sem os deuses) com a de cada conta${state.computedAt ? ` (cálculo de ${dayFmt.format(new Date(state.computedAt * 1000))})` : ''}.`
+              : state.source === 'db'
               ? `As ${TOP} contas mais parecidas entre ${state.total?.toLocaleString('pt-BR') ?? '?'} do banco, pela impressão digital completa (cálculo diário${state.computedAt ? ` de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}).`
-              : `As ${TOP} contas do banco com o padrão de grupos de controle mais parecido com o destes replays, entre ${state.total?.toLocaleString('pt-BR') ?? '?'}. A conta ainda não entrou no cálculo diário completo (precisa de 3 partidas no banco), então aqui vale só o padrão de hotkeys.`}
+              : `As ${TOP} contas do banco com o padrão de grupos de controle mais parecido com o destes replays, entre ${state.total?.toLocaleString('pt-BR') ?? '?'}. A lista completa do banco ainda não está disponível, então aqui vale só o padrão de hotkeys.`}
           </p>
           {state.list.length === 0 ? (
             <p className="muted">Nenhuma conta do banco para comparar.</p>

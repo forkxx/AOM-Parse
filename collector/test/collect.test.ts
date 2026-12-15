@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
-import { FINGERPRINT_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
+import { FINGERPRINT_VERSION, PARSER_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from '../src/aomstats.js'
 import { collect, DEFAULTS, NO_REPLAY_ERROR, track } from '../src/collect.js'
 import { insertMany, MAX_PARAMS, type Db } from '../src/db.js'
@@ -213,19 +213,21 @@ describe('coletor', () => {
     )
     insert.run(50, old.start, JSON.stringify(old.players), 595758, NOW - 86400)
     insert.run(51, lost.start, JSON.stringify(lost.players), 595758, NOW - 86400)
-    insert.run(52, lost.start, JSON.stringify(lost.players), 650000, NOW - 86400) // build novo: não muda
+    // Build novo: a correção da versão 2 não o afeta, mas a versão 3 (novas medidas) reprocessa todos os builds.
+    insert.run(52, lost.start, JSON.stringify(lost.players), 650000, NOW - 86400)
     db.raw.exec("INSERT INTO fingerprints (match_id, slot, profile_id, name, version, data) VALUES (50, 99, 1, 'velho', 1, '{}')")
     const we = fakeWe({ 50: 'kii-afim-3v3-build595758.mythrec' })
     const r = await collect(db, fakeClient({}), { ...opts([]), worldsEdge: we })
     expect(r.reparsed).toBe(1)
-    expect(we.lookups[0]).toEqual([50, 51])
+    expect([...we.lookups[0]!].sort()).toEqual([50, 51, 52])
     const slots = db.raw.prepare('SELECT slot FROM fingerprints WHERE match_id = 50').all() as { slot: number }[]
     expect(slots.length).toBeGreaterThan(1)
     expect(slots.map((x) => x.slot)).not.toContain(99)
     const parser = db.raw.prepare('SELECT match_id, version, note FROM match_parser ORDER BY match_id').all()
     expect(parser).toMatchObject([
-      { match_id: 50, version: 2, note: null },
+      { match_id: 50, version: PARSER_VERSION, note: null },
       { match_id: 51, version: 1, note: 'Sem replay para reprocessar em nenhuma fonte' },
+      { match_id: 52, version: 1, note: 'Sem replay para reprocessar em nenhuma fonte' },
     ])
     expect((db.raw.prepare('SELECT status FROM matches WHERE match_id = 51').get() as { status: string }).status).toBe('parsed')
 
