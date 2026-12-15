@@ -265,7 +265,8 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         const sorted = [...candidates.values()].sort((a, b) => b.start - a.start)
         const chosen: Candidate[] = []
         const weChecked = new Set<number>()
-        let weOk = true
+        let weFails = 0
+        let weSkipped = 0
         for (const c of sorted) {
           if (chosen.length >= want || cancelRef.current) break
           if (c.replay || c.stored) {
@@ -273,7 +274,7 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             continue
           }
           // No máximo 60 partidas procuradas na World's Edge por conta, de 10 em 10 (sem limite em "Todos").
-          if (!weOk || (perProfile !== ALL && weChecked.size >= 60)) continue
+          if (weFails >= 3 || (perProfile !== ALL && weChecked.size >= 60)) continue
           if (!weChecked.has(c.id)) {
             const batch = sorted.filter((x) => !x.replay && !x.stored && !weChecked.has(x.id)).slice(0, 10)
             setProgress({ text: `Perfil ${id}: procurando replays na World's Edge (${weChecked.size + batch.length} partidas)…`, done: 0, total: 0 })
@@ -281,12 +282,18 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             try {
               const available = await worldsEdgeAvailable(batch.map((x) => x.id))
               for (const x of batch) if (available.has(x.id)) x.we = true
+              weFails = 0
             } catch (err) {
-              weOk = false
-              say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
+              // Falha passageira: pula este lote e segue; só desiste depois de 3 lotes seguidos sem resposta.
+              weFails++
+              weSkipped += batch.length
+              if (weFails >= 3) say({ kind: 'error', text: `Perfil ${id}: ${describe(err)} (parei de procurar lá)` })
             }
           }
           if (c.we) chosen.push(c)
+        }
+        if (weSkipped && weFails < 3) {
+          say({ kind: 'info', text: `Perfil ${id}: a World's Edge não respondeu para ${weSkipped} partidas; segui com as outras.` })
         }
         if (!chosen.length) {
           say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats, na World's Edge nem no histórico guardado.` })

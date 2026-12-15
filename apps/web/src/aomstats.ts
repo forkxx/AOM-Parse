@@ -224,16 +224,30 @@ export async function fetchWorldsEdgeRows(profileId: number): Promise<MatchRow[]
 }
 
 /** Quais destas partidas têm replay na World's Edge (API oficial do jogo, a mesma do aom.gg), pelo nosso servidor. */
-export async function worldsEdgeAvailable(ids: number[]): Promise<Set<number>> {
+export async function worldsEdgeAvailable(ids: number[], onSkip?: (skipped: number) => void): Promise<Set<number>> {
   const out = new Set<number>()
   if (BASE === AOMSTATS) return out
+  let skipped = 0
+  let lastError = ''
   for (let i = 0; i < ids.length; i += 10) {
     const chunk = ids.slice(i, i + 10)
-    const res = await fetch(`${BASE}/history/we/replays?ids=${chunk.join(',')}`)
-    if (!res.ok) throw new Error(`o servidor respondeu ${res.status} ao procurar na World's Edge`)
+    let res = await fetch(`${BASE}/history/we/replays?ids=${chunk.join(',')}`).catch(() => null)
+    // A World's Edge às vezes recusa pedidos em sequência (429/5xx): espera um pouco e tenta de novo.
+    for (let attempt = 1; (!res || res.status === 429 || res.status >= 500) && attempt <= 3; attempt++) {
+      await new Promise((r) => setTimeout(r, 1500 * attempt))
+      res = await fetch(`${BASE}/history/we/replays?ids=${chunk.join(',')}`).catch(() => null)
+    }
+    if (!res || !res.ok) {
+      // Um lote que falhou não derruba a busca toda: segue com os outros e avisa quantas partidas ficaram de fora.
+      lastError = res ? `o servidor respondeu ${res.status}` : 'sem conexão com o servidor'
+      skipped += chunk.length
+      continue
+    }
     const { available } = (await res.json()) as { available: Record<string, number> }
     for (const id of Object.keys(available)) out.add(Number(id))
   }
+  if (skipped && skipped === ids.length) throw new Error(`${lastError} ao procurar na World's Edge`)
+  if (skipped) onSkip?.(skipped)
   return out
 }
 
