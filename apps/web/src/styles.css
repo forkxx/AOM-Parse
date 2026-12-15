@@ -584,3 +584,11 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .god-eapm-bars { display: grid; gap: 3px; }
 .god-eapm-line { display: grid; grid-template-columns: 1fr 4.5rem; gap: 0.5rem; align-items: center; }
 .god-eapm-line .bar-value { font-size: 0.8rem; }
+
+/* Filtro de deuses do radar (par do Smurf Detector) */
+.radar-gods { display: flex; flex-wrap: wrap; gap: 0.35rem; margin: 0 0 0.75rem; }
+.god-filter { font: inherit; font-size: 0.85rem; text-transform: capitalize; padding: 0.25rem 0.65rem; border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text, inherit); cursor: pointer; }
+.god-filter.both { border-color: rgba(224, 176, 74, 0.55); }
+.god-filter.on { background: rgba(224, 176, 74, 0.18); border-color: #e0b04a; }
+.god-filter .muted { font-size: 0.75rem; }
+.radar-few { color: #e3b341 !important; font-size: 0.9rem; }

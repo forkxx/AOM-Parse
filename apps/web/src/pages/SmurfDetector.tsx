@@ -947,7 +947,7 @@ export function PairDetail({
           <li key={n}>{n}</li>
         ))}
       </ul>
-      <PairRadar a={a} b={b} profiles={profiles} />
+      <PairRadar a={a} b={b} profiles={profiles} civName={civName} />
       <PairKeys a={a} b={b} />
       <GodEapmChart a={a} b={b} civName={civName} />
 
