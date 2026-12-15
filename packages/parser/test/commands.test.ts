@@ -75,6 +75,11 @@ describe('impressão digital e similaridade', () => {
       const best = Math.max(...others.map((o) => compareProfiles(profile, o).score))
       expect(same).toBeGreaterThan(0.65)
       expect(best).toBeLessThan(0.56)
+      // Só comportamento (sem os deuses): a partida separada continua sendo reconhecida.
+      const opts = { behaviorOnly: true }
+      const c = compareProfiles(profile, aggregateFingerprints('held', [nexus[i]!]), undefined, opts)
+      expect(c.groups.some((g) => g.id === 'deuses')).toBe(false)
+      expect(c.score).toBeGreaterThan(Math.max(...others.map((o) => compareProfiles(profile, o, undefined, opts).score)))
     }
   })
 

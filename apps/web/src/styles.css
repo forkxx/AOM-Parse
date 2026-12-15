@@ -562,3 +562,5 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .habits[style] .progress i { background: var(--habit); }
 .player-habits + .player-habits { margin-top: 1rem; }
 .player-habits h4 { margin: 0 0 0.45rem; font-size: 0.9rem; display: flex; align-items: center; gap: 0.5rem; }
+.compare-account form { flex-wrap: wrap; margin-bottom: 0.5rem; }
+.compare-account .card.pair { margin-top: 0.75rem; }

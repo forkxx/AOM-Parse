@@ -9,6 +9,7 @@ import { drawReplayReport, prettyMap, type ReplayCardData } from './share/replay
 import { ReplayCharts } from './ReplayCharts'
 import { GodPortrait, PantheonSeal } from './ui/gods'
 import { HabitBars } from './Habits'
+import { CompareWithAccount } from './CompareWithAccount'
 import { HABITS } from './share/profileCard'
 
 /** Cores dos jogadores na ordem do replay (as mesmas do gráfico). */
@@ -160,6 +161,7 @@ export function MatchReport({ replay, saved }: { replay?: Replay; saved?: Replay
               </section>
             </div>
           )}
+          {replay && <CompareWithAccount replay={replay} />}
           <ReplayShare data={data} summary={summary} />
         </>
       )}

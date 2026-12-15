@@ -15,6 +15,7 @@ import {
   rankAgainst,
   readReplay,
   type Comparison,
+  type CompareOptions,
   type Level,
   type ProfileFingerprint,
   type ReplayFingerprint,
@@ -746,9 +747,16 @@ function RankingCard({
   )
 }
 
-function verdict(c: Comparison, a: ProfileFingerprint, b: ProfileFingerprint, profiles: ProfileFingerprint[], civName: (id: number) => string) {
-  const ra = rankAgainst(a, profiles, civName)
-  const rb = rankAgainst(b, profiles, civName)
+function verdict(
+  c: Comparison,
+  a: ProfileFingerprint,
+  b: ProfileFingerprint,
+  profiles: ProfileFingerprint[],
+  civName: (id: number) => string,
+  opts: CompareOptions = {},
+) {
+  const ra = rankAgainst(a, profiles, civName, opts)
+  const rb = rankAgainst(b, profiles, civName, opts)
   const topA = ra.ranked[0]?.profile.key === b.key
   const topB = rb.ranked[0]?.profile.key === a.key
   const selfRefs = [ra.selfScore, rb.selfScore].filter((x): x is number => x !== null)
@@ -769,7 +777,9 @@ function verdict(c: Comparison, a: ProfileFingerprint, b: ProfileFingerprint, pr
     cls = 'weak'
   }
   const notes: string[] = []
-  if (topA && topB) notes.push(`Um é o jogador mais parecido com o outro entre os ${profiles.length} carregados.`)
+  if (opts.behaviorOnly) {
+    // Só dois perfis na tela: "o mais parecido" não diz nada.
+  } else if (topA && topB) notes.push(`Um é o jogador mais parecido com o outro entre os ${profiles.length} carregados.`)
   else if (topA) notes.push(`${b.name} é quem mais se parece com ${a.name} entre os ${profiles.length} carregados.`)
   else if (topB) notes.push(`${a.name} é quem mais se parece com ${b.name} entre os ${profiles.length} carregados.`)
   if (selfRef !== null)
@@ -778,12 +788,16 @@ function verdict(c: Comparison, a: ProfileFingerprint, b: ProfileFingerprint, pr
         c.score >= selfRef ? ', e este par chega a esse nível.' : '.'
       }`,
     )
-  if (fewReplays) notes.push('Poucos replays em pelo menos uma das contas: o resultado é instável. Use 5 ou mais por conta.')
-  if (fewPeople) notes.push('Poucos jogadores carregados para comparar. Com mais contas a base de referência fica melhor.')
+  if (opts.behaviorOnly) {
+    notes.push('Só padrões de comportamento: teclas de grupo de controle, mix de comandos, ritmo (APM), Shift e filas, cliques e abertura. Deuses, servidor e conexão ficam de fora.')
+    if (a.replays.length === 1 || b.replays.length === 1)
+      notes.push('Um replay só de um dos lados: um jogo isolado varia mais que a média de vários, então leia a nota com folga.')
+  } else if (fewReplays) notes.push('Poucos replays em pelo menos uma das contas: o resultado é instável. Use 5 ou mais por conta.')
+  if (fewPeople && !opts.behaviorOnly) notes.push('Poucos jogadores carregados para comparar. Com mais contas a base de referência fica melhor.')
   return { title, cls, notes }
 }
 
-function PairDetail({
+export function PairDetail({
   a,
   b,
   profiles,
@@ -791,6 +805,7 @@ function PairDetail({
   histories,
   countries,
   regions,
+  behaviorOnly = false,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
@@ -799,9 +814,12 @@ function PairDetail({
   histories: Record<string, HistoryMatch[]>
   countries: Record<string, string>
   regions: Record<string, RegionInfo | null>
+  /** Só padrões de comportamento: sem deuses, conexão, região e histórico de partidas. */
+  behaviorOnly?: boolean
 }) {
-  const c = compareProfiles(a, b, civName)
-  const v = verdict(c, a, b, profiles, civName)
+  const opts: CompareOptions = { behaviorOnly }
+  const c = compareProfiles(a, b, civName, opts)
+  const v = verdict(c, a, b, profiles, civName, opts)
   const groups = [...c.groups].sort((x, y) => (y.similarity ?? -1) - (x.similarity ?? -1))
   return (
     <section className="card pair">
@@ -857,9 +875,20 @@ function PairDetail({
         </details>
       ))}
 
-      <SetupEvidence a={a} b={b} countries={countries} regions={regions} />
-      <HistoryEvidence a={a} b={b} histories={histories} />
-      <PairShare a={a} b={b} score={c.score} title={v.title} strength={v.cls} notes={v.notes} groups={groups} profiles={profiles} countries={countries} />
+      {!behaviorOnly && <SetupEvidence a={a} b={b} countries={countries} regions={regions} />}
+      {!behaviorOnly && <HistoryEvidence a={a} b={b} histories={histories} />}
+      <PairShare
+        a={a}
+        b={b}
+        score={c.score}
+        title={v.title}
+        strength={v.cls}
+        notes={v.notes}
+        groups={groups}
+        profiles={profiles}
+        countries={countries}
+        behaviorOnly={behaviorOnly}
+      />
     </section>
   )
 }
@@ -878,6 +907,7 @@ function PairShare({
   groups,
   profiles,
   countries,
+  behaviorOnly = false,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
@@ -888,12 +918,13 @@ function PairShare({
   groups: { label: string; similarity: number | null; level: Level }[]
   profiles: ProfileFingerprint[]
   countries: Record<string, string>
+  behaviorOnly?: boolean
 }) {
   const radar = radarData(a, b, profiles)
-  const setup = compareSetup(a, b)
+  const setup = behaviorOnly ? [] : compareSetup(a, b)
   const ca = countries[a.key]
   const cb = countries[b.key]
-  if (ca || cb) setup.unshift({ label: 'País do perfil', a: ca ?? '—', b: cb ?? '—', match: ca && cb ? ca === cb : null })
+  if (!behaviorOnly && (ca || cb)) setup.unshift({ label: 'País do perfil', a: ca ?? '—', b: cb ?? '—', match: ca && cb ? ca === cb : null })
   const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, title, notes, groups.map((g) => [g.label, g.similarity, g.level]), radar, setup])
   const pages = useMemo<ReportPage[]>(
     () => {
@@ -922,10 +953,10 @@ function PairShare({
       return [
         { label: 'nota e veredito', draw: draw1 },
         { label: 'impressão digital lado a lado', draw: draw2 },
-        { label: 'teclas, hábitos e conexão', draw: draw3 },
+        { label: behaviorOnly ? 'teclas e hábitos' : 'teclas, hábitos e conexão', draw: draw3 },
       ]
     },
-    [key],
+    [key, behaviorOnly],
   )
   return <ShareReport pages={pages} fileName={`smurf-${a.name}-x-${b.name}`} />
 }
