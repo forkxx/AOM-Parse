@@ -412,6 +412,10 @@ export function fetchBehaviorIndex() {
   return behaviorIndex
 }
 
+/** Disparado (uma vez por visita) quando o servidor diz que a cota de gravação do banco acabou por hoje. */
+export const DB_FULL_EVENT = 'aom-parse:db-full'
+let dbFull = false
+
 /**
  * Envia ao banco as impressões digitais de um replay lido no navegador (o arquivo não sai do aparelho).
  * Devolve 'saved', 'exists' (a partida já estava no banco) ou null se não deu para enviar.
@@ -430,9 +434,15 @@ export async function uploadFingerprints(payload: {
   matchId?: number
   fingerprints: { slot: number; data: import('@aom-parse/parser').ReplayFingerprint }[]
 }): Promise<'saved' | 'replaced' | 'exists' | null> {
-  if (BASE === AOMSTATS) return null
+  if (BASE === AOMSTATS || dbFull) return null
   try {
     const res = await fetch(`${BASE}/history/upload`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) })
+    if (res.status === 503 && ((await res.json().catch(() => ({}))) as { full?: boolean }).full) {
+      // Cota de gravação do dia acabou: não tenta de novo nesta visita e avisa a tela uma vez.
+      dbFull = true
+      window.dispatchEvent(new Event(DB_FULL_EVENT))
+      return null
+    }
     if (!res.ok) return null
     return ((await res.json()) as { status: 'saved' | 'replaced' | 'exists' }).status
   } catch {

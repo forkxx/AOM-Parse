@@ -6,8 +6,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { gunzipSync } from 'fflate'
 import { countryMap } from './country.js'
 import { FINGERPRINT_VERSION, type ReplayFingerprint } from '@aom-parse/parser'
-import { d1, findD1 } from './db.js'
-import { computeRegions, computeSimilarity, regionsSql, similaritySql, type StoredRow } from './similarity.js'
+import { d1, d1Usage, D1_FREE, findD1 } from './db.js'
+import { computeRegions, computeSimilarity, diffSql, regionTable, similarityTables, type TableRows, type StoredRow } from './similarity.js'
 
 const env = process.env
 const token = env.CLOUDFLARE_API_TOKEN
@@ -39,10 +39,23 @@ for (;;) {
   after = Number(page[page.length - 1]!.rid)
 }
 
+/** Estado atual de uma tabela calculada (leituras são baratas no D1: 5 milhões por dia). */
+async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
+  const out: Record<string, unknown>[] = []
+  const order = t.cols.slice(0, t.pk).join(', ')
+  for (let offset = 0; ; offset += 2000) {
+    const page = await db.query(`SELECT ${t.cols.join(', ')} FROM ${t.table} ORDER BY ${order} LIMIT 2000 OFFSET ${offset}`)
+    out.push(...page)
+    if (page.length < 2000) return out
+  }
+}
+
 const t = Date.now()
 const result = computeSimilarity(rows)
 const compareSecs = Math.round((Date.now() - t) / 1000)
-const statements = similaritySql(result, Math.floor(Date.now() / 1000))
+const now = Math.floor(Date.now() / 1000)
+// Só as linhas que mudaram são gravadas (o D1 grátis aceita 100 mil linhas escritas por dia; regravar tudo gastava ~45 mil).
+const tables: TableRows[] = similarityTables(result, now)
 
 // Região pelo servidor: precisa do país de todo jogador, do dump semanal do ranking (baixado pelo workflow, em cache).
 const dump = env.LEADERBOARD_DUMP
@@ -50,17 +63,41 @@ let regionLine = 'Regiões: sem o dump do ranking (LEADERBOARD_DUMP)'
 if (dump && existsSync(dump)) {
   const countries = countryMap(new TextDecoder().decode(gunzipSync(new Uint8Array(readFileSync(dump)))))
   const regions = computeRegions(rows, countries)
-  statements.push(...regionsSql(regions))
+  tables.push(regionTable(regions))
   const withEstimate = regions.filter((r) => r.zone).length
   const mismatch = regions.filter((r) => r.consistent === false && r.confidence !== 'baixa').length
   regionLine = `Regiões: ${regions.length} contas, ${withEstimate} com estimativa, ${mismatch} com confiança média/alta que não batem com a bandeira (${countries.size} países no dump)`
 }
+const statements: string[] = []
+const diffLines: string[] = []
+const diffTotals = { written: 0, deleted: 0 }
+for (const t of tables) {
+  const old = await readAll(t)
+  const d = diffSql(t, old)
+  statements.push(...d.sql)
+  diffTotals.written += d.written
+  diffTotals.deleted += d.deleted
+  diffLines.push(`${t.table}: ${d.written} gravadas, ${d.deleted} apagadas (de ${t.rows.length})`)
+}
+// Cada linha gravada conta 2 ou 3 vezes com os índices. Se não cabe no que sobrou da cota de hoje, deixa para amanhã
+// em vez de parar no meio (o site continua com o cálculo de ontem).
+const usage = await d1Usage(token, account)
+const estimate = diffTotals.written * 3 + diffTotals.deleted * 2
+if (usage && usage.rowsWritten + estimate > D1_FREE.rowsWritten * 0.97) {
+  console.log(`::warning::Cálculo não gravado: precisa de ~${estimate} linhas e o banco já usou ${usage.rowsWritten} das ${D1_FREE.rowsWritten} de hoje.`)
+  process.exit(0)
+}
+statements.push(
+  `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_computed_at', '${now}');`,
+  `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_compared', '${result.compared}');`,
+)
 for (const sql of statements) await db.query(sql)
 const lines = [
   `Impressões digitais lidas: ${rows.length}`,
   `Contas: ${result.profiles.length} (${result.compared} com partidas suficientes para comparar)`,
   `Pares guardados: ${result.similar.length}`,
   regionLine,
+  `Linhas alteradas: ${diffLines.join('; ')}`,
   `Tempo da comparação: ${compareSecs}s; ${statements.length} comandos gravados`,
 ]
 console.log(lines.join('\n'))

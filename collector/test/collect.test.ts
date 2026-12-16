@@ -4,8 +4,8 @@ import { describe, expect, it } from 'vitest'
 import { FINGERPRINT_VERSION, PARSER_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from '../src/aomstats.js'
 import { collect, DEFAULTS, NO_REPLAY_ERROR, track } from '../src/collect.js'
-import { insertMany, MAX_PARAMS, type Db } from '../src/db.js'
-import { pickReplays, type WorldsEdgeClient } from '../src/worldsedge.js'
+import { insertMany, MAX_PARAMS, replayBudget, type Db } from '../src/db.js'
+import { latestStarts, pickReplays, type WorldsEdgeClient } from '../src/worldsedge.js'
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
 const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
@@ -80,6 +80,42 @@ const opts = (seeds: number[], extra: Partial<Record<keyof typeof DEFAULTS, numb
 })
 
 describe('coletor', () => {
+  it('não lista no aomstats as contas que a World\'s Edge mostra sem partida nova', async () => {
+    const db = memoryDb()
+    const m1 = await fakeMatch(1, 'oasis-odi-vs-fux.mythrec')
+    const seed = m1.players[0]!.profileId
+    const asked: number[] = []
+    const client = fakeClient({ [seed]: [m1] })
+    const base = client.matches
+    client.matches = async (id) => (id === seed && asked.push(id), base(id))
+    const we: WorldsEdgeClient = { ...fakeWe({}), recentStarts: async (ids) => new Map(ids.map((id) => [id, NOW - 3600])) }
+    // Primeira vez: last_played desconhecido, lista no aomstats.
+    await collect(db, client, { ...opts([seed]), worldsEdge: we })
+    expect(asked).toEqual([seed])
+    // Depois: a World's Edge diz que a última partida é a mesma já conhecida.
+    const r = await collect(db, client, { ...opts([seed]), worldsEdge: we })
+    expect(asked).toEqual([seed])
+    expect(r.quiet).toBe(1)
+    // Partida nova: volta a listar.
+    await collect(db, client, { ...opts([seed]), worldsEdge: { ...we, recentStarts: async (ids) => new Map(ids.map((id) => [id, NOW])) } })
+    expect(asked).toEqual([seed, seed])
+  })
+
+  it('latestStarts pega a partida mais recente de cada conta pedida', () => {
+    const data = { matchHistoryStats: [
+      { startgametime: 10, matchhistoryreportresults: [{ profile_id: 1 }, { profile_id: 2 }] },
+      { startgametime: 30, matchhistoryreportresults: [{ profile_id: 1 }, { profile_id: 9 }] },
+    ] }
+    expect([...latestStarts(data, [1, 2])]).toEqual([[1, 30], [2, 10]])
+  })
+
+  it('freio de escrita: menos replays perto do limite diário do D1', () => {
+    expect(replayBudget(300, null)).toBe(300)
+    expect(replayBudget(300, { rowsWritten: 50_000, rowsRead: 0, at: 0 })).toBe(300)
+    expect(replayBudget(300, { rowsWritten: 87_500, rowsRead: 0, at: 0 })).toBe(150)
+    expect(replayBudget(300, { rowsWritten: 96_000, rowsRead: 0, at: 0 })).toBe(0)
+  })
+
   it('guarda a impressão digital de todos os jogadores e não baixa o mesmo replay duas vezes', async () => {
     const db = memoryDb()
     const m1 = await fakeMatch(1, 'oasis-odi-vs-fux.mythrec')

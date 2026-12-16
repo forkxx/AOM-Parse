@@ -12,7 +12,8 @@ import { aomstatsClient } from './aomstats.js'
 import { worldsEdgeClient } from './worldsedge.js'
 import { collect, DEFAULTS } from './collect.js'
 import { syncCountry } from './country.js'
-import { d1, d1Size, findD1 } from './db.js'
+import { d1, d1Size, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget } from './db.js'
+import { saveTotals } from './totals.js'
 
 const env = process.env
 const token = env.CLOUDFLARE_API_TOKEN
@@ -37,6 +38,21 @@ const db = d1(token, account, databaseId)
 const tracked = JSON.parse(readFileSync(new URL('../tracked.json', import.meta.url), 'utf8')) as { contas: ({ id: number } | number)[] }
 const extra = (env.EXTRA_PROFILES ?? '').split(/[\s,;]+/).filter(Boolean).map(Number)
 const num = (v: string | undefined, d: number) => (v && Number.isFinite(Number(v)) ? Number(v) : d)
+
+// Freio de escrita: o D1 grátis aceita 100 mil linhas escritas por dia na conta toda. Perto do limite, baixa menos
+// replays; acima de 95%, nem começa (a gravação falharia com o erro 7500 até a meia-noite UTC).
+const usage = await d1Usage(token, account)
+const usageLine = usage
+  ? `Uso do D1 hoje: ${usage.rowsWritten} de ${D1_FREE.rowsWritten} linhas escritas, ${usage.rowsRead} lidas`
+  : 'Uso do D1 hoje: indisponível (o token precisa de Account Analytics: Read para o freio de escrita)'
+console.log(usageLine)
+const wantReplays = num(env.MAX_REPLAYS, DEFAULTS.maxReplays)
+const budget = replayBudget(wantReplays, usage)
+if (budget === 0) {
+  console.log(`::warning::Coleta pulada: o banco já usou ${usage!.rowsWritten} das ${D1_FREE.rowsWritten} linhas escritas de hoje. Volta depois da meia-noite UTC (21h em Brasília).`)
+  process.exit(0)
+}
+if (budget < wantReplays) console.log(`::notice::Freio de escrita: ${budget} replays nesta execução (em vez de ${wantReplays}).`)
 
 const started = Date.now()
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null
@@ -66,12 +82,17 @@ try {
     ...DEFAULTS,
     seeds: [...tracked.contas.map((c) => (typeof c === 'number' ? c : c.id)), ...extra],
     maxProfiles: num(env.MAX_PROFILES, DEFAULTS.maxProfiles),
-    maxReplays: num(env.MAX_REPLAYS, DEFAULTS.maxReplays),
+    maxReplays: budget,
     deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
     worldsEdge: worldsEdgeClient(1000),
     log: (line) => console.log(line),
   })
 } catch (err) {
+  if (isWriteLimitError(err)) {
+    // Nem dá para gravar o erro no banco: avisa no log do GitHub, com a explicação.
+    console.log("::error::O banco D1 atingiu o limite grátis de 100 mil linhas escritas por dia (erro 7500). As coletas voltam depois da meia-noite UTC (21h em Brasília).")
+    throw err
+  }
   await db.query("UPDATE runs SET finished_at = ?, status = 'error', country = ?, error_log = ? WHERE id = ?", [
     Math.floor(Date.now() / 1000),
     countryLine,
@@ -99,9 +120,16 @@ await db.query(
   ],
 )
 
+try {
+  await saveTotals(db, Math.floor(Date.now() / 1000), usage)
+} catch (err) {
+  console.log(`Totais da aba Coletas: erro (${err instanceof Error ? err.message : err})`)
+}
+
 const lines = [
+  usageLine,
   countryLine,
-  `Contas verificadas: ${report.profiles}`,
+  `Contas verificadas: ${report.profiles}${report.quiet ? ` (${report.quiet} sem partida nova, pela World's Edge)` : ''}`,
   `Replays guardados: ${report.parsed} (${report.fingerprints} impressões digitais)`,
   `Replays da World's Edge (fora do aomstats): ${report.worldsEdge}`,
   `Reprocessadas por correção do parser: ${report.reparsed}`,

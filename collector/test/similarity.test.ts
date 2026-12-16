@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { fingerprintReplay, readReplay } from '@aom-parse/parser'
-import { computeSimilarity, similaritySql, type StoredRow } from '../src/similarity.js'
+import { computeSimilarity, diffSql, similaritySql, similarityTables, type StoredRow } from '../src/similarity.js'
 
 const dir = new URL('../../packages/parser/fixtures/', import.meta.url)
 
@@ -43,5 +43,34 @@ describe('semelhanças pelo banco', async () => {
     expect((raw.prepare('SELECT COUNT(*) AS n FROM profiles').get() as { n: number }).n).toBe(result.profiles.length)
     expect((raw.prepare('SELECT COUNT(*) AS n FROM similar').get() as { n: number }).n).toBe(result.similar.length)
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").get()).toEqual({ value: '123' })
+  })
+
+  it('gravação incremental escreve só o que mudou e chega ao mesmo resultado do SQL completo', () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'))
+    const all = (t: string) => raw.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]
+    const apply = (result: ReturnType<typeof computeSimilarity>, now: number) => {
+      let written = 0
+      for (const t of similarityTables(result, now)) {
+        const d = diffSql(t, all(t.table))
+        d.sql.forEach((sql) => raw.exec(sql))
+        written += d.written + d.deleted
+      }
+      return written
+    }
+    const full = computeSimilarity(rows, { minReplays: 2, maxReplays: 30, top: 5 })
+    expect(apply(full, 1)).toBeGreaterThan(0)
+    // Mesmo cálculo no dia seguinte: nada a gravar.
+    expect(apply(full, 2)).toBe(0)
+    // Menos contas: as que sumiram são apagadas e o estado bate com o SQL completo.
+    const fewer = computeSimilarity(rows.filter((r) => r.profile_id !== rows[0]!.profile_id), { minReplays: 2, maxReplays: 30, top: 5 })
+    expect(apply(fewer, 3)).toBeGreaterThan(0)
+    const ref = new DatabaseSync(':memory:')
+    ref.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'))
+    for (const sql of similaritySql(fewer, 3)) ref.exec(sql)
+    for (const t of ['profiles', 'similar', 'hotkeys', 'behavior']) {
+      const strip = (r: Record<string, unknown>[]) => r.map(({ computed_at: _c, ...x }) => JSON.stringify(x)).sort()
+      expect(strip(all(t))).toEqual(strip(ref.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]))
+    }
   })
 })

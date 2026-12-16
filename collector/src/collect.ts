@@ -59,7 +59,12 @@ export interface CollectReport {
   reparsed: number
   /** As primeiras mensagens de erro (para a aba "Coletas"). */
   errorLines: string[]
+  /** Contas que a World's Edge mostrou sem partida nova (não listadas no aomstats). */
+  quiet?: number
 }
+
+/** Contas por pedido de partidas recentes à World's Edge. */
+export const WE_HISTORY_BATCH = 10
 
 export const DEFAULTS = {
   maxProfiles: 200,
@@ -96,7 +101,10 @@ export async function track(db: Db, ids: number[], source: Source, now: number, 
       `INSERT INTO tracked (profile_id, source, added_at, last_played) VALUES ${chunk.map(() => tuple).join(', ')}
        ON CONFLICT (profile_id) DO UPDATE SET
          source = CASE WHEN ${RANK_SQL('excluded.source')} < ${RANK_SQL('tracked.source')} THEN excluded.source ELSE tracked.source END,
-         last_played = MAX(COALESCE(tracked.last_played, 0), COALESCE(excluded.last_played, 0))`,
+         last_played = MAX(COALESCE(tracked.last_played, 0), COALESCE(excluded.last_played, 0))
+       -- Só regrava quando algo muda: no D1 grátis cada linha escrita conta para o limite diário.
+       WHERE ${RANK_SQL('excluded.source')} < ${RANK_SQL('tracked.source')}
+          OR COALESCE(excluded.last_played, 0) > COALESCE(tracked.last_played, 0)`,
       chunk.flat(),
     )
   }
@@ -224,7 +232,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   // Quem verificar: semente e site a cada execução; brasileiros e adversários depois de `opponentRecheckSecs`, e só os
   // que jogaram nos últimos 45 dias (ou que ainda não sabemos). As que estão há mais tempo sem verificação primeiro.
   const due = await db.query(
-    `SELECT profile_id, source FROM tracked
+    `SELECT profile_id, source, last_played FROM tracked
      WHERE source IN ('seed', 'site')
         OR ((last_checked IS NULL OR last_checked < ?) AND (last_played IS NULL OR last_played > ?))
      ORDER BY CASE WHEN source IN ('seed', 'site') THEN 0 ELSE 1 END, COALESCE(last_checked, 0)
@@ -234,10 +242,43 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   const [{ n: opponentCount = 0 } = {}] = await db.query(`SELECT COUNT(*) AS n FROM tracked WHERE source = 'opponent'`)
   let opponentRoom = Math.max(0, opts.maxOpponents - Number(opponentCount))
 
+  // Pergunta antes à World's Edge, 10 contas por pedido, quem jogou depois da última partida conhecida: as outras não
+  // precisam ser listadas no aomstats (3 pedidos por conta). Numa coleta típica, 2 de cada 3 contas não tinham nada novo.
+  const quiet = new Set<number>()
+  if (we?.recentStarts) {
+    const known = due.filter((r) => r.last_played != null)
+    let weFails = 0
+    for (let i = 0; i < known.length && weFails < 3; i += WE_HISTORY_BATCH) {
+      if (Date.now() > listDeadline) break
+      const chunk = known.slice(i, i + WE_HISTORY_BATCH)
+      try {
+        const latest = await we.recentStarts(chunk.map((r) => Number(r.profile_id)))
+        for (const r of chunk) {
+          const id = Number(r.profile_id)
+          if ((latest.get(id) ?? 0) <= Number(r.last_played)) quiet.add(id)
+        }
+      } catch (err) {
+        weFails++
+        log(`World's Edge (partidas recentes): ${describe(err)}`)
+      }
+    }
+    if (quiet.size) {
+      const ids = [...quiet]
+      for (let i = 0; i < ids.length; i += 90) {
+        const chunk = ids.slice(i, i + 90)
+        await db.query(`UPDATE tracked SET last_checked = ? WHERE profile_id IN (${chunk.map(() => '?').join(', ')})`, [now(), ...chunk])
+      }
+      report.profiles += quiet.size
+      report.quiet = quiet.size
+      log(`${quiet.size} contas sem partida nova desde a última verificação (World's Edge): não listadas no aomstats.`)
+    }
+  }
+
   const candidates = new Map<number, Match>()
   for (const row of due) {
     if (Date.now() > listDeadline) break
     const profileId = Number(row.profile_id)
+    if (quiet.has(profileId)) continue
     let matches: Match[]
     try {
       matches = await client.matches(profileId)

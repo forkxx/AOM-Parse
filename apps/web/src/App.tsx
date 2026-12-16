@@ -8,6 +8,7 @@ import { ReportView, Reports } from './pages/Reports'
 import { Collections } from './pages/Collections'
 import { InstallButton } from './InstallButton'
 import { ToastProvider } from './ui/Toast'
+import { DbFullNotice } from './DbFullNotice'
 import { IconDatabase, IconEye, IconHome, IconUpload, IconUser } from './ui/icons'
 
 // Roteamento por hash: funciona em qualquer hospedagem estática sem configurar fallback.
@@ -70,6 +71,7 @@ export function App() {
 
   return (
     <ToastProvider>
+      <DbFullNotice />
       <header className="topbar">
         <a href="#/" className="brand">
           <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width="30" height="30" />

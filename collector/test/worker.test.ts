@@ -74,6 +74,16 @@ describe('Worker /history', () => {
     const stats = await (await worker.fetch(new Request('https://x/history/stats'), env)).json()
     expect(stats).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
 
+    // Com os totais guardados pelo coletor, o Worker não varre as tabelas e devolve o mesmo resultado.
+    const { saveTotals } = await import('../src/totals.js')
+    await saveTotals(db, 5, { rowsWritten: 10, rowsRead: 20, at: 5 })
+    const col2 = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
+    expect(col2.totals).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
+    expect(col2.sources).toEqual(col.sources)
+    expect(col2.usage).toEqual({ rowsWritten: 10, rowsRead: 20, at: 5 })
+    const stats2 = await (await worker.fetch(new Request('https://x/history/stats'), env)).json()
+    expect(stats2).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
+
     const opponent = players[1]!.profileId!
     expect((await worker.fetch(new Request(`https://x/history/track/${opponent}`, { method: 'POST' }), env)).status).toBe(200)
     await worker.fetch(new Request('https://x/history/track/123', { method: 'POST' }), env)
