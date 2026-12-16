@@ -106,15 +106,15 @@ function playersFrom(keys: Map<string, ProfileValue>, mapScript: MapScript | nul
  * (build, mapa, jogadores). Para os comandos, use readReplay.
  */
 export async function readReplayOverview(file: Uint8Array): Promise<ReplayOverview> {
-  const { layers, raw, data } = await decompressReplay(file)
-  return overviewFrom(file, layers, raw, data)
+  const { layers, raw, data, headerOffset } = await decompressReplay(file)
+  return overviewFrom(file, layers, raw, data, headerOffset)
 }
 
-function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, data: Uint8Array): ReplayOverview {
+function overviewFrom(file: Uint8Array, layers: Container[], raw: Uint8Array, data: Uint8Array, headerOffset?: number): ReplayOverview {
   const header = parseHeaderTree(data)
   const profileKeys = parseProfileKeys(data, header)
   const seed = profileKeys.get('gamerandomseed')
-  const envelope = parseEnvelope(raw)
+  const envelope = parseEnvelope(raw, headerOffset)
   let mapScript: MapScript | null = null
   try {
     mapScript = readMapScript(data, header)
@@ -162,8 +162,15 @@ export interface Replay extends ReplayOverview {
 
 /** Lê o replay inteiro: cabeçalho e log de comandos. */
 export async function readReplay(file: Uint8Array): Promise<Replay> {
-  const { layers, raw, data } = await decompressReplay(file)
-  const overview = overviewFrom(file, layers, raw, data)
+  const { layers, raw, data, headerOffset } = await decompressReplay(file)
+  const overview = overviewFrom(file, layers, raw, data, headerOffset)
+  const { envelope } = overview
+  const commands = parseCommandLog(raw, envelope.commandLogOffset, envelope.ticks, overview.build?.number, envelope.version)
+  // Envelope 5 não grava o número de lotes: vale o que foi lido.
+  if (!envelope.ticks) {
+    envelope.ticks = commands.batches.length
+    envelope.durationSecs = envelope.ticks / 20
+  }
   const tables = readGameTables(data, overview.header)
   let snapshot: MapSnapshot | null = null
   try {
@@ -173,7 +180,7 @@ export async function readReplay(file: Uint8Array): Promise<Replay> {
   }
   return {
     ...overview,
-    commands: parseCommandLog(raw, overview.envelope.commandLogOffset, overview.envelope.ticks, overview.build?.number),
+    commands,
     tables,
     xmbFiles: [...parseXmbMap(data, overview.header).keys()],
     snapshot,

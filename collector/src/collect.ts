@@ -339,6 +339,21 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     }
   }
 
+  // Partidas de 2024 (envelope 5) que o parser recusava com 'Esperado nó raiz "BG"': desde a versão 4 do parser ele lê
+  // esse formato, então baixa e processa de novo.
+  if (reparseLimit > 0) {
+    const rows = await db.query(
+      `SELECT match_id, start, map, duration, leaderboard, players, replay_file FROM matches
+       WHERE status = 'error' AND error LIKE 'Esperado nó raiz%' ORDER BY start DESC LIMIT ?`,
+      [reparseLimit],
+    )
+    for (const r of rows) {
+      const file = String(r.replay_file ?? '')
+      const m = fromRow(r, file && file !== 'worldsedge' && file !== 'upload' ? [file] : [])
+      if (!candidates.has(m.id) && !reparse.has(m.id)) candidates.set(m.id, m)
+    }
+  }
+
   const queue = [
     ...reparseQueue,
     ...[...candidates.values()].sort((a, b) => downloadPriority(a) - downloadPriority(b) || b.start - a.start),
