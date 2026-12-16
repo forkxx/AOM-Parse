@@ -39,7 +39,13 @@ interface CollectorStatus {
   sources: { source: string; accounts: number; checked: number; with_data: number }[]
   runs: Run[]
   errors: { match_id: number; start: number; map: string; error: string; collected_at: number }[]
+  /** Linhas lidas e escritas hoje no D1 (medido pelo coletor no começo da última execução). */
+  usage?: { rowsWritten: number; rowsRead: number; at: number } | null
 }
+
+/** Cota diária do D1 grátis (zera à meia-noite UTC). */
+const WRITE_LIMIT = 100_000
+const READ_LIMIT = 5_000_000
 
 const REPO = 'https://github.com/forkxx/aom-parse'
 /** Limite de armazenamento do D1 grátis. */
@@ -161,6 +167,7 @@ function CollectionsBody({ status }: { status: CollectorStatus }) {
   const br = sources.find((s) => s.source === 'country')
   const pendingNow = lastDone?.pending ?? 0
   const accounts = sources.reduce((a, s) => a + s.accounts, 0)
+  const usage = status.usage ?? null
 
   return (
     <>
@@ -180,6 +187,11 @@ function CollectionsBody({ status }: { status: CollectorStatus }) {
         ) : (
           <strong>Nenhuma coleta registrada ainda.</strong>
         )}{' '}
+        {usage && usage.rowsWritten >= WRITE_LIMIT * 0.95 && (
+          <>
+            <strong>O banco está perto do limite de gravações de hoje</strong>: as coletas ficam pausadas até as 21h (Brasília).{' '}
+          </>
+        )}
         {next ? `Próxima: ${next.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.` : 'Próxima: em instantes.'}
       </section>
 
@@ -219,6 +231,12 @@ function CollectionsBody({ status }: { status: CollectorStatus }) {
           </>
         )}
         {dbBytes != null && <Meter label={`Uso do banco grátis (${mb(dbBytes)} de 5 GB)`} value={dbBytes} max={DB_LIMIT} />}
+        {usage && new Date(usage.at * 1000).toISOString().slice(0, 10) === new Date(now * 1000).toISOString().slice(0, 10) && (
+          <>
+            <Meter label={`Gravações de hoje (${n(usage.rowsWritten)} de ${n(WRITE_LIMIT)} linhas; zera às 21h)`} value={usage.rowsWritten} max={WRITE_LIMIT} />
+            <Meter label={`Leituras de hoje (${n(usage.rowsRead)} de ${n(READ_LIMIT)} linhas)`} value={usage.rowsRead} max={READ_LIMIT} />
+          </>
+        )}
       </div>
       {pendingNow > 0 && (
         <p className="muted">

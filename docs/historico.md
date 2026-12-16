@@ -140,3 +140,23 @@ Cloudflare. Fica para quando valer a pena, de preferência só para os casos sus
   salva o relatório** até o jogador enviar replays dela; com os replays, o relatório é gerado e salvo.
 - Um relatório salvo pode ser continuado: ao abrir o link, dá para colar mais contas ou enviar mais replays. A nova
   análise é salva com **outro link** (campo `parent` aponta para o anterior), e o link antigo continua valendo.
+
+## Cota diária do D1 (plano grátis)
+
+O D1 grátis aceita **100 mil linhas escritas** e 5 milhões de linhas lidas por dia, somando todos os bancos da conta (cada índice conta como mais uma linha escrita). Em 16/12/2026 o banco bateu o limite e as coletas pararam até a meia-noite UTC. Desde então:
+
+- o cálculo diário de semelhanças grava **só as linhas que mudaram** (`diffSql` em `collector/src/similarity.ts`) em vez de apagar e regravar as tabelas;
+- o coletor mede o uso do dia pela API de analytics da Cloudflare antes de começar e baixa menos replays acima de 80% (pula a execução acima de 95%). Para isso o token `CLOUDFLARE_API_TOKEN` precisa também da permissão **Account > Account Analytics > Read**; sem ela, o coletor segue sem o freio;
+- a coleta pergunta antes à World's Edge, 10 contas por pedido, quem jogou partida nova, e só lista no aomstats essas contas;
+- os totais da aba Coletas ficam guardados em `meta` (`collector_totals`), em vez de contados a cada visita;
+- quando a cota acaba, o Worker responde 503 com `full: true` e o site avisa que as análises não ficam guardadas até as 21h (Brasília).
+
+## Coleta de hora em hora pelo Cron Trigger do Worker
+
+O Worker tem um Cron Trigger (`proxy/wrangler.toml`) que dispara o workflow "Coletar histórico" de hora em hora, sem deixar uma máquina do GitHub parada em `sleep`. Para ligar:
+
+1. crie um token fine-grained do GitHub só para este repositório, com **Actions: Read and write**;
+2. salve como secret do repositório `COLLECTOR_DISPATCH_TOKEN` e rode o workflow "Deploy proxy" (ele passa o token ao Worker);
+3. crie a variável do repositório `WORKER_CRON = true`, que desliga o passo de agendamento antigo do workflow.
+
+Sem o token, tudo continua como antes.

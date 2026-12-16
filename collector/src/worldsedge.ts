@@ -21,6 +21,30 @@ export interface WorldsEdgeClient {
   /** Para cada partida com replay disponível, o maior arquivo enviado. Partidas sem replay ficam de fora. */
   replayFiles(matchIds: number[]): Promise<Map<number, WeReplay>>
   download(url: string): Promise<Uint8Array>
+  /**
+   * Início da partida mais recente de cada conta (getRecentMatchHistory aceita vários profile_ids por pedido). Contas sem
+   * partida recente ficam de fora. Opcional: sem ele, o coletor lista todas as contas no aomstats.
+   */
+  recentStarts?(profileIds: number[]): Promise<Map<number, number>>
+}
+
+interface RecentHistoryResponse {
+  result?: { code?: number; message?: string }
+  matchHistoryStats?: { startgametime?: number; matchhistoryreportresults?: { profile_id?: number }[] }[]
+}
+
+/** Para cada conta pedida, o maior startgametime em que ela aparece. */
+export function latestStarts(data: RecentHistoryResponse, ids: number[]): Map<number, number> {
+  const want = new Set(ids)
+  const out = new Map<number, number>()
+  for (const m of data.matchHistoryStats ?? []) {
+    const start = Number(m.startgametime) || 0
+    for (const r of m.matchhistoryreportresults ?? []) {
+      if (typeof r.profile_id !== 'number' || !want.has(r.profile_id)) continue
+      if (start > (out.get(r.profile_id) ?? 0)) out.set(r.profile_id, start)
+    }
+  }
+  return out
 }
 
 interface ReplayFilesResponse {
@@ -66,6 +90,13 @@ export function worldsEdgeClient(delayMs = 1000): WorldsEdgeClient {
     },
     async download(url) {
       return new Uint8Array(await (await get(url)).arrayBuffer())
+    },
+    async recentStarts(profileIds) {
+      if (!profileIds.length) return new Map()
+      const ids = encodeURIComponent(`[${profileIds.join(',')}]`)
+      const data = (await (await get(`${WORLDS_EDGE}/getRecentMatchHistory?title=athens&profile_ids=${ids}`)).json()) as RecentHistoryResponse
+      if (data.result?.code) throw new Error(`World's Edge: ${data.result.message ?? data.result.code}`)
+      return latestStarts(data, profileIds)
     },
   }
 }

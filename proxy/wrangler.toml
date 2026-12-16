@@ -3,3 +3,7 @@ name = "aom-parse-proxy"
 main = "aomstats-worker.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
+
+# Dispara a coleta de hora em hora (veja dispatchCollector no Worker). Precisa do secret GITHUB_DISPATCH_TOKEN.
+[triggers]
+crons = ["17 * * * *"]

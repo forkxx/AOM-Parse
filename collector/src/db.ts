@@ -77,3 +77,62 @@ export async function insertMany(db: Db, head: string, rows: Param[][]): Promise
     await db.query(`${head} ${chunk.map(() => tuple).join(', ')}`, chunk.flat())
   }
 }
+
+/** Limites diários do plano grátis do D1 (somados entre todos os bancos da conta). */
+export const D1_FREE = { rowsWritten: 100_000, rowsRead: 5_000_000 }
+
+export interface D1Usage {
+  rowsWritten: number
+  rowsRead: number
+  /** Quando foi medido (unix). */
+  at: number
+}
+
+/**
+ * Linhas lidas e escritas hoje (UTC) em todos os bancos D1 da conta, pela API GraphQL de analytics da Cloudflare.
+ * null se o token não tiver a permissão Account Analytics: Read (o coletor segue sem o freio).
+ */
+export async function d1Usage(token: string, accountId: string, now = new Date()): Promise<D1Usage | null> {
+  const date = now.toISOString().slice(0, 10)
+  const query = `query ($account: String!, $date: Date!) { viewer { accounts(filter: { accountTag: $account }) {
+    d1AnalyticsAdaptiveGroups(limit: 1000, filter: { date: $date }) { sum { rowsRead rowsWritten } } } } }`
+  try {
+    const res = await fetch(`${API}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { account: accountId, date } }),
+    })
+    const body = (await res.json()) as {
+      data?: { viewer?: { accounts?: { d1AnalyticsAdaptiveGroups?: { sum?: { rowsRead?: number; rowsWritten?: number } }[] }[] } }
+      errors?: unknown[] | null
+    }
+    const groups = body.data?.viewer?.accounts?.[0]?.d1AnalyticsAdaptiveGroups
+    if (!res.ok || body.errors?.length || !groups) return null
+    let rowsRead = 0
+    let rowsWritten = 0
+    for (const g of groups) {
+      rowsRead += g.sum?.rowsRead ?? 0
+      rowsWritten += g.sum?.rowsWritten ?? 0
+    }
+    return { rowsRead, rowsWritten, at: Math.floor(now.getTime() / 1000) }
+  } catch {
+    return null
+  }
+}
+
+/** Erro 7500 da Cloudflare: o limite diário de escrita do plano grátis acabou (volta à meia-noite UTC). */
+export function isWriteLimitError(err: unknown): boolean {
+  return /\b7500\b|row write limit/i.test(err instanceof Error ? err.message : String(err))
+}
+
+/**
+ * Quantos replays baixar nesta execução, conforme o que sobrou da cota de escrita do dia: tudo abaixo de 80%, nada acima
+ * de 95%, e proporcional entre os dois. Cada replay grava ~10 linhas contando os índices.
+ */
+export function replayBudget(maxReplays: number, usage: D1Usage | null): number {
+  if (!usage) return maxReplays
+  const share = usage.rowsWritten / D1_FREE.rowsWritten
+  if (share >= 0.95) return 0
+  if (share < 0.8) return maxReplays
+  return Math.max(10, Math.round((maxReplays * (0.95 - share)) / 0.15))
+}

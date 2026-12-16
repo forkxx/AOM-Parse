@@ -130,6 +130,22 @@ async function regionOf(env, id) {
   return r ? { ...r, votes: r.votes ? JSON.parse(r.votes) : {}, consistent: r.consistent === null ? null : Boolean(r.consistent) } : null
 }
 
+/** Totais da aba Coletas guardados pelo coletor (meta 'collector_totals'), ou null em bancos antigos. */
+async function savedTotals(env) {
+  const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'collector_totals'").first()
+  if (!row) return null
+  try {
+    return JSON.parse(row.value)
+  } catch {
+    return null
+  }
+}
+
+/** Erro 7500 do D1: acabou a cota grátis de escrita do dia (volta à meia-noite UTC). */
+const isWriteLimit = (err) => /\b7500\b|row write limit/i.test(String(err && err.message ? err.message : err))
+const writeLimitResponse = () =>
+  json({ error: 'o banco atingiu o limite de gravações de hoje; volta às 21h (Brasília)', full: true }, 503)
+
 async function history(request, url, env) {
   if (!env.DB) return json({ error: 'banco de histórico não configurado' }, 503)
   const profile = url.pathname.match(/^\/history\/profile\/(\d{1,12})$/)
@@ -165,6 +181,12 @@ async function history(request, url, env) {
     return json({ profileId: id, tracked, region, matches: matches.map((m) => ({ ...m, players: JSON.parse(m.players) })), fingerprints }, 200, 300)
   }
   if (url.pathname === '/history/stats' && request.method === 'GET') {
+    // Totais guardados pelo coletor no fim de cada execução (sem varrer as tabelas a cada visita).
+    const saved = await savedTotals(env)
+    if (saved) {
+      const t = saved.totals
+      return json({ replays: t.replays, fingerprints: t.fingerprints, players: t.players, tracked: t.tracked, last_collected: t.last_collected }, 200, 300)
+    }
     const row = await env.DB.prepare(
       `SELECT (SELECT COUNT(*) FROM matches WHERE status = 'parsed') AS replays,
               (SELECT COUNT(*) FROM fingerprints) AS fingerprints,
@@ -175,6 +197,30 @@ async function history(request, url, env) {
     return json(row, 200, 300)
   }
   if (url.pathname === '/history/collector' && request.method === 'GET') {
+    const saved = await savedTotals(env)
+    if (saved) {
+      const [runs, errors] = await env.DB.batch([
+        env.DB.prepare(
+          `SELECT id, started_at, finished_at, status, profiles, parsed, fingerprints, no_replay, errors, opponents_added,
+                  pending, country, db_bytes, run_url, error_log
+           FROM runs ORDER BY id DESC LIMIT 15`,
+        ),
+        env.DB.prepare(`SELECT match_id, start, map, error, collected_at FROM matches WHERE status = 'error' ORDER BY collected_at DESC LIMIT 10`),
+      ])
+      return json(
+        {
+          totals: saved.totals,
+          sources: saved.sources,
+          runs: runs.results,
+          errors: errors.results,
+          usage: saved.usage ?? null,
+          totalsAt: saved.at,
+          now: Math.floor(Date.now() / 1000),
+        },
+        200,
+        60,
+      )
+    }
     const [totals, sources, runs, errors] = await env.DB.batch([
       env.DB.prepare(
         `SELECT (SELECT COUNT(*) FROM matches WHERE status = 'parsed') AS replays,
@@ -221,18 +267,50 @@ async function history(request, url, env) {
           .all()
       ).results
     }
-    // Contas que entraram depois do último cálculo: procura direto nas impressões digitais guardadas.
+    // Contas que entraram depois do último cálculo. Por id: direto nas impressões digitais (pelo índice). Por nome: na
+    // tabela tracked (uma linha por conta), em vez de varrer as impressões digitais, a maior tabela do banco.
     if (!results.length) {
-      const where = /^\d{1,12}$/.test(q) ? 'profile_id = ?' : "name LIKE ? ESCAPE '\\'"
-      const arg = /^\d{1,12}$/.test(q) ? Number(q) : `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`
-      results = (
-        await env.DB.prepare(
-          `SELECT profile_id, name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
-           WHERE ${where} AND profile_id IS NOT NULL GROUP BY profile_id ORDER BY replays DESC LIMIT 20`,
-        )
-          .bind(arg)
-          .all()
-      ).results
+      if (/^\d{1,12}$/.test(q)) {
+        results = (
+          await env.DB.prepare(
+            `SELECT profile_id, MAX(name) AS name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
+             WHERE profile_id = ? GROUP BY profile_id`,
+          )
+            .bind(Number(q))
+            .all()
+        ).results
+      } else {
+        const found = (
+          await env.DB.prepare("SELECT profile_id, name FROM tracked WHERE name LIKE ? ESCAPE '\\' LIMIT 20")
+            .bind(`%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
+            .all()
+        ).results
+        if (found.length) {
+          const counts = (
+            await env.DB.prepare(
+              `SELECT profile_id, COUNT(*) AS replays FROM fingerprints WHERE profile_id IN (${found.map(() => '?').join(',')}) GROUP BY profile_id`,
+            )
+              .bind(...found.map((f) => f.profile_id))
+              .all()
+          ).results
+          const n = new Map(counts.map((c) => [c.profile_id, c.replays]))
+          results = found
+            .filter((f) => n.get(f.profile_id))
+            .map((f) => ({ profile_id: f.profile_id, name: f.name, replays: n.get(f.profile_id), uploads: 0, last_match: null }))
+            .sort((a, b) => b.replays - a.replays)
+        }
+        // Último recurso (conta que só aparece em replays enviados pelo site): varre as impressões digitais.
+        if (!results.length) {
+          results = (
+            await env.DB.prepare(
+              `SELECT profile_id, name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
+               WHERE name LIKE ? ESCAPE '\\' AND profile_id IS NOT NULL GROUP BY profile_id ORDER BY replays DESC LIMIT 20`,
+            )
+              .bind(`%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
+              .all()
+          ).results
+        }
+      }
     }
     return json({ results, computedAt: computed ? Number(computed.value) : null }, 200, 60)
   }
@@ -478,7 +556,37 @@ async function reports(request, url, env) {
   return json({ error: 'not found' }, 404)
 }
 
+/**
+ * Cron Trigger (wrangler.toml, de hora em hora): dispara o workflow "Coletar histórico" no GitHub. Substitui o passo
+ * que deixava a máquina do GitHub parada em sleep até a próxima hora. Só age com o secret GITHUB_DISPATCH_TOKEN (token
+ * fine-grained do repositório com Actions: Read and write); sem ele, a corrente antiga do workflow continua valendo.
+ */
+async function dispatchCollector(env) {
+  if (!env.GITHUB_DISPATCH_TOKEN) return 'sem GITHUB_DISPATCH_TOKEN'
+  const repo = env.GITHUB_REPO || 'forkxx/AOM-Parse'
+  const gh = (path, init = {}) =>
+    fetch(`https://api.github.com/repos/${repo}/actions/workflows/collector.yml${path}`, {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${env.GITHUB_DISPATCH_TOKEN}`,
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'aom-parse-proxy',
+        ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      },
+    })
+  // Já tem coleta rodando ou na fila? Então não empilha outra.
+  for (const status of ['in_progress', 'queued']) {
+    const res = await gh(`/runs?status=${status}&per_page=1`)
+    if (res.ok && (await res.json()).total_count > 0) return `coleta ${status}`
+  }
+  const res = await gh('/dispatches', { method: 'POST', body: JSON.stringify({ ref: 'main' }) })
+  return res.ok ? 'disparada' : `GitHub respondeu ${res.status}`
+}
+
 export default {
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(dispatchCollector(env).then((r) => console.log(`Coleta: ${r}`)))
+  },
   async fetch(request, env) {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS') {
@@ -488,6 +596,7 @@ export default {
       try {
         return await (url.pathname.startsWith('/history/') ? history : reports)(request, url, env)
       } catch (err) {
+        if (isWriteLimit(err)) return writeLimitResponse()
         return json({ error: String(err && err.message ? err.message : err) }, 500)
       }
     }

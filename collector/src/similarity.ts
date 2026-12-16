@@ -226,3 +226,123 @@ export function regionsSql(regions: RegionRow[]): string[] {
   }
   return out
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Gravação incremental: o D1 grátis aceita 100 mil linhas escritas por dia (cada índice conta mais uma). Apagar e
+// regravar as tabelas inteiras todo dia gastava ~45 mil; agora só as linhas que mudaram são escritas.
+// ---------------------------------------------------------------------------------------------------------------
+
+type Value = string | number | null
+
+/** Uma tabela calculada: colunas (as primeiras `pk` formam a chave primária) e as linhas novas. */
+export interface TableRows {
+  table: string
+  cols: string[]
+  pk: number
+  rows: Value[][]
+  /** Colunas gravadas só quando a linha muda (ex.: computed_at), fora da comparação. */
+  extra?: { cols: string[]; values: Value[] }
+}
+
+/** As tabelas do cálculo diário no formato de linhas, com os mesmos arredondamentos do SQL completo. */
+export function similarityTables(result: ReturnType<typeof computeSimilarity>, now: number): TableRows[] {
+  return [
+    {
+      table: 'profiles',
+      cols: ['profile_id', 'name', 'replays', 'uploads', 'last_match', 'civs', 'self_score'],
+      pk: 1,
+      extra: { cols: ['computed_at'], values: [now] },
+      rows: result.profiles.map((p) => [p.profileId, p.name, p.replays, p.uploads, p.lastMatch, JSON.stringify(p.civs), r4(p.selfScore)]),
+    },
+    {
+      table: 'similar',
+      cols: ['profile_id', 'rank', 'other_id', 'score', 'together'],
+      pk: 2,
+      rows: result.similar.map((s) => [s.profileId, s.rank, s.otherId, r4(s.score), s.together]),
+    },
+    {
+      table: 'hotkeys',
+      cols: ['profile_id', 'name', 'replays', 'data'],
+      pk: 1,
+      rows: result.hotkeys.map((h) => [h.profileId, h.name, h.replays, JSON.stringify(h.data)]),
+    },
+    {
+      table: 'behavior',
+      cols: ['profile_id', 'name', 'replays', 'data'],
+      pk: 1,
+      rows: result.behavior.map((h) => [h.profileId, h.name, h.replays, JSON.stringify(h.data)]),
+    },
+  ]
+}
+
+export function regionTable(regions: RegionRow[]): TableRows {
+  return {
+    table: 'regions',
+    cols: ['profile_id', 'country', 'flag_zone', 'zone', 'confidence', 'usable', 'informative', 'votes', 'consistent'],
+    pk: 1,
+    rows: regions.map((r) => [
+      r.profileId,
+      r.country,
+      r.flagZone,
+      r.zone,
+      r.confidence,
+      r.usable,
+      r.informative,
+      JSON.stringify(r.votes),
+      r.consistent === null ? null : r.consistent ? 1 : 0,
+    ]),
+  }
+}
+
+/** Valor como o SQL o grava (número, texto ou NULL), para comparar com o que veio do banco. */
+const norm = (v: unknown): string => (v === null || v === undefined ? 'NULL' : typeof v === 'number' ? String(v) : q(String(v)))
+
+/**
+ * Comandos que levam a tabela do estado `old` (linhas lidas do banco, objetos por coluna) para `next`: INSERT ... ON
+ * CONFLICT DO UPDATE só das linhas novas ou diferentes, e DELETE das chaves que sumiram. Cada comando fica abaixo de
+ * ~50 KB, o limite prático da API do D1.
+ */
+export function diffSql(next: TableRows, old: Record<string, unknown>[]): { sql: string[]; written: number; deleted: number } {
+  const key = (vals: string[]) => vals.slice(0, next.pk).join('|')
+  const before = new Map<string, string>()
+  for (const row of old) {
+    const vals = next.cols.map((c) => norm(row[c]))
+    before.set(key(vals), vals.join(','))
+  }
+  const changed: string[] = []
+  const seen = new Set<string>()
+  for (const row of next.rows) {
+    const vals = row.map(norm)
+    const k = key(vals)
+    seen.add(k)
+    const tuple = vals.join(',')
+    if (before.get(k) !== tuple) changed.push(`(${[tuple, ...(next.extra?.values.map(norm) ?? [])].join(',')})`)
+  }
+  const gone = [...before.keys()].filter((k) => !seen.has(k))
+  const sql: string[] = []
+  const pkCols = next.cols.slice(0, next.pk)
+  const allCols = [...next.cols, ...(next.extra?.cols ?? [])]
+  const set = allCols.slice(next.pk).map((c) => `${c} = excluded.${c}`).join(', ')
+  let chunk: string[] = []
+  let size = 0
+  const flush = () => {
+    if (!chunk.length) return
+    sql.push(
+      `INSERT INTO ${next.table} (${allCols.join(', ')}) VALUES\n${chunk.join(',\n')}\nON CONFLICT (${pkCols.join(', ')}) DO ${set ? `UPDATE SET ${set}` : 'NOTHING'};`,
+    )
+    chunk = []
+    size = 0
+  }
+  for (const t of changed) {
+    if (size + t.length > 45_000) flush()
+    chunk.push(t)
+    size += t.length
+  }
+  flush()
+  for (let i = 0; i < gone.length; i += 300) {
+    const part = gone.slice(i, i + 300)
+    if (next.pk === 1) sql.push(`DELETE FROM ${next.table} WHERE ${pkCols[0]} IN (${part.join(', ')});`)
+    else sql.push(`DELETE FROM ${next.table} WHERE (${pkCols.join(', ')}) IN (VALUES ${part.map((k) => `(${k.split('|').join(', ')})`).join(', ')});`)
+  }
+  return { sql, written: changed.length, deleted: gone.length }
+}

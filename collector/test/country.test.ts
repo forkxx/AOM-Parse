@@ -38,7 +38,7 @@ describe('dump do ranking', () => {
     await track(db, [2], 'opponent', 0)
     await track(db, [1, 2, 3], 'country', 0, new Map([[2, 99]]))
     expect(raw.prepare('SELECT profile_id, source, last_played FROM tracked ORDER BY profile_id').all()).toEqual([
-      { profile_id: 1, source: 'site', last_played: 0 },
+      { profile_id: 1, source: 'site', last_played: null },
       { profile_id: 2, source: 'country', last_played: 99 },
       { profile_id: 3, source: 'country', last_played: null },
     ])
