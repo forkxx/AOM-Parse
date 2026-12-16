@@ -2,14 +2,13 @@ import { useState } from 'react'
 import { parseProfileId } from './profileId'
 import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
 import { RegionLine } from './RegionEvidence'
+import { MODERATE, STRONG } from './smurfInsights'
 
 /**
  * Smurf Detector pelo banco (padrão; docs/analise-pelo-banco.md): busca um jogador entre as contas guardadas e mostra
  * as mais parecidas com ele entre todas, calculadas uma vez por dia.
  */
 
-const STRONG = 0.7
-const MODERATE = 0.6
 const MIN_REPLAYS = 3
 
 const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)

@@ -5,12 +5,9 @@ import {
   DISPLAY,
   FOOTER_H,
   GOLD,
-  MODERATE,
   MUTED,
   SOFT,
-  STRONG,
   TEXT,
-  WEAK,
   bar,
   drawFooter,
   drawHeader,
@@ -20,6 +17,8 @@ import {
   glass,
   paintBackground,
   pct,
+  rgba,
+  roundRect,
   shadowText,
   todayLabel,
   wrap,
@@ -28,9 +27,20 @@ import {
   type Format,
 } from './canvas'
 
+import qrcode from 'qrcode-generator'
+
 export type Strength = 'strong' | 'moderate' | 'weak'
 
+/** Escala de cor da nota, a mesma do site: cinza, âmbar e laranja. O vermelho fica só para erro e contradição. */
+export const STRONG = '#f0883e'
+export const MODERATE = '#e3b341'
+export const WEAK = '#8b949e'
+
 export const strengthColor = (s: string) => (s === 'strong' ? STRONG : s === 'moderate' ? MODERATE : WEAK)
+/** Cor de uma semelhança de 0 a 1 na escala da nota. */
+export const scoreColor = (v: number | null) => (v == null ? WEAK : v >= 0.7 ? STRONG : v >= 0.6 ? MODERATE : WEAK)
+
+const CONF_COLOR: Record<string, string> = { baixa: '#e3b341', média: '#d8c06a', alta: '#3fb950' }
 
 export interface SmurfPairData {
   a: string
@@ -42,12 +52,21 @@ export interface SmurfPairData {
   strength: string
   notes: string[]
   groups: { label: string; similarity: number | null }[]
+  /** "baixa", "média" ou "alta". */
+  confidence?: string
+  /** Até 3 motivos a favor, em frases curtas. */
+  reasons?: string[]
+  /** Link do relatório salvo (vira QR code), ou null. */
+  link?: string | null
+  /** Dia do relatório (o salvo, não o de hoje). */
+  date?: string
 }
 
 export interface SmurfSummaryData {
   accounts: number
   replays: number
   pairs: { a: string; b: string; score: number; strength: string }[]
+  date?: string
 }
 
 const CAVEAT = 'Semelhança de hábitos é um indício, não uma prova.'
@@ -79,26 +98,6 @@ export function gauge(ctx: Ctx, cx: number, cy: number, r: number, value: number
   ctx.fillStyle = SOFT
   ctx.fillText('de semelhança', cx, cy + r * 0.5)
   ctx.textAlign = 'left'
-}
-
-/** Lista de grupos de hábitos com barras. Devolve a altura usada. */
-function groupBars(ctx: Ctx, groups: SmurfPairData['groups'], x: number, y: number, w: number, rowH: number) {
-  const labelW = w * 0.46
-  const valueW = 90
-  groups.forEach((g, i) => {
-    const cy = y + i * rowH + rowH / 2
-    font(ctx, BODY, Math.min(30, rowH * 0.42), 500)
-    ctx.fillStyle = TEXT
-    ctx.textBaseline = 'middle'
-    ctx.textAlign = 'left'
-    ctx.fillText(ellipsis(ctx, g.label, labelW - 16), x, cy)
-    bar(ctx, x + labelW, cy - rowH * 0.13, w - labelW - valueW - 14, rowH * 0.26, g.similarity, GOLD)
-    font(ctx, DISPLAY, Math.min(40, rowH * 0.55))
-    ctx.textAlign = 'right'
-    ctx.fillText(pct(g.similarity), x + w, cy + 2)
-    ctx.textAlign = 'left'
-  })
-  return rowH * groups.length
 }
 
 export function namesLine(ctx: Ctx, a: string, b: string, x: number, y: number, w: number, base: number) {
@@ -147,6 +146,105 @@ export function caveat(ctx: Ctx, x: number, y: number, size: number) {
   ctx.fillText(CAVEAT, x, y)
 }
 
+/**
+ * Quebra o texto em até `maxLines` linhas sem cortar: diminui a letra até caber (no mínimo `min`). Devolve as linhas
+ * e o tamanho usado.
+ */
+export function fitLines(ctx: Ctx, text: string, family: string, base: number, maxWidth: number, maxLines: number, weight = 700, min = 16) {
+  for (let size = base; size >= min; size -= 2) {
+    font(ctx, family, size, weight)
+    const lines = wrap(ctx, text, maxWidth, maxLines + 1)
+    if (lines.length <= maxLines && !lines.some((l) => l.endsWith('…'))) return { lines, size }
+  }
+  font(ctx, family, min, weight)
+  return { lines: wrap(ctx, text, maxWidth, maxLines), size: min }
+}
+
+/** Selo arredondado (ex.: "Confiança baixa"). Devolve a largura. */
+export function pill(ctx: Ctx, text: string, x: number, y: number, size: number, color: string, align: 'left' | 'center' = 'left') {
+  font(ctx, BODY, size, 700)
+  const w = ctx.measureText(text).width + size * 1.4
+  const h = size * 1.9
+  const left = align === 'center' ? x - w / 2 : x
+  roundRect(ctx, left, y, w, h, h / 2)
+  ctx.fillStyle = rgba(color, 0.2)
+  ctx.fill()
+  ctx.fillStyle = color
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'middle'
+  ctx.fillText(text, left + size * 0.7, y + h / 2 + 1)
+  ctx.textBaseline = 'alphabetic'
+  return w
+}
+
+/** QR code do link num quadrado branco. */
+export function qr(ctx: Ctx, text: string, x: number, y: number, size: number) {
+  const q = qrcode(0, 'M')
+  q.addData(text)
+  q.make()
+  const n = q.getModuleCount()
+  const margin = 2
+  const cell = size / (n + margin * 2)
+  roundRect(ctx, x, y, size, size, size * 0.06)
+  ctx.fillStyle = '#ffffff'
+  ctx.fill()
+  ctx.fillStyle = '#0b0d11'
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++)
+      if (q.isDark(r, c)) ctx.fillRect(x + (c + margin) * cell, y + (r + margin) * cell, Math.ceil(cell), Math.ceil(cell))
+}
+
+/** Caixa "Por quê" com os motivos a favor, com a letra reduzida até caber em `maxH`. Devolve a altura usada. */
+function reasonsBox(ctx: Ctx, reasons: string[], x: number, y: number, w: number, base: number, maxH = Infinity): number {
+  if (!reasons.length) return 0
+  const layout = (size: number) => {
+    const pad = size * 1.1
+    const items = reasons.map((r) => fitLines(ctx, r, BODY, size, w - pad * 2 - size * 1.4, 2, 500, Math.round(size * 0.8)))
+    const h = pad * 2 + size * 1.5 + items.reduce((s, it) => s + it.lines.length * it.size * 1.32 + size * 0.35, 0)
+    return { size, pad, items, h }
+  }
+  let l = layout(base)
+  while (l.h > maxH && l.size > 16) l = layout(l.size - 2)
+  // Ainda não coube: tenta com um motivo a menos.
+  if (l.h > maxH) return reasons.length > 1 ? reasonsBox(ctx, reasons.slice(0, -1), x, y, w, base, maxH) : 0
+  const { size, pad, items, h } = l
+  glass(ctx, x, y, w, h, 22)
+  font(ctx, BODY, size * 0.72, 700)
+  ctx.fillStyle = MUTED
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillText('POR QUÊ', x + pad, y + pad + size * 0.6)
+  let cy = y + pad + size * 1.5 + size * 0.9
+  items.forEach((it) => {
+    font(ctx, BODY, size, 700)
+    ctx.fillStyle = STRONG
+    ctx.fillText('✓', x + pad, cy)
+    font(ctx, BODY, it.size, 500)
+    ctx.fillStyle = TEXT
+    it.lines.forEach((l, i) => ctx.fillText(l, x + pad + size * 1.4, cy + i * it.size * 1.32))
+    cy += it.lines.length * it.size * 1.32 + size * 0.35
+  })
+  return h
+}
+
+/** Rodapé do cartão 1: QR code do relatório e o link, ou só o endereço do site. Devolve a altura usada. */
+function linkBlock(ctx: Ctx, link: string | null | undefined, x: number, y: number, w: number, size: number) {
+  if (!link) return 0
+  const q = size * 4.6
+  qr(ctx, link, x, y, q)
+  const tx = x + q + size * 1.1
+  font(ctx, BODY, size, 700)
+  ctx.fillStyle = TEXT
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
+  ctx.fillText('Relatório completo', tx, y + size * 1.3)
+  const url = link.replace(/^https?:\/\//, '')
+  const fit = fitLines(ctx, url, BODY, size * 0.82, w - (tx - x), 2, 500, 12)
+  ctx.fillStyle = SOFT
+  fit.lines.forEach((l, i) => ctx.fillText(l, tx, y + size * 2.6 + i * fit.size * 1.3))
+  return q
+}
+
 export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page?: string) {
   const W = f.width
   const H = f.height
@@ -155,57 +253,88 @@ export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Ass
   const footBottom = H - (f.id === 'stories' ? 120 : 44)
   const cw = W - pad * 2
   const color = strengthColor(d.strength)
+  const date = d.date ?? todayLabel()
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', page ? `${page}  ·  ${todayLabel()}` : todayLabel())
-  const groups = d.groups.filter((g) => g.similarity != null)
-  const sub = `${d.replaysA} × ${d.replaysB} replays comparados`
+  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', page ? `${page}  ·  ${date}` : date)
+  const sub = `${d.replaysA} × ${d.replaysB} partidas comparadas`
+  const confText = d.confidence ? `Confiança ${d.confidence}` : null
+  const confColor = CONF_COLOR[d.confidence ?? ''] ?? MUTED
+  const reasons = d.reasons ?? []
+  const caveatY = footBottom - FOOTER_H - 30
 
   if (f.id === 'stories') {
-    let y = top + 68 + 70
+    let y = top + 68 + 60
     // Nomes empilhados, para caberem nicks longos.
     for (const [i, name] of [d.a, d.b].entries()) {
-      const size = fitSize(ctx, name, DISPLAY, 132, cw, 700, 40)
+      const size = fitSize(ctx, name, DISPLAY, 124, cw, 700, 40)
       font(ctx, DISPLAY, size)
       y += size * 0.82
       ctx.textAlign = 'center'
       ctx.textBaseline = 'alphabetic'
       shadowText(ctx, name, W / 2, y)
       if (i === 0) {
-        font(ctx, DISPLAY, 64)
+        font(ctx, DISPLAY, 60)
         ctx.fillStyle = GOLD
-        ctx.fillText('×', W / 2, y + 74)
-        y += 100
+        ctx.fillText('×', W / 2, y + 70)
+        y += 94
       }
     }
     font(ctx, BODY, 30, 500)
     ctx.fillStyle = SOFT
     ctx.textAlign = 'center'
-    ctx.fillText(sub, W / 2, y + 56)
-    y += 56
-    const r = 170
-    gauge(ctx, W / 2, y + 50 + r, r, d.score, color)
-    y += 50 + r * 2
-    font(ctx, DISPLAY, 72)
+    ctx.fillText(sub, W / 2, y + 54)
+    y += 54
+    const r = 150
+    gauge(ctx, W / 2, y + 40 + r, r, d.score, color)
+    y += 40 + r * 2 + 10
+    const t = fitLines(ctx, d.title, BODY, 50, cw, 2, 700, 34)
     ctx.fillStyle = color
     ctx.textAlign = 'center'
-    ctx.textBaseline = 'alphabetic'
-    ctx.fillText(d.title.toUpperCase(), W / 2, y + 20)
-    ctx.textAlign = 'left'
-    y += 60
-    const rows = groups.slice(0, 6)
-    const boxH = rows.length * 68 + 44
-    glass(ctx, pad, y, cw, boxH, 24)
-    groupBars(ctx, rows, pad + 36, y + 22, cw - 72, 68)
-    y += boxH + 56
-    const caveatY = footBottom - FOOTER_H - 30
-    const lines = Math.floor((caveatY - 40 - y) / (28 * 1.4)) + 1
-    if (lines > 0) notesBlock(ctx, d.notes.slice(0, 2), pad, y, cw, 28, Math.min(4, lines))
+    t.lines.forEach((l, i) => ctx.fillText(l, W / 2, y + t.size + i * t.size * 1.18))
+    y += t.size + (t.lines.length - 1) * t.size * 1.18 + t.size * 0.45 + 18
+    if (confText) {
+      pill(ctx, `${confText} · ${d.replaysA} × ${d.replaysB} partidas`, W / 2, y, 26, confColor, 'center')
+      y += 26 * 1.9 + 34
+    }
+    // O QR fica preso embaixo; os motivos usam o espaço que sobra entre o selo e o QR.
+    const linkY = caveatY - 60 - (d.link ? 30 * 4.6 : 0)
+    reasonsBox(ctx, reasons, pad, y, cw, 32, (d.link ? linkY - 40 : caveatY - 50) - y)
+    if (d.link) linkBlock(ctx, d.link, pad, linkY, cw, 30)
     caveat(ctx, pad, caveatY, 28)
   } else if (f.id === 'square') {
     let y = top + 68 + 36
-    const size = namesLine(ctx, d.a, d.b, pad, y + 90, cw, 104)
-    y += 90 + size * 0.15 + 30
-    font(ctx, BODY, 26, 500)
+    const size = namesLine(ctx, d.a, d.b, pad, y + 80, cw, 96)
+    y += 80 + size * 0.15 + 26
+    font(ctx, BODY, 24, 500)
+    ctx.fillStyle = SOFT
+    ctx.textAlign = 'left'
+    ctx.fillText(sub, pad, y)
+    y += 24
+    const r = 130
+    const gx = pad + r + 6
+    gauge(ctx, gx, y + r + 16, r, d.score, color)
+    const rx = pad + r * 2 + 56
+    const rw = W - pad - rx
+    let ry = y + 20
+    const t = fitLines(ctx, d.title, BODY, 40, rw, 3, 700, 26)
+    ctx.fillStyle = color
+    ctx.textAlign = 'left'
+    t.lines.forEach((l, i) => ctx.fillText(l, rx, ry + t.size + i * t.size * 1.15))
+    ry += t.size + (t.lines.length - 1) * t.size * 1.15 + t.size * 0.45 + 14
+    if (confText) {
+      pill(ctx, confText, rx, ry, 22, confColor)
+      ry += 22 * 1.9 + 14
+    }
+    y = Math.max(y + r * 2 + 50, ry + 10)
+    const linkY = caveatY - 44 - (d.link ? 24 * 4.6 : 0)
+    reasonsBox(ctx, reasons, pad, y, cw, 26, (d.link ? linkY - 24 : caveatY - 36) - y)
+    if (d.link) linkBlock(ctx, d.link, pad, linkY, cw, 24)
+    caveat(ctx, pad, caveatY + 4, 22)
+  } else {
+    let y = top + 68 + 30
+    const size = namesLine(ctx, d.a, d.b, pad, y + 100, cw * 0.62, 120)
+    y += 100 + size * 0.15 + 30
+    font(ctx, BODY, 28, 500)
     ctx.fillStyle = SOFT
     ctx.textAlign = 'left'
     ctx.fillText(sub, pad, y)
@@ -213,47 +342,34 @@ export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Ass
     const r = 150
     const gx = pad + r + 10
     gauge(ctx, gx, y + r + 20, r, d.score, color)
-    font(ctx, DISPLAY, fitSize(ctx, d.title.toUpperCase(), DISPLAY, 46, r * 2 + 40))
+    const tx = pad + r * 2 + 60
+    const tw = cw * 0.62 - (tx - pad)
+    const t = fitLines(ctx, d.title, BODY, 48, tw, 3, 700, 28)
     ctx.fillStyle = color
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'alphabetic'
-    ctx.fillText(d.title.toUpperCase(), gx, y + r * 2 + 66)
-    const bx = pad + r * 2 + 70
-    const rows = groups.slice(0, 6)
-    const rowH = 58
-    const boxH = rows.length * rowH + 40
-    glass(ctx, bx - 26, y + 6, W - pad - bx + 26, boxH, 22)
-    groupBars(ctx, rows, bx, y + 26, W - pad - bx - 24, rowH)
-    y = Math.max(y + r * 2 + 100, y + boxH + 40)
-    const nh = notesBlock(ctx, d.notes.slice(0, 1), pad, y, cw, 24, 2)
-    caveat(ctx, pad, Math.max(y + nh + 8, footBottom - FOOTER_H - 24), 24)
-  } else {
-    let y = top + 68 + 30
-    const size = namesLine(ctx, d.a, d.b, pad, y + 110, cw, 130)
-    y += 110 + size * 0.15 + 34
-    font(ctx, BODY, 30, 500)
-    ctx.fillStyle = SOFT
     ctx.textAlign = 'left'
-    ctx.fillText(sub, pad, y)
-    y += 30
-    const r = 170
-    const gx = pad + r + 30
-    gauge(ctx, gx, y + r + 30, r, d.score, color)
-    const title = d.title.toUpperCase()
-    font(ctx, DISPLAY, fitSize(ctx, title, DISPLAY, 54, r * 2 + 80))
-    ctx.fillStyle = color
-    ctx.textAlign = 'center'
-    ctx.textBaseline = 'alphabetic'
-    ctx.fillText(title, gx, y + r * 2 + 84)
-    const bx = pad + r * 2 + 150
-    const rows = groups.slice(0, 7)
-    const rowH = 60
-    const boxH = rows.length * rowH + 40
-    glass(ctx, bx - 30, y + 10, W - pad - bx + 30, boxH, 24)
-    groupBars(ctx, rows, bx, y + 30, W - pad - bx - 30, rowH)
-    const ny = y + boxH + 56
-    notesBlock(ctx, d.notes.slice(0, 1), bx - 30, ny, W - pad - bx + 30, 24, 2)
-    caveat(ctx, pad, footBottom - FOOTER_H - 26, 24)
+    let ty = y + 40
+    t.lines.forEach((l, i) => ctx.fillText(l, tx, ty + t.size + i * t.size * 1.15))
+    ty += t.size + (t.lines.length - 1) * t.size * 1.15 + t.size * 0.45 + 16
+    if (confText) {
+      pill(ctx, `${confText} · ${d.replaysA} × ${d.replaysB} partidas`, tx, ty, 22, confColor)
+      ty += 22 * 1.9 + 28
+    }
+    // A frase do porquê embaixo, onde sobra espaço.
+    const ny = Math.max(ty, y + r * 2 + 70)
+    const reason = d.notes[0]
+    if (reason) {
+      const fit = fitLines(ctx, reason, BODY, 26, cw * 0.6, 3, 500, 18)
+      ctx.fillStyle = SOFT
+      fit.lines.forEach((l, i) => ctx.fillText(l, pad, ny + fit.size + i * fit.size * 1.4))
+    }
+    // Coluna da direita: motivos e QR.
+    const bx = pad + cw * 0.64
+    const bw = W - pad - bx
+    const by = top + 68 + 40
+    const linkY = caveatY - 50 - 24 * 4.6
+    reasonsBox(ctx, reasons, bx, by, bw, 26, (d.link ? linkY - 30 : caveatY - 40) - by)
+    if (d.link) linkBlock(ctx, d.link, bx, linkY, bw, 24)
+    caveat(ctx, pad, caveatY + 4, 24)
   }
 
   drawFooter(ctx, assets, pad, footBottom, cw)
@@ -267,7 +383,7 @@ export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData, asset
   const footBottom = H - (f.id === 'stories' ? 120 : 44)
   const cw = W - pad * 2
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', todayLabel())
+  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', d.date ?? todayLabel())
 
   const title = 'QUEM SE PARECE COM QUEM'
   const tSize = fitSize(ctx, title, DISPLAY, f.id === 'stories' ? 150 : f.id === 'wide' ? 130 : 104, cw)
@@ -327,9 +443,9 @@ export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData, asset
 
   // Legenda das cores.
   const legend: [string, string][] = [
-    [STRONG, 'muito parecidos'],
-    [MODERATE, 'parecidos em parte'],
-    [WEAK, 'diferentes'],
+    [STRONG, '70% ou mais'],
+    [MODERATE, '60% a 69%'],
+    [WEAK, 'abaixo de 60%'],
   ]
   font(ctx, BODY, 22, 500)
   ctx.textBaseline = 'middle'

@@ -51,7 +51,13 @@ export interface ReplayCardData {
 const clock = (secs: number) => `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`
 
 export const prettyMap = (map: string) =>
-  (map || 'Mapa desconhecido').replace(/^rm_/i, '').replace(/_aom$/i, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim()
+  (map || 'Mapa desconhecido')
+    .replace(/^rm_/i, '')
+    .replace(/_aom$/i, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .replace(/(^|\s)(\p{Ll})/gu, (_, sep: string, c: string) => sep + c.toUpperCase())
 
 /** Os jogadores agrupados por time, na ordem do time. */
 export function teamsOf(players: ReplayCardPlayer[]) {
