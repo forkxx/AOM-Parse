@@ -11,6 +11,10 @@ concurrency:
   group: similarity
   cancel-in-progress: false
 
+permissions:
+  contents: read
+  issues: write
+
 jobs:
   compute:
     runs-on: ubuntu-latest
@@ -58,3 +62,8 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=6000
           LEADERBOARD_DUMP: ${{ github.workspace }}/.cache/leaderboard_dump.csv.gz
         run: npm run similarity -w @aom-parse/collector
+      - name: Avisar se o cálculo falhar (issue)
+        if: always() && steps.check.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alerta.sh similarity.yml "Cálculo de semelhanças falhando" "${{ job.status == 'success' && 'success' || 'failure' }}" 1 || true

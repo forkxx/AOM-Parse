@@ -47,6 +47,14 @@ const MAX_SITE_TRACKED = 3000
 const MAX_PROFILE_MATCHES = 1000
 const FULL_PROFILE_MATCHES = 50
 
+/** Web Vitals aceitos: [nome, passo do histograma em ms (CLS em milésimos), teto]. */
+const VITALS = [
+  ['lcp', 100, 20000],
+  ['inp', 25, 5000],
+  ['fcp', 100, 20000],
+  ['cls', 10, 1000],
+]
+
 const WE_API = 'https://athens-live-api.worldsedgelink.com/community/leaderboard'
 const WE_BATCH = 10
 const WE_BLOB = /^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\//
@@ -532,6 +540,90 @@ async function history(request, url, env) {
     await env.DB.batch(stmts)
     return json({ status: replace ? 'replaced' : 'saved', matchId })
   }
+  if (url.pathname === '/history/vitals' && request.method === 'POST') {
+    // Web Vitals e erros mandados pelo site (amostra de 10% das visitas; erros de todas, até 3 por visita).
+    const text = await request.text()
+    if (text.length > 2000) return json({ error: 'grande demais' }, 413)
+    let b
+    try {
+      b = JSON.parse(text)
+    } catch {
+      return json({ error: 'JSON inválido' }, 400)
+    }
+    const day = new Date().toISOString().slice(0, 10)
+    const device = b.device === 'mobile' ? 'mobile' : 'desktop'
+    const stmts = []
+    for (const [metric, step, max] of VITALS) {
+      const v = Number(b[metric])
+      if (!Number.isFinite(v) || v < 0) continue
+      const bucket = Math.min(max, Math.round(v / step) * step)
+      stmts.push(
+        env.DB.prepare('INSERT INTO vitals (day, metric, bucket, n) VALUES (?, ?, ?, 1) ON CONFLICT (day, metric, bucket) DO UPDATE SET n = n + 1').bind(
+          day,
+          `${metric}:${device}`,
+          bucket,
+        ),
+      )
+    }
+    if (typeof b.error === 'string' && b.error.trim())
+      stmts.push(
+        env.DB.prepare('INSERT INTO site_errors (day, message, n) VALUES (?, ?, 1) ON CONFLICT (day, message) DO UPDATE SET n = n + 1').bind(
+          day,
+          b.error.trim().slice(0, 160),
+        ),
+      )
+    if (stmts.length) await env.DB.batch(stmts)
+    return json({ ok: true })
+  }
+  if (url.pathname === '/history/health' && request.method === 'GET') {
+    const since = new Date(Date.now() - 7 * 86400_000).toISOString().slice(0, 10)
+    const [vitals, errors, runs, meta] = await env.DB.batch([
+      env.DB.prepare('SELECT metric, bucket, SUM(n) AS n FROM vitals WHERE day >= ? GROUP BY metric, bucket ORDER BY metric, bucket').bind(since),
+      env.DB.prepare('SELECT message, SUM(n) AS n FROM site_errors WHERE day >= ? GROUP BY message ORDER BY n DESC LIMIT 8').bind(since),
+      env.DB.prepare('SELECT status, started_at, error_log FROM runs ORDER BY id DESC LIMIT 10'),
+      env.DB.prepare("SELECT key, value FROM meta WHERE key IN ('similarity_computed_at', 'collector_totals')"),
+    ])
+    // p75 de cada métrica, a partir do histograma.
+    const p75 = {}
+    const samples = {}
+    const by = new Map()
+    for (const r of vitals.results) by.set(r.metric, [...(by.get(r.metric) ?? []), r])
+    for (const [metric, rows] of by) {
+      const total = rows.reduce((a, r) => a + r.n, 0)
+      let acc = 0
+      for (const r of rows) {
+        acc += r.n
+        if (acc >= total * 0.75) {
+          p75[metric] = r.bucket
+          break
+        }
+      }
+      samples[metric] = total
+    }
+    let failing = 0
+    for (const r of runs.results) {
+      if (r.status !== 'error') break
+      failing++
+    }
+    const m = Object.fromEntries(meta.results.map((r) => [r.key, r.value]))
+    let usage = null
+    try {
+      usage = m.collector_totals ? JSON.parse(m.collector_totals).usage ?? null : null
+    } catch {}
+    return json(
+      {
+        p75,
+        samples,
+        errors: errors.results,
+        collector: { failing, last: runs.results[0] ?? null },
+        similarityAt: m.similarity_computed_at ? Number(m.similarity_computed_at) : null,
+        usage,
+        now: Math.floor(Date.now() / 1000),
+      },
+      200,
+      300,
+    )
+  }
   const track = url.pathname.match(/^\/history\/track\/(\d{1,12})$/)
   if (track && request.method === 'POST') {
     const id = Number(track[1])
@@ -657,7 +749,7 @@ export default {
 
 /** Caminhos guardados na borda, pelo tempo do Cache-Control de cada um. */
 const EDGE_CACHED = [
-  /^\/history\/(behavior|hotkeys|stats|collector|search)$/,
+  /^\/history\/(behavior|hotkeys|stats|collector|search|health)$/,
   /^\/history\/(similar|profile)\/\d+$/,
   /^\/history\/we\/(replays|replay\/\d+|matches\/\d+)$/,
   /^\/reports\/[a-z0-9]{12}$/,

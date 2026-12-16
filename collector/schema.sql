@@ -167,3 +167,19 @@ CREATE TABLE IF NOT EXISTS hotkeys (
   replays INTEGER NOT NULL,
   data TEXT NOT NULL
 );
+
+-- Saúde do site (aba Coletas): Web Vitals amostrados dos visitantes (10%), em histogramas por dia, e erros de
+-- JavaScript por mensagem. metric = 'lcp:mobile', 'inp:desktop'...; bucket = valor arredondado (ms).
+CREATE TABLE IF NOT EXISTS vitals (
+  day TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  bucket INTEGER NOT NULL,
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, metric, bucket)
+);
+CREATE TABLE IF NOT EXISTS site_errors (
+  day TEXT NOT NULL,
+  message TEXT NOT NULL,
+  n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, message)
+);
