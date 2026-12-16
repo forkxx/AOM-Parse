@@ -612,7 +612,12 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
                 godName={civName}
                 starts={solo.replays.map((r) => soloStarts.get((r as Entry).source) ?? null)}
               />
-              <SimilarAccounts profileId={Number(solo.key)} profile={solo} onCompare={compareFromDb} />
+              <SimilarAccounts
+                profileId={Number(solo.key)}
+                profile={solo}
+                onCompare={compareFromDb}
+                country={countries[solo.key] ?? regions[solo.key]?.country ?? null}
+              />
             </section>
           )}
 
