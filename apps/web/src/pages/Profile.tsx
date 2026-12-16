@@ -3,9 +3,6 @@ import {
   FINGERPRINT_VERSION,
   KNOWN_CIVS,
   aggregateFingerprints,
-  fingerprintReplay,
-  readReplay,
-  type Replay,
   type ReplayFingerprint,
 } from '@aom-parse/parser'
 import { MatchReport } from '../MatchReport'
@@ -32,8 +29,11 @@ import { MatchSkeletons } from '../ui/Skeleton'
 import { GodPortrait } from '../ui/gods'
 import { MapThumb } from '../ui/MapThumb'
 import { savePrints } from '../savePrints'
+import { readReplayLite } from '../readReplay'
+import { prefetchInOrder } from '../prefetch'
+import type { ReplayLite } from '../replayLite'
 
-type ReplayState = { status: 'loading' } | { status: 'done'; replay: Replay } | { status: 'error'; message: string; blocked: boolean }
+type ReplayState = { status: 'loading' } | { status: 'done'; replay: ReplayLite } | { status: 'error'; message: string; blocked: boolean }
 
 const dateFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -74,7 +74,7 @@ export function Profile() {
   const matches = groupMatches(rows)
   const toast = useToast()
 
-  function learnGods(replay: Replay, match?: Match) {
+  function learnGods(replay: ReplayLite, match?: Match) {
     const learned: Record<number, string> = {}
     for (const p of replay.players) {
       const god = match?.players.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
@@ -84,8 +84,8 @@ export function Profile() {
   }
 
   /** Guarda a impressão digital do perfil buscado neste replay. */
-  function keepPrint(replay: Replay, match: Match, profileId: number): boolean {
-    const prints = fingerprintReplay(replay)
+  function keepPrint(replay: ReplayLite, match: Match, profileId: number): boolean {
+    const prints = replay.prints
     // Todos os jogadores da partida entram no banco também (o arquivo, não).
     void savePrints(replay, match.start, match.id, prints)
     const mine = prints.find((f) => f.profileId === profileId)
@@ -103,11 +103,13 @@ export function Profile() {
     const state: Build = { running: true, done: 0, total: todo.length, fromWe: 0, fromDb: have.size, failed: 0 }
     setBuild({ ...state })
     cancelRef.current = false
-    for (const m of todo) {
+    // Os próximos 2 replays já baixam enquanto o atual é lido no Web Worker.
+    for await (const { item: m, result, error } of prefetchInOrder(todo, (x) => downloadMatchReplay(x), { stop: () => cancelRef.current })) {
       if (cancelRef.current) break
       try {
-        const { bytes, from } = await downloadMatchReplay(m)
-        const replay = await readReplay(bytes)
+        if (error) throw error
+        const { bytes, from } = result!
+        const replay = await readReplayLite(bytes)
         learnGods(replay, m)
         if (keepPrint(replay, m, profileId)) {
           state.done++
@@ -229,7 +231,7 @@ export function Profile() {
     let next: ReplayState
     try {
       const { bytes } = await downloadMatchReplay(match, file)
-      const replay = await readReplay(bytes)
+      const replay = await readReplayLite(bytes, { report: true })
       learnGods(replay, match)
       if (loadedFor) keepPrint(replay, match, loadedFor)
       else void savePrints(replay, match.start, match.id)

@@ -9,10 +9,8 @@ import {
   type AccountSignals,
   type HistoryMatch,
   compareProfiles,
-  fingerprintReplay,
   groupByProfile,
   rankAgainst,
-  readReplay,
   type Comparison,
   type CompareOptions,
   type Level,
@@ -46,6 +44,8 @@ import { SmurfDbSearch } from '../SmurfDbSearch'
 import { regionRow } from '../RegionEvidence'
 import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
 import { savePrints } from '../savePrints'
+import { readReplayLite } from '../readReplay'
+import { prefetchInOrder } from '../prefetch'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -304,12 +304,26 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
         let ok = 0
         let fromDb = 0
         let fromWe = 0
-        for (const [i, m] of chosen.entries()) {
+        /** Baixa o replay (nada para as partidas que já vieram do banco ou de outra conta). */
+        const download = async (m: Candidate): Promise<{ bytes: Uint8Array; we: boolean } | null> => {
+          if (m.stored || seenMatches.has(`match:${m.id}`)) return null
+          if (!m.replay) return { bytes: await downloadWorldsEdgeReplay(m.id), we: true }
+          try {
+            return { bytes: await downloadReplay(m.replay), we: false }
+          } catch (err) {
+            // O aomstats pode ter apagado o arquivo: tenta a World's Edge.
+            if (err instanceof BlockedError) throw err
+            return { bytes: await downloadWorldsEdgeReplay(m.id), we: true }
+          }
+        }
+        let i = 0
+        // Os próximos 2 replays já baixam enquanto o atual é lido no Web Worker.
+        for await (const { item: m, result, error } of prefetchInOrder(chosen, download, { stop: () => cancelRef.current })) {
           if (cancelRef.current) {
             say({ kind: 'info', text: `Perfil ${id}: parado a pedido, com ${ok} de ${chosen.length} replays.` })
             break
           }
-          setProgress({ text: `Perfil ${id}: lendo replays`, done: i, total: chosen.length })
+          setProgress({ text: `Perfil ${id}: lendo replays`, done: i++, total: chosen.length })
           const source = `match:${m.id}`
           if (seenMatches.has(source)) {
             ok++
@@ -323,21 +337,9 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
             continue
           }
           try {
-            let bytes: Uint8Array
-            if (!m.replay) {
-              bytes = await downloadWorldsEdgeReplay(m.id)
-              fromWe++
-            } else {
-              try {
-                bytes = await downloadReplay(m.replay)
-              } catch (err) {
-                // O aomstats pode ter apagado o arquivo: tenta a World's Edge.
-                if (err instanceof BlockedError) throw err
-                bytes = await downloadWorldsEdgeReplay(m.id)
-                fromWe++
-              }
-            }
-            const replay = await readReplay(bytes)
+            if (error) throw error
+            if (result!.we) fromWe++
+            const replay = await readReplayLite(result!.bytes)
             // Aprende os nomes dos deuses: o aomstats diz o nome, o replay diz o id.
             const learned: Record<number, string> = {}
             for (const p of replay.players) {
@@ -345,11 +347,11 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
               if (god && !/^\d+$/.test(god)) learned[p.civId] = god
             }
             setCivNames((c) => ({ ...c, ...learned }))
-            const prints = fingerprintReplay(replay)
+            const prints = replay.prints
             addEntries(prints.map((f) => ({ ...f, source })))
             // O replay veio da internet: as impressões digitais entram no banco também.
             void savePrints(replay, m.start, m.id, prints)
-            if (replay.commands.error) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commands.error}).` })
+            if (replay.commandsError) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commandsError}).` })
             ok++
           } catch (err) {
             say({ kind: 'error', text: `Partida ${m.id}: ${describe(err)}` })
@@ -399,15 +401,15 @@ export function SmurfDetector({ saved, savedId }: { saved?: SmurfReportData; sav
     let alreadyIn = 0
     for (const file of Array.from(files)) {
       try {
-        const replay = await readReplay(new Uint8Array(await file.arrayBuffer()))
+        const replay = await readReplayLite(new Uint8Array(await file.arrayBuffer()))
         const source = `file:${replay.seed ?? ''}:${replay.envelope.ticks}:${replay.map}`
-        const prints = fingerprintReplay(replay)
+        const prints = replay.prints
         next.push(...prints.map((f) => ({ ...f, source })))
         // Bônus: as impressões digitais (não o arquivo) entram no banco e ajudam as próximas análises.
         const sent = await savePrints(replay, undefined, undefined, prints)
         if (sent === 'saved' || sent === 'replaced') uploaded++
         else if (sent === 'exists') alreadyIn++
-        if (replay.commands.error) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commands.error}).` })
+        if (replay.commandsError) say({ kind: 'error', text: `${file.name}: comandos lidos só em parte (${replay.commandsError}).` })
       } catch (err) {
         say({ kind: 'error', text: `${file.name}: ${describe(err)}` })
       }

@@ -1,4 +1,5 @@
-import { FINGERPRINT_VERSION, PARSER_VERSION, fingerprintReplay, type Replay, type ReplayFingerprint } from '@aom-parse/parser'
+import { FINGERPRINT_VERSION, PARSER_VERSION, type ReplayFingerprint } from '@aom-parse/parser'
+import type { ReplayLite } from './replayLite'
 import { uploadFingerprints } from './aomstats'
 
 /**
@@ -7,7 +8,12 @@ import { uploadFingerprints } from './aomstats'
  * Não espera nem falha: é um bônus. `start` e `matchId` (início em segundos e id
  * da partida no jogo) vão quando o site sabe.
  */
-export function savePrints(replay: Replay, start?: number, matchId?: number, prints: ReplayFingerprint[] = fingerprintReplay(replay)): Promise<'saved' | 'replaced' | 'exists' | null> {
+export function savePrints(
+  replay: Pick<ReplayLite, 'settings' | 'players' | 'map' | 'envelope' | 'build' | 'prints'>,
+  start?: number,
+  matchId?: number,
+  prints: ReplayFingerprint[] = replay.prints,
+): Promise<'saved' | 'replaced' | 'exists' | null> {
   const guid = replay.settings?.gameGuid
   if (!guid || !prints.length) return Promise.resolve(null)
   const slots = prints.map((f) => replay.players.find((p) => (f.profileId != null ? p.profileId === f.profileId : p.name === f.name))?.id)

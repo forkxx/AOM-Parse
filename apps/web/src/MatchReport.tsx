@@ -1,6 +1,5 @@
-import { fingerprintReplay, hotkeyFeatures, prettyName, summarizeReplay, type HotkeyFeatures, type MatchSummary, type PlayerSummary, type Replay, type ReplayPlayer } from '@aom-parse/parser'
+import { hotkeyFeatures, prettyName, type HotkeyFeatures, type MatchSummary, type PlayerSummary, type ReplayPlayer } from '@aom-parse/parser'
 import { useCallback, useMemo } from 'react'
-import { replayStats, type PlayerStats } from './replayStats'
 import { useSaveReport } from './reports'
 import { SavedReportLink } from './SavedReportLink'
 import { duration, Overview } from './pages/Analyze'
@@ -12,7 +11,6 @@ import { MapThumb } from './ui/MapThumb'
 import { godImage, mapImage } from './ui/gameArt'
 import { HabitBars } from './Habits'
 import { CompareWithAccount } from './CompareWithAccount'
-import { HABITS } from './share/profileCard'
 
 /** Cores dos jogadores na ordem do replay (as mesmas do gráfico). */
 export const COLORS = ['#4c8dff', '#ff5a52', '#3fc98a', '#e0b04a', '#b07cff', '#ff8ad8', '#5fd3e6', '#c9c9c9']
@@ -20,61 +18,9 @@ export const COLORS = ['#4c8dff', '#ff5a52', '#3fc98a', '#e0b04a', '#b07cff', '#
 const mmss = (secs: number) => duration(Math.max(0, secs))
 const fmt = (n: number) => Math.round(n).toLocaleString('pt-BR')
 
-/**
- * Tudo o que o relatório da partida mostra, já calculado e sem o replay: é o que fica salvo no link permanente
- * (#/relatorio/<id>), que continua abrindo depois que o aomstats apagar o replay.
- */
-export interface ReplayReportData {
-  kind: 'replay'
-  v: 1
-  map: string
-  durationSecs: number
-  build: number | null
-  commandsError: string | null
-  players: ReplayPlayer[]
-  summary: MatchSummary | null
-  summaryError: string | null
-  stats: PlayerStats[]
-  /** Hábitos de comando de cada jogador (id do jogador → valores na ordem de HABITS), só deste replay. */
-  habits?: Record<number, (number | null)[]>
-}
-
-export function replayReportData(replay: Replay): ReplayReportData {
-  let summary: MatchSummary | null = null
-  let summaryError: string | null = null
-  try {
-    summary = summarizeReplay(replay)
-  } catch (err) {
-    summaryError = err instanceof Error ? err.message : String(err)
-  }
-  return {
-    kind: 'replay',
-    v: 1,
-    map: replay.map,
-    durationSecs: replay.envelope.durationSecs,
-    build: replay.build?.number ?? null,
-    commandsError: replay.commands.error ?? null,
-    players: replay.players.map(({ id, name, profileId, civId, team, color }) => ({ id, name, profileId, civId, team, color })),
-    summary,
-    summaryError,
-    stats: replayStats(replay),
-    habits: replayHabits(replay),
-  }
-}
-
-/** Hábitos de comando de cada jogador calculados só com este replay (a mesma impressão digital do Smurf Detector). */
-function replayHabits(replay: Replay): Record<number, (number | null)[]> | undefined {
-  try {
-    const out: Record<number, (number | null)[]> = {}
-    for (const f of fingerprintReplay(replay)) {
-      const p = replay.players.find((x) => (f.profileId != null ? x.profileId === f.profileId : x.name === f.name))
-      if (p) out[p.id] = HABITS.map((h) => h.get(f.features))
-    }
-    return out
-  } catch {
-    return undefined
-  }
-}
+export { replayReportData, type ReplayReportData } from './replayReportData'
+import type { ReplayReportData } from './replayReportData'
+import type { ReplayLite } from './replayLite'
 
 export function replayReportTitle(d: ReplayReportData): string {
   const pretty = prettyName(d.map.replace(/^rm_/, '').replace(/_/g, ' '))
@@ -85,12 +31,12 @@ export function replayReportTitle(d: ReplayReportData): string {
 }
 
 /**
- * Resumo da partida no estilo do aomstats, com os detalhes técnicos recolhidos no fim. Com `replay`, calcula e salva o
+ * Resumo da partida no estilo do aomstats, com os detalhes técnicos recolhidos no fim. Com `replay` (lido no Worker), salva o
  * relatório (link permanente); com `saved`, mostra um relatório já salvo.
  */
-export function MatchReport({ replay, saved }: { replay?: Replay; saved?: ReplayReportData }) {
-  // Memorizado para as imagens de compartilhar não serem redesenhadas a cada render.
-  const data = useMemo(() => saved ?? replayReportData(replay!), [replay, saved])
+export function MatchReport({ replay, saved }: { replay?: ReplayLite; saved?: ReplayReportData }) {
+  // O relatório já vem calculado do Web Worker (replay.report); memorizado para as imagens não serem redesenhadas.
+  const data = useMemo(() => saved ?? replay!.report!, [replay, saved])
   const { summary, summaryError: failure } = data
   const save = useSaveReport(replay ? data : null, replayReportTitle)
   // Com o replay em mãos, a busca por padrão de hotkeys usa a impressão digital completa de cada jogador.
@@ -98,7 +44,7 @@ export function MatchReport({ replay, saved }: { replay?: Replay; saved?: Replay
     if (!replay) return undefined
     try {
       const out: Record<number, HotkeyFeatures> = {}
-      for (const f of fingerprintReplay(replay)) {
+      for (const f of replay.prints) {
         const p = replay.players.find((x) => (f.profileId != null ? x.profileId === f.profileId : x.name === f.name))
         if (p) out[p.id] = hotkeyFeatures(f.features)
       }

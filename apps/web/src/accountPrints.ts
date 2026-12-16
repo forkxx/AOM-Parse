@@ -1,4 +1,6 @@
-import { FINGERPRINT_VERSION, fingerprintReplay, readReplay, type ReplayFingerprint } from '@aom-parse/parser'
+import { FINGERPRINT_VERSION, type ReplayFingerprint } from '@aom-parse/parser'
+import { readReplayLite } from './readReplay'
+import { prefetchInOrder } from './prefetch'
 import { savePrints } from './savePrints'
 import {
   BlockedError,
@@ -63,17 +65,19 @@ export async function loadAccountPrints(
   const todo = matches.filter((m: Match) => !used.has(m.id) && (m.replays.length > 0 || available.has(m.id)))
   let fromWe = 0
   let failed = 0
-  for (const m of todo) {
+  // Baixa os próximos 2 enquanto o atual é lido no Web Worker.
+  for await (const { item: m, result, error } of prefetchInOrder(todo, (x: Match) => downloadMatchReplay(x), { stop: () => out.length >= want })) {
     if (out.length >= want) break
     say(`Lendo replays da conta: ${out.length} de ${want}…`)
     try {
-      const { bytes, from } = await downloadMatchReplay(m)
-      const replay = await readReplay(bytes)
+      if (error) throw error
+      const { bytes, from } = result!
+      const replay = await readReplayLite(bytes)
       for (const p of replay.players) {
         const god = m.players.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
         if (god && !/^\d+$/.test(god)) gods[p.civId] = god
       }
-      const prints = fingerprintReplay(replay)
+      const prints = replay.prints
       void savePrints(replay, m.start, m.id, prints)
       const mine = prints.find((f) => f.profileId === profileId)
       if (!mine || skip(mine)) continue
