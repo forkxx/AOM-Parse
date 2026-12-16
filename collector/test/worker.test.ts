@@ -168,6 +168,7 @@ describe('Worker /history', () => {
     expect(bh.accounts.map((a: unknown[]) => a[0]).sort()).toEqual(prints.map((p) => p.data.profileId).sort())
     for (const a of bh.accounts) expect(typeof a[3].eapm).toBe('number')
     expect(bh.accounts[0][3]).toHaveProperty('eapmEarly')
+    expect(bh.accounts[0]).toHaveLength(5)
 
     const { computeRegions, regionsSql } = await import('../src/similarity.js')
     const countries = new Map([[prints[1]!.data.profileId!, 'de']])

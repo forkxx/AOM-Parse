@@ -100,16 +100,29 @@ export function BehaviorReport({
 const TOP = 25
 const TOP_MAX = 50
 
-type Similar = { id: number; name: string; replays: number | null; score: number }
+type Similar = { id: number; name: string; replays: number | null; score: number; country?: string | null }
+type CountryFilter = 'all' | 'same' | 'other'
+const cc = (c: string | null | undefined) => (c ? c.toUpperCase() : null)
 
 /**
  * As 25 contas do banco (até 50 com o botão) com o padrão mais parecido com os replays desta análise. Compara a impressão digital completa de
  * comportamento (sem os deuses) com a de todas as contas do banco, no navegador. Se essa lista ainda não existir no
  * servidor, usa o cálculo diário do banco e, por último, só o padrão de grupos de controle.
  */
-export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: number; profile: ProfileFingerprint; onCompare?: (ids: number[]) => void }) {
+export function SimilarAccounts({
+  profileId,
+  profile,
+  onCompare,
+  country,
+}: {
+  profileId: number
+  profile: ProfileFingerprint
+  onCompare?: (ids: number[]) => void
+  /** País da conta analisada (código de duas letras), se a página já souber. */
+  country?: string | null
+}) {
   const [state, setState] = useState<
-    { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; list: Similar[]; source: 'behavior' | 'db' | 'hotkeys'; total: number | null; computedAt: number | null }
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'done'; list: Similar[]; source: 'behavior' | 'db' | 'hotkeys'; total: number | null; computedAt: number | null; own: string | null }
   >({ status: 'loading' })
   const query = useMemo(() => hotkeyFeatures(profile.features), [profile])
 
@@ -120,18 +133,23 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
       const behavior = await fetchBehaviorIndex().catch(() => null)
       if (behavior && behavior.accounts.length) {
         const list: Similar[] = []
-        for (const [id, accName, replays, features] of behavior.accounts) {
-          if (id === profileId) continue
+        let own: string | null = null
+        for (const [id, accName, replays, features, c] of behavior.accounts) {
+          if (id === profileId) {
+            own = cc(c)
+            continue
+          }
           const other: ProfileFingerprint = { key: String(id), profileId: id, name: accName, replays: [], civs: new Map(), features }
-          list.push({ id, name: accName, replays, score: compareProfiles(profile, other, undefined, { behaviorOnly: true }).score })
+          list.push({ id, name: accName, replays, country: cc(c), score: compareProfiles(profile, other, undefined, { behaviorOnly: true }).score })
         }
         list.sort((a, b) => b.score - a.score)
-        return { status: 'done' as const, list: list.slice(0, TOP_MAX), source: 'behavior' as const, total: behavior.accounts.length, computedAt: behavior.computedAt }
+        // A lista inteira fica guardada: o filtro de país escolhe as 25 (até 50) depois.
+        return { status: 'done' as const, list, source: 'behavior' as const, total: behavior.accounts.length, computedAt: behavior.computedAt, own }
       }
       const db = await similarInDb(profileId).catch(() => null)
       if (db && db.similar.length) {
-        const list = db.similar.slice(0, TOP_MAX).map((s) => ({ id: s.other_id, name: s.name ?? String(s.other_id), replays: s.replays, score: s.score }))
-        return { status: 'done' as const, list, source: 'db' as const, total: db.compared, computedAt: db.computedAt }
+        const list = db.similar.map((s) => ({ id: s.other_id, name: s.name ?? String(s.other_id), replays: s.replays, score: s.score, country: cc(s.country) }))
+        return { status: 'done' as const, list, source: 'db' as const, total: db.compared, computedAt: db.computedAt, own: cc(db.region?.country) }
       }
       if (!query.cgAssignKeys) throw new Error('a conta não usa grupos de controle, e ainda não entrou no cálculo diário do banco')
       const { accounts, computedAt } = await fetchHotkeyIndex()
@@ -142,7 +160,7 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
         if (score != null) list.push({ id, name: accName, replays, score })
       }
       list.sort((a, b) => b.score - a.score)
-      return { status: 'done' as const, list: list.slice(0, TOP_MAX), source: 'hotkeys' as const, total: accounts.length, computedAt }
+      return { status: 'done' as const, list, source: 'hotkeys' as const, total: accounts.length, computedAt, own: null }
     })().then(
       (s) => alive && setState(s),
       (err: unknown) => alive && setState({ status: 'error', message: err instanceof Error ? err.message : String(err) }),
@@ -152,7 +170,17 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
     }
   }, [profileId, query, profile])
   const [all, setAll] = useState(false)
-  const shown = state.status === 'done' ? (all ? state.list : state.list.slice(0, TOP)) : []
+  const [where, setWhere] = useState<CountryFilter>('all')
+  const own = cc(country) ?? (state.status === 'done' ? state.own : null)
+  // O filtro de país só aparece quando a conta analisada tem país e a lista traz o país das outras.
+  const canFilter = !!own && state.status === 'done' && state.list.some((s) => s.country)
+  const filter = canFilter ? where : 'all'
+  const pool =
+    state.status === 'done'
+      ? state.list.filter((s) => filter === 'all' || (filter === 'same' ? s.country === own : !!s.country && s.country !== own)).slice(0, TOP_MAX)
+      : []
+  const shown = all ? pool : pool.slice(0, TOP)
+  const scope = filter === 'same' ? ` de ${own}` : filter === 'other' ? ` de fora de ${own}` : ''
 
   return (
     <div className="pair-viz similar-accounts">
@@ -163,19 +191,38 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
         <>
           <p className="muted">
             {state.source === 'behavior'
-              ? `As ${shown.length} contas mais parecidas entre ${state.total?.toLocaleString('pt-BR') ?? '?'} do banco, comparando a impressão digital completa de comportamento dos ${profile.replays.length} replays desta análise (grupos de controle, comandos, eAPM e ritmo, filas, cliques e abertura; sem os deuses) com a de cada conta${state.computedAt ? ` (cálculo de ${dayFmt.format(new Date(state.computedAt * 1000))})` : ''}.`
+              ? `As ${shown.length} contas${scope} mais parecidas entre ${state.total?.toLocaleString('pt-BR') ?? '?'} do banco, comparando a impressão digital completa de comportamento dos ${profile.replays.length} replays desta análise (grupos de controle, comandos, eAPM e ritmo, filas, cliques e abertura; sem os deuses) com a de cada conta${state.computedAt ? ` (cálculo de ${dayFmt.format(new Date(state.computedAt * 1000))})` : ''}.`
               : state.source === 'db'
-              ? `As ${shown.length} contas mais parecidas entre ${state.total?.toLocaleString('pt-BR') ?? '?'} do banco, pela impressão digital completa (cálculo diário${state.computedAt ? ` de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}).`
-              : `As ${shown.length} contas do banco com o padrão de grupos de controle mais parecido com o destes replays, entre ${state.total?.toLocaleString('pt-BR') ?? '?'}. A lista completa do banco ainda não está disponível, então aqui vale só o padrão de hotkeys.`}
+              ? `As ${shown.length} contas${scope} mais parecidas entre ${state.total?.toLocaleString('pt-BR') ?? '?'} do banco, pela impressão digital completa (cálculo diário${state.computedAt ? ` de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}).`
+              : `As ${shown.length} contas${scope} do banco com o padrão de grupos de controle mais parecido com o destes replays, entre ${state.total?.toLocaleString('pt-BR') ?? '?'}. A lista completa do banco ainda não está disponível, então aqui vale só o padrão de hotkeys.`}
           </p>
-          {state.list.length === 0 ? (
-            <p className="muted">Nenhuma conta do banco para comparar.</p>
+          {canFilter && (
+            <div className="radar-gods">
+              {(
+                [
+                  ['all', 'Todos os países'],
+                  ['same', `Mesmo país (${own})`],
+                  ['other', 'Outros países'],
+                ] as const
+              ).map(([k, label]) => (
+                <button key={k} type="button" className={`god-filter${filter === k ? ' on' : ''}`} onClick={() => setWhere(k)}>
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {pool.length === 0 ? (
+            <p className="muted">{filter === 'all' ? 'Nenhuma conta do banco para comparar.' : 'Nenhuma conta do banco nesse filtro.'}</p>
           ) : (
             <ul className="bars db-bars">
               {shown.map((s) => (
                 <li key={s.id}>
                   <span className="bar-label">
-                    <a href={`https://aomstats.io/profile/${s.id}`}>{s.name}</a> <span className="muted">({s.replays ?? '?'} replays)</span>{' '}
+                    <a href={`https://aomstats.io/profile/${s.id}`}>{s.name}</a>{' '}
+                    <span className="muted">
+                      ({s.country ? `${s.country}, ` : ''}
+                      {s.replays ?? '?'} replays)
+                    </span>{' '}
                     {onCompare ? (
                       <button className="linklike" onClick={() => onCompare([profileId, s.id])}>
                         comparar
@@ -192,9 +239,9 @@ export function SimilarAccounts({ profileId, profile, onCompare }: { profileId: 
               ))}
             </ul>
           )}
-          {state.list.length > TOP && (
+          {pool.length > TOP && (
             <button type="button" className="linklike" onClick={() => setAll((v) => !v)}>
-              {all ? `Mostrar só as ${TOP} primeiras` : `Mostrar mais (até ${state.list.length})`}
+              {all ? `Mostrar só as ${TOP} primeiras` : `Mostrar mais (até ${pool.length})`}
             </button>
           )}
           <p className="muted small">Hábitos parecidos são um indício, não uma prova. Use "comparar" para ver o que bateu e o que não bateu.</p>

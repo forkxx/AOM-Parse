@@ -371,6 +371,7 @@ export interface DbSimilar {
     uploads: number | null
     last_match: number | null
     self_score: number | null
+    country?: string | null
   }[]
 }
 
@@ -399,7 +400,8 @@ export function fetchHotkeyIndex() {
 }
 
 /** Conta do banco com a impressão digital completa de comportamento: [profile_id, nome, replays, Features]. */
-export type BehaviorAccount = [number, string, number, import('@aom-parse/parser').Features]
+/** [id, nome, replays, impressão digital, país do perfil (código de duas letras) ou null]. */
+export type BehaviorAccount = [number, string, number, import('@aom-parse/parser').Features, (string | null)?]
 let behaviorIndex: Promise<{ accounts: BehaviorAccount[]; computedAt: number | null }> | null = null
 /** Impressão digital completa das contas do banco (baixada uma vez por visita; calculada uma vez por dia). */
 export function fetchBehaviorIndex() {

@@ -217,7 +217,7 @@ Todas vêm de comandos que o replay grava. A calibração usou os 27 replays do 
 
 Com elas, a nota só de comportamento separou do mesmo jeito (AUC 0,948 contra 0,953 antes), com menos falsos alarmes: os pares de contas diferentes com 70% ou mais caíram de 41 para 23 (de 4.859), e os pares da mesma conta com 60% ou mais foram de 68 para 62 (de 77). O que o replay não grava não entrou: o tipo de unidade guardada em cada grupo (o replay só tem os ids das entidades) e as teclas apertadas.
 
-O coletor reprocessa todas as partidas guardadas com o parser novo (versão 3, 100 por execução), e o cálculo diário publica também a impressão digital completa de cada conta (`/history/behavior`), que o Smurf Detector com uma conta só usa para achar as 25 contas mais parecidas com a análise ao vivo (um botão abre até 50).
+O coletor reprocessa todas as partidas guardadas com o parser novo (versão 3, 100 por execução), e o cálculo diário publica também a impressão digital completa de cada conta (`/history/behavior`), que o Smurf Detector com uma conta só usa para achar as 25 contas mais parecidas com a análise ao vivo (um botão abre até 50; filtro por mesmo país ou outros países, pelo país do perfil no ranking do aomstats).
 
 ## Dados para calibrar
 

@@ -288,10 +288,13 @@ async function history(request, url, env) {
     // Impressão digital completa de comportamento de cada conta comparável (o Smurf Detector com uma conta só compara a
     // análise ao vivo com todas). A lista é montada como texto, sem JSON.parse de cada linha, para poupar CPU.
     const [{ results }, computed] = await Promise.all([
-      env.DB.prepare('SELECT profile_id, name, replays, data FROM behavior').all(),
+      env.DB.prepare('SELECT b.profile_id, b.name, b.replays, b.data, r.country FROM behavior b LEFT JOIN regions r ON r.profile_id = b.profile_id').all(),
       env.DB.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").first(),
     ])
-    const accounts = results.map((r) => `[${r.profile_id},${JSON.stringify(r.name)},${r.replays},${r.data}]`).join(',')
+    // [id, nome, replays, impressão digital, país do perfil ou null] (o país filtra a lista de parecidos no site).
+    const accounts = results
+      .map((r) => `[${r.profile_id},${JSON.stringify(r.name)},${r.replays},${r.data},${JSON.stringify(r.country ?? null)}]`)
+      .join(',')
     return new Response(`{"accounts":[${accounts}],"computedAt":${computed ? Number(computed.value) : null}}`, {
       headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
     })
@@ -302,8 +305,8 @@ async function history(request, url, env) {
     const [profile, rows, stored, computed] = await env.DB.batch([
       env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match, civs, self_score FROM profiles WHERE profile_id = ?').bind(id),
       env.DB.prepare(
-        `SELECT s.rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score
-         FROM similar s LEFT JOIN profiles p ON p.profile_id = s.other_id
+        `SELECT s.rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
+         FROM similar s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
          WHERE s.profile_id = ? ORDER BY s.rank`,
       ).bind(id),
       env.DB.prepare('SELECT COUNT(*) AS n, MAX(name) AS name FROM fingerprints WHERE profile_id = ?').bind(id),
