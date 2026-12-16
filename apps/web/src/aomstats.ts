@@ -12,6 +12,7 @@
  */
 
 import { KNOWN_CIVS } from '@aom-parse/parser'
+import { gzipText } from './gzip'
 
 export const AOMSTATS = 'https://aomstats.io'
 /** URL do Worker publicado pelo workflow "Deploy proxy". */
@@ -436,7 +437,9 @@ export async function uploadFingerprints(payload: {
 }): Promise<'saved' | 'replaced' | 'exists' | null> {
   if (BASE === AOMSTATS || dbFull) return null
   try {
-    const res = await fetch(`${BASE}/history/upload`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(payload) })
+    const text = JSON.stringify(payload)
+    const gz = await gzipText(text)
+    const res = await fetch(`${BASE}/history/upload${gz ? '?gz=1' : ''}`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: gz ?? text })
     if (res.status === 503 && ((await res.json().catch(() => ({}))) as { full?: boolean }).full) {
       // Cota de gravação do dia acabou: não tenta de novo nesta visita e avisa a tela uma vez.
       dbFull = true

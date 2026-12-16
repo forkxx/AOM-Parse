@@ -117,6 +117,27 @@ describe('Worker /history', () => {
     expect((await worker.fetch(new Request('https://x/reports?kind=x', { method: 'POST', body }), env)).status).toBe(400)
     expect((await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: 'oi' }), env)).status).toBe(400)
   })
+  it('aceita relatório e envio em gzip, guarda comprimido e devolve o mesmo conteúdo', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const env = { DB: d1Binding(raw) }
+    const report = { kind: 'smurf', v: 1, entries: Array.from({ length: 200 }, (_, i) => ({ i, name: 'jogador' })) }
+    const text = JSON.stringify(report)
+    const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+    const { id } = await (await worker.fetch(new Request('https://x/reports?kind=smurf&gz=1', { method: 'POST', body: gz }), env)).json()
+    expect(id).toMatch(/^[a-z0-9]{12}$/)
+    const stored = raw.prepare('SELECT data, size FROM reports WHERE id = ?').get(id) as { data: string; size: number }
+    expect(stored.data.startsWith('gz:')).toBe(true)
+    expect(stored.data.length).toBeLessThan(text.length / 3)
+    expect(stored.size).toBe(text.length)
+    const got = await (await worker.fetch(new Request(`https://x/reports/${id}`), env)).json()
+    expect(got.data).toEqual(report)
+    // O mesmo relatório sem gzip tem o mesmo id (o id vem do conteúdo).
+    expect((await (await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: text }), env)).json()).id).toBe(id)
+    // Bomba de descompressão: recusada.
+    const bomb = new Uint8Array(await new Response(new Blob(['0'.repeat(3_000_000)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+    expect((await worker.fetch(new Request('https://x/reports?kind=smurf&gz=1', { method: 'POST', body: bomb }), env)).status).toBe(413)
+  })
   it('busca, semelhantes e envio de replay pelo site', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)
@@ -139,6 +160,9 @@ describe('Worker /history', () => {
     expect(raw.prepare('SELECT version FROM match_parser WHERE match_id = ?').get(first.matchId)).toEqual({ version: 2 })
     expect((await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: newer }), env)).json()).status).toBe('exists')
     expect((await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: '{"guid":"x"}' }), env)).status).toBe(400)
+    // Envio comprimido (gz=1) é lido igual.
+    const zipped = new Uint8Array(await new Response(new Blob([newer]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+    expect((await (await worker.fetch(new Request('https://x/history/upload?gz=1', { method: 'POST', body: zipped }), env)).json()).status).toBe('exists')
 
     // A análise ao vivo manda o id da partida no jogo: o histórico da conta passa a trazer real_id.
     const live = JSON.stringify({ ...JSON.parse(newer), matchId: 4242 })
@@ -246,4 +270,29 @@ describe('Worker /history', () => {
       vi.unstubAllGlobals()
     }
   })
+  it('guarda na borda as listas do banco e serve sem consultar o D1 de novo', async () => {
+    const store = new Map<string, Response>()
+    vi.stubGlobal('caches', {
+      default: {
+        match: async (r: Request) => store.get(r.url)?.clone(),
+        put: async (r: Request, res: Response) => void store.set(r.url, res),
+      },
+    })
+    try {
+      const raw = new DatabaseSync(':memory:')
+      raw.exec(schema)
+      let queries = 0
+      const binding = d1Binding(raw)
+      const env = { DB: { ...binding, prepare: (sql: string) => (queries++, binding.prepare(sql)) } }
+      const a = await worker.fetch(new Request('https://x/history/behavior'), env)
+      expect(a.status).toBe(200)
+      const after = queries
+      const b = await worker.fetch(new Request('https://x/history/behavior'), env)
+      expect(await b.json()).toEqual(await a.json())
+      expect(queries).toBe(after)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 })
+
