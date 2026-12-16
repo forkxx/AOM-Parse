@@ -602,3 +602,14 @@ select { background: var(--panel); color: var(--text); border: 1px solid var(--b
 .god-filter.on { background: rgba(224, 176, 74, 0.18); border-color: #e0b04a; }
 .god-filter .muted { font-size: 0.75rem; }
 .radar-few { color: #e3b341 !important; font-size: 0.9rem; }
+
+/* Painel de saúde (aba Coletas) */
+.health { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 0.4rem 1rem 0.8rem; margin: 1.5rem 0; }
+.health h2 { margin-top: 0.8rem; }
+.health-row { display: flex; justify-content: space-between; gap: 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--border); font-size: 0.95rem; }
+.health-row:last-child { border-bottom: 0; }
+.health-row > span:last-child { text-align: right; }
+.health-ok { color: var(--win); }
+.health-warn { color: var(--warn); }
+.health-bad { color: var(--error); }
+.health-muted { color: var(--muted); }

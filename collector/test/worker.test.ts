@@ -294,5 +294,21 @@ describe('Worker /history', () => {
       vi.unstubAllGlobals()
     }
   })
+  it('recebe Web Vitals e erros do site e devolve o p75 no painel de saúde', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const env = { DB: d1Binding(raw) }
+    const post = (b: unknown) => worker.fetch(new Request('https://x/history/vitals', { method: 'POST', body: JSON.stringify(b) }), env)
+    for (const lcp of [900, 1100, 1300, 4000]) expect((await post({ lcp, inp: 80, cls: 20, device: 'mobile' })).status).toBe(200)
+    await post({ error: 'x is undefined', device: 'desktop' })
+    await post({ error: 'x is undefined', device: 'desktop' })
+    raw.prepare("INSERT INTO runs (started_at, status) VALUES (1, 'ok'), (2, 'error'), (3, 'error')").run()
+    const h = await (await worker.fetch(new Request('https://x/history/health'), env)).json()
+    expect(h.p75['lcp:mobile']).toBe(1300)
+    expect(h.samples['lcp:mobile']).toBe(4)
+    expect(h.p75['inp:mobile']).toBe(75)
+    expect(h.errors).toEqual([{ message: 'x is undefined', n: 2 }])
+    expect(h.collector.failing).toBe(2)
+    expect((await post('x'.repeat(3000))).status).toBe(413)
+  })
 })
-

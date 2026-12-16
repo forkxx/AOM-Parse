@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AOMSTATS, BASE } from '../aomstats'
+import { HealthPanel } from '../HealthPanel'
 
 /**
  * Aba "Coletas": situação do coletor que guarda o histórico dos jogadores (docs/historico.md). Lê
@@ -153,6 +154,7 @@ export function Collections() {
       {!status && !error && <p className="muted">Carregando…</p>}
 
       {status && <CollectionsBody status={status} />}
+      <HealthPanel />
     </>
   )
 }

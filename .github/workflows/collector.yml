@@ -27,6 +27,7 @@ concurrency:
 permissions:
   contents: read
   actions: write
+  issues: write
 
 jobs:
   collect:
@@ -64,6 +65,12 @@ jobs:
           MAX_MINUTES: '50'
           COUNTRY: br
         run: npm run collect -w @aom-parse/collector
+      - name: Avisar se a coleta falhar 2 vezes seguidas (issue)
+        id: coleta_status
+        if: always() && steps.check.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alerta.sh collector.yml "Coleta do histórico falhando" "${{ job.status == 'success' && 'success' || 'failure' }}" 2 || true
       # Com o secret COLLECTOR_DISPATCH_TOKEN, o Cron Trigger do Worker dispara a coleta de hora em hora e este passo
       # (que deixa a máquina parada em sleep) fica desligado. Defina a variável WORKER_CRON = true depois de configurar.
       - name: Agendar a próxima coleta (1 hora depois do início desta)
