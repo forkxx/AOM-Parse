@@ -88,6 +88,8 @@ export function ReportView({ id }: { id: string }) {
     )
   if (!report) return <p className="muted">Carregando o relatório…</p>
 
+  // O relatório do Smurf Detector monta o próprio cabeçalho (título, data, link e PDF) antes do resultado.
+  if (report.kind === 'smurf') return <SmurfDetector saved={report.data as SmurfReportData} savedId={report.id} savedAt={report.created_at} />
   return (
     <>
       <p className="muted report-meta">

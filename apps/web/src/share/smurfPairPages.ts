@@ -1,5 +1,5 @@
-// Imagens 2 e 3 do par no Smurf Detector, para postar em sequência depois da imagem 1 (nota e veredito):
-//   2. Impressão digital: medidor, faixas de leitura, observações e o radar lado a lado.
+// Imagens 2 e 3 do par no Smurf Detector, para postar em sequência depois da imagem 1 (veredito e confiança):
+//   2. Hábitos lado a lado: medidor, faixas de leitura e os valores reais de cada hábito (barras espelhadas).
 //   3. Detalhes: teclas de grupo de controle, nota por hábito (medido/inferido) e conexão e configuração.
 //   4. eAPM por deus: barras agrupadas, uma cor por conta, com destaque para os deuses que as duas jogaram.
 // Só desenha o que a página já calculou.
@@ -9,12 +9,9 @@ import {
   DISPLAY,
   FOOTER_H,
   GOLD,
-  MODERATE,
   MUTED,
   SOFT,
-  STRONG,
   TEXT,
-  WEAK,
   bar,
   drawFooter,
   drawHeader,
@@ -31,7 +28,7 @@ import {
   type Ctx,
   type Format,
 } from './canvas'
-import { caveat, gauge, namesLine, notesBlock, strengthColor, type SmurfPairData } from './smurfReport'
+import { MODERATE, STRONG, WEAK, caveat, fitLines, gauge, namesLine, notesBlock, scoreColor, strengthColor, type SmurfPairData } from './smurfReport'
 
 export const COLOR_A = '#e0b04a'
 export const COLOR_B = '#2a9aa5'
@@ -39,7 +36,8 @@ export const COLOR_B = '#2a9aa5'
 export interface SmurfPairExtras {
   moderate: number
   strong: number
-  radar: { axes: string[]; a: number[]; b: number[]; similar: string[]; different: string[] }
+  /** Hábitos com os valores reais de cada conta (veja habitRows). */
+  habits: { label: string; a: number | null; b: number | null; max: number; unit: '%' | ''; far: boolean }[]
   keys: { a: number[] | null; b: number[] | null }
   levels: { label: string; similarity: number | null; level: string }[]
   setup: { label: string; a: string; b: string; match: boolean | null }[]
@@ -48,9 +46,9 @@ export interface SmurfPairExtras {
 }
 
 const LEVEL_COLORS: Record<string, [string, string]> = {
-  medido: ['#3fb950', '#04140a'],
-  inferido: ['#d29922', '#1a1205'],
-  cabeçalho: ['#8b949e', '#0d1117'],
+  'lido do replay': ['#3fb950', '#04140a'],
+  estimado: ['#d29922', '#1a1205'],
+  'dado da partida': ['#8b949e', '#0d1117'],
 }
 
 /** Moldura comum: fundo, cabeçalho com a página, nomes, título da seção, aviso e rodapé. Devolve a área livre. */
@@ -62,7 +60,7 @@ function frame(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page: stri
   const footBottom = H - (f.id === 'stories' ? 120 : 44)
   const cw = W - pad * 2
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', `${page}  ·  ${todayLabel()}`)
+  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', `${page}  ·  ${d.date ?? todayLabel()}`)
   const base = f.id === 'stories' ? 92 : f.id === 'wide' ? 96 : 76
   const nameY = top + 68 + 26 + base * 0.85
   const size = namesLine(ctx, d.a, d.b, pad, nameY, cw, base)
@@ -98,15 +96,19 @@ function sectionTitle(ctx: Ctx, text: string, x: number, y: number, size: number
 /** Chips das faixas de leitura da nota. Devolve a altura usada. */
 function bands(ctx: Ctx, x: number, y: number, w: number, size: number, moderate: number, strong: number) {
   const items: [string, string][] = [
-    [WEAK, `abaixo de ${pct(moderate)}: diferentes`],
-    [MODERATE, `${pct(moderate)} a ${pct(strong)}: parecidos em parte`],
-    [STRONG, `${pct(strong)} ou mais: muito parecidos`],
+    [WEAK, `abaixo de ${pct(moderate)}: sem indícios ou inconclusivo`],
+    [MODERATE, `${pct(moderate)} a ${Math.round(strong * 100) - 1}%: moderados`],
+    [STRONG, `${pct(strong)} ou mais: fortes`],
   ]
   font(ctx, BODY, size, 700)
   const h = size * 1.9
   let cx = x
   let cy = y
   for (const [c, t] of items) {
+    // Um selo mais largo que a coluna diminui a letra até caber.
+    let fs = size
+    font(ctx, BODY, fs, 700)
+    while (ctx.measureText(t).width + size * 1.4 > w && fs > 10) font(ctx, BODY, --fs, 700)
     const tw = ctx.measureText(t).width + size * 1.4
     if (cx > x && cx + tw > x + w) {
       cx = x
@@ -130,185 +132,120 @@ function verdictBlock(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number,
   gauge(ctx, x + r + 6, y + r + 10, r, d.score, color)
   const tx = x + r * 2 + 50
   const tw = w - (tx - x)
-  font(ctx, DISPLAY, titleSize)
+  const t = fitLines(ctx, d.title, BODY, titleSize, tw, 3, 700, Math.round(titleSize * 0.6))
   ctx.fillStyle = color
   ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
-  const lines = wrap(ctx, d.title.toUpperCase(), tw, 2)
-  let ty = y + r * 0.35 + titleSize * 0.8
-  for (const l of lines) {
+  let ty = y + r * 0.25 + t.size * 0.9
+  for (const l of t.lines) {
     ctx.fillText(l, tx, ty)
-    ty += titleSize * 0.95
+    ty += t.size * 1.15
   }
-  const bh = bands(ctx, tx, ty - titleSize * 0.4 + 10, tw, bandSize, e.moderate, e.strong)
+  const bh = bands(ctx, tx, ty - t.size * 0.4 + 10, tw, bandSize, e.moderate, e.strong)
   return Math.max(r * 2 + 30, ty - y + bh)
 }
 
-function radar(ctx: Ctx, cx: number, cy: number, r: number, e: SmurfPairExtras, labelSize: number) {
-  const n = e.radar.axes.length
-  const pt = (i: number, v: number) => [cx + r * v * Math.sin((2 * Math.PI * i) / n), cy - r * v * Math.cos((2 * Math.PI * i) / n)] as const
-  ctx.save()
-  ctx.strokeStyle = 'rgba(255,255,255,0.12)'
-  ctx.lineWidth = 2
-  for (const v of [0.25, 0.5, 0.75, 1]) {
-    ctx.beginPath()
-    for (let i = 0; i < n; i++) {
-      const [px, py] = pt(i, v)
-      if (i) ctx.lineTo(px, py)
-      else ctx.moveTo(px, py)
-    }
-    ctx.closePath()
-    ctx.stroke()
-  }
-  font(ctx, BODY, labelSize, 500)
-  ctx.fillStyle = SOFT
-  ctx.textBaseline = 'middle'
-  e.radar.axes.forEach((label, i) => {
-    const [px, py] = pt(i, 1)
-    ctx.beginPath()
-    ctx.moveTo(cx, cy)
-    ctx.lineTo(px, py)
-    ctx.stroke()
-    const [lx, ly] = pt(i, 1.12)
-    ctx.textAlign = Math.abs(lx - cx) < 12 ? 'center' : lx > cx ? 'left' : 'right'
-    ctx.fillText(label, lx, ly)
-  })
-  for (const [values, color] of [
-    [e.radar.a, COLOR_A],
-    [e.radar.b, COLOR_B],
-  ] as const) {
-    ctx.beginPath()
-    values.forEach((v, i) => {
-      const [px, py] = pt(i, Math.max(0, Math.min(1, v)))
-      if (i) ctx.lineTo(px, py)
-      else ctx.moveTo(px, py)
-    })
-    ctx.closePath()
-    ctx.fillStyle = rgba(color, 0.22)
-    ctx.fill()
-    ctx.lineWidth = Math.max(3, r / 60)
-    ctx.lineJoin = 'round'
-    ctx.strokeStyle = color
-    ctx.stroke()
-    ctx.fillStyle = color
-    values.forEach((v, i) => {
-      const [px, py] = pt(i, Math.max(0, Math.min(1, v)))
-      ctx.beginPath()
-      ctx.arc(px, py, Math.max(5, r / 45), 0, Math.PI * 2)
-      ctx.fill()
-    })
-  }
-  ctx.restore()
-  ctx.textAlign = 'left'
-  ctx.textBaseline = 'alphabetic'
-}
+const fmtValue = (v: number | null, unit: '%' | '') =>
+  v == null ? '—' : unit === '%' ? `${v.toLocaleString('pt-BR', { maximumFractionDigits: v < 10 ? 1 : 0 })}%` : String(Math.round(v))
 
-/** Legenda do radar: nomes e os eixos mais parecidos e mais diferentes. Devolve a altura usada. */
-function radarLegend(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number, y: number, w: number, size: number) {
-  let cy = y
+/** Hábitos lado a lado: um ponto por conta em cada linha, com o traço da diferença. Devolve a altura usada. */
+function dumbbells(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number, y: number, w: number, rowH: number) {
+  const size = Math.min(28, rowH * 0.42)
+  // Legenda com as cores das contas.
+  font(ctx, BODY, size, 700)
+  ctx.textBaseline = 'middle'
   ctx.textAlign = 'left'
-  ctx.textBaseline = 'alphabetic'
+  let lx = x
   for (const [name, color] of [
     [d.a, COLOR_A],
     [d.b, COLOR_B],
   ] as const) {
     ctx.fillStyle = color
-    roundRect(ctx, x, cy - size * 0.72, size * 0.75, size * 0.75, 4)
+    ctx.beginPath()
+    ctx.arc(lx + size * 0.4, y + size * 0.5, size * 0.4, 0, Math.PI * 2)
     ctx.fill()
-    font(ctx, BODY, size, 700)
     ctx.fillStyle = TEXT
-    ctx.fillText(ellipsis(ctx, name, w - size * 1.2), x + size * 1.1, cy)
-    cy += size * 1.6
+    const label = ellipsis(ctx, name, w / 2 - size * 2)
+    ctx.fillText(label, lx + size * 1.1, y + size * 0.55)
+    lx += size * 1.1 + ctx.measureText(label).width + size * 1.6
   }
-  cy += size * 0.4
-  for (const [label, list, color] of [
-    ['Mais parecidos em', e.radar.similar, TEXT],
-    ['Mais diferentes em', e.radar.different, '#ff8a80'],
-  ] as const) {
-    font(ctx, BODY, size * 0.85, 500)
-    ctx.fillStyle = MUTED
-    ctx.fillText(label, x, cy)
-    cy += size * 1.3
-    font(ctx, BODY, size, 700)
-    ctx.fillStyle = color
-    for (const l of wrap(ctx, list.join(', '), w, 3)) {
-      ctx.fillText(l, x, cy)
-      cy += size * 1.3
+  let cy = y + size * 1.9
+  const labelW = w * 0.34
+  const valueW = size * 5.2
+  const trackX = x + labelW
+  const trackW = w - labelW - valueW - size * 0.8
+  for (const h of e.habits) {
+    const mid = cy + rowH / 2
+    font(ctx, BODY, size, h.far ? 700 : 500)
+    ctx.fillStyle = TEXT
+    ctx.textAlign = 'left'
+    ctx.fillText(ellipsis(ctx, h.label, labelW - 12), x, mid)
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'
+    ctx.fillRect(trackX, mid - 2, trackW, 4)
+    const px = (v: number) => trackX + Math.max(0, Math.min(1, v / h.max)) * trackW
+    if (h.a != null && h.b != null) {
+      ctx.fillStyle = h.far ? '#ff7b72' : 'rgba(205,211,221,0.55)'
+      const x0 = Math.min(px(h.a), px(h.b))
+      ctx.fillRect(x0, mid - 4, Math.abs(px(h.a) - px(h.b)), 8)
     }
-    cy += size * 0.6
+    for (const [v, color] of [
+      [h.a, COLOR_A],
+      [h.b, COLOR_B],
+    ] as const) {
+      if (v == null) continue
+      ctx.fillStyle = color
+      ctx.beginPath()
+      ctx.arc(px(v), mid, size * 0.42, 0, Math.PI * 2)
+      ctx.fill()
+    }
+    font(ctx, BODY, size * 0.9, 700)
+    ctx.textAlign = 'right'
+    const vb = fmtValue(h.b, h.unit)
+    ctx.fillStyle = COLOR_B
+    ctx.fillText(vb, x + w, mid)
+    const wb = ctx.measureText(`  ${vb}`).width
+    ctx.fillStyle = MUTED
+    ctx.fillText('·', x + w - wb, mid)
+    ctx.fillStyle = COLOR_A
+    ctx.fillText(fmtValue(h.a, h.unit), x + w - wb - ctx.measureText('·  ').width, mid)
+    cy += rowH
   }
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'alphabetic'
   return cy - y
 }
 
 export function drawSmurfSignature(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '2/3') {
-  const area = frame(ctx, f, d, assets, page, 'IMPRESSÃO DIGITAL LADO A LADO')
+  const area = frame(ctx, f, d, assets, page, 'HÁBITOS LADO A LADO')
   const { x, w, bottom } = area
   let y = area.y
+  const note = 'Valor real de cada conta. Em vermelho, as diferenças grandes.'
   if (f.id === 'stories') {
-    y += verdictBlock(ctx, d, e, x, y, w, 130, 56, 22) + 24
-    y += notesBlock(ctx, d.notes.slice(0, 2), x, y + 10, w, 26, 4) + 10
-    const legendH = 230
-    const r = Math.min(270, (bottom - y - legendH - 80) / 2.3)
-    const cy = y + r * 1.15 + 30
-    radar(ctx, f.width / 2, cy, r, e, 26)
-    const ly = cy + r * 1.15 + 70
-    const colW = (w - 40) / 2
-    radarLegendSplit(ctx, d, e, x, ly, colW, 30)
+    y += verdictBlock(ctx, d, e, x, y, w, 120, 44, 21) + 40
+    font(ctx, BODY, 24, 500)
+    ctx.fillStyle = MUTED
+    ctx.fillText(note, x, y)
+    y += 30
+    const rowH = Math.min(96, (bottom - y - 60) / (e.habits.length + 0.8))
+    dumbbells(ctx, d, e, x, y, w, rowH)
   } else if (f.id === 'square') {
-    y += verdictBlock(ctx, d, e, x, y, w, 95, 44, 17) + 8
-    y += notesBlock(ctx, d.notes.slice(0, 1), x, y + 6, w, 21, 2)
-    const legendW = 290
-    const r = Math.min(165, (bottom - y - 40) / 2.4)
-    const cx = x + (w - legendW) / 2
-    radar(ctx, cx, y + r * 1.2 + 20, r, e, 19)
-    radarLegend(ctx, d, e, x + w - legendW + 20, y + 60, legendW - 20, 24)
+    y += verdictBlock(ctx, d, e, x, y, w, 85, 34, 16) + 10
+    font(ctx, BODY, 19, 500)
+    ctx.fillStyle = MUTED
+    ctx.fillText(note, x, y + 6)
+    y += 18
+    const rowH = Math.min(64, (bottom - y - 30) / (e.habits.length + 0.9))
+    dumbbells(ctx, d, e, x, y, w, rowH)
   } else {
     const leftW = 560
     let ly = y + 10
-    ly += verdictBlock(ctx, d, e, x, ly, leftW, 110, 50, 17) + 20
-    notesBlock(ctx, d.notes.slice(0, 3), x, ly + 10, leftW, 22, 6)
-    const legendW = 300
-    const r = Math.min(205, (bottom - y - 30) / 2.35)
-    // Os rótulos do radar ocupam até ~190 px de cada lado.
-    const cx = x + leftW + 40 + 190 + r
-    radar(ctx, cx, y + r * 1.15 + 20, r, e, 22)
-    radarLegend(ctx, d, e, x + w - legendW + 20, y + 70, legendW - 20, 27)
-  }
-}
-
-/** Legenda em duas colunas (stories): nomes à esquerda, parecidos/diferentes à direita. */
-function radarLegendSplit(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number, y: number, colW: number, size: number) {
-  let cy = y
-  ctx.textAlign = 'left'
-  for (const [name, color] of [
-    [d.a, COLOR_A],
-    [d.b, COLOR_B],
-  ] as const) {
-    ctx.fillStyle = color
-    roundRect(ctx, x, cy - size * 0.72, size * 0.75, size * 0.75, 4)
-    ctx.fill()
-    font(ctx, BODY, size, 700)
-    ctx.fillStyle = TEXT
-    ctx.fillText(ellipsis(ctx, name, colW - size * 1.2), x + size * 1.1, cy)
-    cy += size * 1.6
-  }
-  const rx = x + colW + 40
-  let ry = y
-  for (const [label, list, color] of [
-    ['Mais parecidos em', e.radar.similar, TEXT],
-    ['Mais diferentes em', e.radar.different, '#ff8a80'],
-  ] as const) {
-    font(ctx, BODY, size * 0.75, 500)
-    ctx.fillStyle = MUTED
-    ctx.fillText(label, rx, ry)
-    ry += size * 1.1
-    font(ctx, BODY, size * 0.85, 700)
-    ctx.fillStyle = color
-    for (const l of wrap(ctx, list.join(', '), colW, 2)) {
-      ctx.fillText(l, rx, ry)
-      ry += size * 1.1
-    }
-    ry += size * 0.5
+    ly += verdictBlock(ctx, d, e, x, ly, leftW, 110, 40, 17) + 20
+    notesBlock(ctx, d.notes.slice(0, 1), x, ly + 10, leftW, 22, 5)
+    const rx = x + leftW + 70
+    const rw = w - leftW - 70
+    const rowH = Math.min(78, (bottom - y - 40) / (e.habits.length + 0.9))
+    glass(ctx, rx - 30, y - 6, rw + 30, e.habits.length * rowH + rowH * 1.4 + 30, 24)
+    dumbbells(ctx, d, e, rx, y + 14, rw - 20, rowH)
   }
 }
 
@@ -410,7 +347,7 @@ function levelBars(ctx: Ctx, e: SmurfPairExtras, x: number, y: number, w: number
     ctx.fillStyle = fg
     ctx.fillText(badge, cx + lw + 10 + size * 0.4, cy + 1)
     const valueW = size * 2.6
-    bar(ctx, cx + labelW, cy - size * 0.2, colW - labelW - valueW - 10, size * 0.4, g.similarity, GOLD)
+    bar(ctx, cx + labelW, cy - size * 0.2, colW - labelW - valueW - 10, size * 0.4, g.similarity, scoreColor(g.similarity))
     font(ctx, DISPLAY, size * 1.25)
     ctx.fillStyle = TEXT
     ctx.textAlign = 'right'
@@ -456,9 +393,9 @@ function setupTable(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number, y
     col(la, x, SOFT)
     col(va, x + c0, TEXT)
     col(vb, x + c0 + cw, TEXT)
-    const mark = r.match === null ? '—' : r.match ? 'bate' : 'não bate'
+    const mark = r.match === null ? '—' : r.match ? '= igual' : '≠ diferente'
     font(ctx, BODY, size, 700)
-    ctx.fillStyle = r.match === false ? '#ff8a80' : r.match ? '#3fb950' : MUTED
+    ctx.fillStyle = r.match ? SOFT : MUTED
     ctx.textAlign = 'right'
     ctx.fillText(mark, x + w, ty)
     ctx.textAlign = 'left'
