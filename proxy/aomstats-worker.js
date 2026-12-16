@@ -130,6 +130,50 @@ async function regionOf(env, id) {
   return r ? { ...r, votes: r.votes ? JSON.parse(r.votes) : {}, consistent: r.consistent === null ? null : Boolean(r.consistent) } : null
 }
 
+/**
+ * Corpo do POST como texto. Com ?gz=1 o site manda gzip (CompressionStream): descompacta aqui, com o descompressor
+ * nativo. Devolve também os bytes comprimidos, para guardar assim. `max` limita o texto descompactado.
+ */
+async function readBody(request, url, max) {
+  if (url.searchParams.get('gz') !== '1') {
+    const text = await request.text()
+    return { text: text.length > max ? null : text, gz: null }
+  }
+  const gz = new Uint8Array(await request.arrayBuffer())
+  if (gz.length > max) return { text: null, gz: null }
+  const reader = new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
+  const parts = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    // Bomba de descompressão: para no limite.
+    if (size > max) {
+      await reader.cancel()
+      return { text: null, gz: null }
+    }
+    parts.push(value)
+  }
+  const all = new Uint8Array(size)
+  let o = 0
+  for (const p of parts) (all.set(p, o), (o += p.length))
+  return { text: new TextDecoder().decode(all), gz }
+}
+
+const toBase64 = (bytes) => {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(bin)
+}
+
+/** Relatório guardado comprimido ('gz:' + base64 do gzip) ou em texto (relatórios antigos). */
+async function reportText(data) {
+  if (!data.startsWith('gz:')) return data
+  const bytes = Uint8Array.from(atob(data.slice(3)), (c) => c.charCodeAt(0))
+  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+}
+
 /** Totais da aba Coletas guardados pelo coletor (meta 'collector_totals'), ou null em bancos antigos. */
 async function savedTotals(env) {
   const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'collector_totals'").first()
@@ -408,8 +452,8 @@ async function history(request, url, env) {
     )
   }
   if (url.pathname === '/history/upload' && request.method === 'POST') {
-    const text = await request.text()
-    if (text.length > MAX_UPLOAD_BYTES) return json({ error: 'envio grande demais' }, 413)
+    const { text } = await readBody(request, url, MAX_UPLOAD_BYTES)
+    if (text === null) return json({ error: 'envio grande demais' }, 413)
     let body
     try {
       body = JSON.parse(text)
@@ -516,9 +560,9 @@ async function reports(request, url, env) {
   if (one && request.method === 'GET') {
     const r = await env.DB.prepare('SELECT id, kind, title, created_at, data FROM reports WHERE id = ?').bind(one[1]).first()
     if (!r) return json({ error: 'relatório não encontrado' }, 404)
-    // O conteúdo já é JSON: monta a resposta sem decodificar (economiza CPU do plano grátis).
+    // O conteúdo já é JSON: monta a resposta sem fazer parse (economiza CPU do plano grátis). Os novos ficam em gzip.
     const head = JSON.stringify({ id: r.id, kind: r.kind, title: r.title, created_at: r.created_at })
-    return new Response(`${head.slice(0, -1)},"data":${r.data}}`, {
+    return new Response(`${head.slice(0, -1)},"data":${await reportText(r.data)}}`, {
       headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400, immutable' },
     })
   }
@@ -536,16 +580,18 @@ async function reports(request, url, env) {
     const kind = url.searchParams.get('kind')
     if (kind !== 'replay' && kind !== 'smurf') return json({ error: 'tipo de relatório inválido' }, 400)
     const title = (url.searchParams.get('title') || '').slice(0, 200) || 'Relatório'
-    const text = await request.text()
-    if (text.length > MAX_REPORT_BYTES) return json({ error: 'relatório grande demais' }, 413)
+    const { text, gz } = await readBody(request, url, MAX_REPORT_BYTES)
+    if (text === null) return json({ error: 'relatório grande demais' }, 413)
     if (!/^\{[\s\S]*\}$/.test(text.trim())) return json({ error: 'o relatório deve ser um objeto JSON' }, 400)
     const id = await reportId(kind, text)
+    // Guardado comprimido quando o site mandou gzip (~6x menor no banco).
+    const stored = gz ? `gz:${toBase64(gz)}` : text
     const res = await env.DB.prepare(
       `INSERT INTO reports (id, kind, title, created_at, size, data)
        SELECT ?, ?, ?, ?, ?, ? WHERE (SELECT COUNT(*) FROM reports) < ?
        ON CONFLICT (id) DO NOTHING`,
     )
-      .bind(id, kind, title, Math.floor(Date.now() / 1000), text.length, text, MAX_REPORTS)
+      .bind(id, kind, title, Math.floor(Date.now() / 1000), text.length, stored, MAX_REPORTS)
       .run()
     if (!res.meta?.changes) {
       const exists = await env.DB.prepare('SELECT 1 AS ok FROM reports WHERE id = ?').bind(id).first()
@@ -587,11 +633,38 @@ export default {
   async scheduled(_event, env, ctx) {
     ctx.waitUntil(dispatchCollector(env).then((r) => console.log(`Coleta: ${r}`)))
   },
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url)
     if (request.method === 'OPTIONS') {
       return new Response(null, { headers: CORS })
     }
+    // Cache na borda da Cloudflare (Cache API): o Cache-Control sozinho não guarda resposta de Worker. As listas do
+    // banco (behavior, hotkeys, similar...) só mudam uma vez por dia, e os replays da World's Edge nunca mudam.
+    const edge = request.method === 'GET' && typeof caches !== 'undefined' && EDGE_CACHED.some((re) => re.test(url.pathname))
+    if (edge) {
+      const hit = await caches.default.match(request)
+      if (hit) return hit
+    }
+    const res = await route(request, url, env)
+    if (edge && res.status === 200 && /public, max-age=\d+/.test(res.headers.get('Cache-Control') || '')) {
+      const put = caches.default.put(request, res.clone())
+      if (ctx && ctx.waitUntil) ctx.waitUntil(put)
+      else await put
+    }
+    return res
+  },
+}
+
+/** Caminhos guardados na borda, pelo tempo do Cache-Control de cada um. */
+const EDGE_CACHED = [
+  /^\/history\/(behavior|hotkeys|stats|collector|search)$/,
+  /^\/history\/(similar|profile)\/\d+$/,
+  /^\/history\/we\/(replays|replay\/\d+|matches\/\d+)$/,
+  /^\/reports\/[a-z0-9]{12}$/,
+]
+
+async function route(request, url, env) {
+  {
     if (url.pathname.startsWith('/history/') || url.pathname === '/reports' || url.pathname.startsWith('/reports/')) {
       try {
         return await (url.pathname.startsWith('/history/') ? history : reports)(request, url, env)
@@ -610,5 +683,5 @@ export default {
     const headers = new Headers(upstream.headers)
     headers.set('Access-Control-Allow-Origin', '*')
     return new Response(upstream.body, { status: upstream.status, headers })
-  },
+  }
 }

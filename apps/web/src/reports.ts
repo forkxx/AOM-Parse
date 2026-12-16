@@ -5,6 +5,7 @@
  */
 import { useEffect, useState } from 'react'
 import { AOMSTATS, BASE } from './aomstats'
+import { gzipText } from './gzip'
 
 export type ReportKind = 'replay' | 'smurf'
 
@@ -20,7 +21,11 @@ export interface SavedReport<T = unknown> extends ReportMeta {
   data: T
 }
 
-export type SaveState = { status: 'idle' } | { status: 'saving' } | { status: 'saved'; id: string } | { status: 'error'; message: string }
+export type SaveState =
+  | { status: 'idle' }
+  /** Pronto para salvar: só grava no servidor quando a pessoa pede o link. */
+  | { status: 'ready'; save: () => void }
+  | { status: 'saving' } | { status: 'saved'; id: string } | { status: 'error'; message: string }
 
 const LOCAL_KEY = 'aom-parse:relatorios'
 /** Limite do Worker (o D1 aceita até 2 MB por linha). */
@@ -56,10 +61,13 @@ export async function saveReport(kind: ReportKind, title: string, data: unknown)
   let p = inFlight.get(key)
   if (!p) {
     p = (async () => {
-      const res = await fetch(`${BASE}/reports?${new URLSearchParams({ kind, title: title.slice(0, 200) })}`, {
+      // Comprimido (gz=1): ~6x menor no envio e no banco. text/plain evita a consulta prévia de CORS.
+      const gz = await gzipText(body)
+      const params = new URLSearchParams({ kind, title: title.slice(0, 200), ...(gz ? { gz: '1' } : {}) })
+      const res = await fetch(`${BASE}/reports?${params}`, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
-        body,
+        body: gz ?? body,
       })
       const out = (await res.json().catch(() => null)) as { id?: string; error?: string } | null
       if (!res.ok || !out?.id) throw new Error(out?.error ?? `o servidor respondeu ${res.status}`)
@@ -86,17 +94,26 @@ export async function listReports(before?: number): Promise<ReportMeta[]> {
   return ((await res.json()) as { reports: ReportMeta[] }).reports
 }
 
-/** Salva o relatório assim que `data` existe (null = não salvar). */
+/**
+ * Relatório pronto para ganhar um link permanente. Só grava no servidor quando a pessoa clica em "Criar link" (antes,
+ * cada análise gravava uma linha no banco, mesmo sem ninguém compartilhar). null = nada a salvar.
+ */
 export function useSaveReport<T extends { kind: ReportKind }>(data: T | null, title: (d: T) => string): SaveState {
   const [state, setState] = useState<SaveState>({ status: 'idle' })
   useEffect(() => {
-    if (!data) return
+    if (!data) {
+      setState({ status: 'idle' })
+      return
+    }
     let alive = true
-    setState({ status: 'saving' })
-    saveReport(data.kind, title(data), data).then(
-      (id) => alive && setState({ status: 'saved', id }),
-      (err: unknown) => alive && setState({ status: 'error', message: err instanceof Error ? err.message : String(err) }),
-    )
+    const save = () => {
+      setState({ status: 'saving' })
+      saveReport(data.kind, title(data), data).then(
+        (id) => alive && setState({ status: 'saved', id }),
+        (err: unknown) => alive && setState({ status: 'error', message: err instanceof Error ? err.message : String(err) }),
+      )
+    }
+    setState({ status: 'ready', save })
     return () => {
       alive = false
     }
