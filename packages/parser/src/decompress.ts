@@ -74,6 +74,8 @@ export async function decompressReplay(input: Uint8Array): Promise<DecompressRes
 
   const l33tAt = indexOf(bytes, L33T_MAGIC)
   if (l33tAt === -1) {
+    // A World's Edge às vezes entrega um arquivo de poucos bytes no lugar do replay (envio do jogo que falhou).
+    if (bytes.length < 1024) throw new ReplayFormatError(`Arquivo vazio ou corrompido na fonte (${bytes.length} bytes): não há replay para ler`)
     throw new ReplayFormatError('Marcador "l33t" não encontrado: o arquivo não parece ser um .mythrec')
   }
   layers.push('l33t')
