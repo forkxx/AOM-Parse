@@ -180,13 +180,22 @@ export class CommandFormatError extends Error {
 
 /**
  * Mudanças de tamanho de payload entre builds do jogo. Cada entrada vale para replays com build MENOR que `before`.
- * Quando o build não é conhecido, vale o layout atual.
+ * Quando o build não é conhecido, vale o layout atual. O `before` é o build mais antigo em que o tamanho novo foi visto.
+ *
+ * - build 505309 (2024): setGatherPoint (4) passou de 28 para 32 bytes. Confirmado na partida 5778306 (build 490745):
+ *   com 28 o log vai até o último byte; os builds 505309 e 512899 já usam 32.
+ * - build 557606 (2025): finishUnitTransform (23) passou de 14 para 18 e seekShelter (71) de 8 para 12. Confirmado nas
+ *   partidas 13502805 e 13615044 (build 523280) e 8767171/11316372 (505309/512899): com esses tamanhos o log termina
+ *   exatamente no fim declarado. A provocação (41) mudou de 41 para 45 no mesmo patch, segundo o restoration (julho/2025);
+ *   não houve provocação nos replays antigos de teste.
  *
  * - build 601511 (maio/2026): prequeueTech (72) passou de 13 bytes (8 × 0xff, id da tecnologia, u8) para 16 (o u8 virou
  *   um int32). Confirmado em 16 replays dos builds 592914 e 595758 (mar–abr/2026): com 16 bytes a leitura saía do
  *   alinhamento no primeiro prequeueTech e parava no meio da partida.
  */
 export const LAYOUT_CHANGES: readonly { before: number; sizes: Readonly<Record<number, number>> }[] = [
+  { before: 505309, sizes: { 4: 28 } },
+  { before: 557606, sizes: { 23: 14, 41: 41, 71: 8 } },
   { before: 601511, sizes: { 72: 13 } },
 ]
 
@@ -271,23 +280,24 @@ interface Footer {
 }
 
 /**
- * Rodapé do lote: u8 n + n bytes extras; u8 1 (ou 0 + 8 bytes); u32 número de categorias de sincronia (25) e um
+ * Rodapé do lote: u8 n + n bytes extras; u8 1 (ou 0 + 8 bytes; nos envelopes antigos, sempre + 8 bytes); u32 número de categorias de sincronia (25) e um
  * checksum u32 por categoria.
  */
-function readFooter(r: BinaryReader, offset: number): Footer {
+function readFooter(r: BinaryReader, offset: number, legacy: boolean): Footer {
+  // Envelopes 5 e 6 (builds até 559086): depois do byte 0/1 sempre vêm 8 bytes. No envelope 7 só depois do 0.
   let o = offset
   const extra = r.u8(o)
   o += 1 + extra
   const unk = r.u8(o)
   o += 1
-  if (unk === 0) o += 8
+  if (unk === 0 || (legacy && unk === 1)) o += 8
   else if (unk !== 1) throw new CommandFormatError(`byte inesperado no rodapé do lote (offset ${o - 1}): ${unk}`)
   const count = r.u16(o)
   o += 4
   return { end: o + 4 * count, extra, checksumsAt: o, checksumCount: count }
 }
 
-function readBatch(r: BinaryReader, offset: number, expected: number, sizes: Readonly<Record<number, number>>): { batch: CommandBatch; end: number; footer: Footer } {
+function readBatch(r: BinaryReader, offset: number, expected: number, sizes: Readonly<Record<number, number>>, legacy: boolean): { batch: CommandBatch; end: number; footer: Footer } {
   let o = offset
   const entryType = r.u32(o)
   o += 5
@@ -321,7 +331,7 @@ function readBatch(r: BinaryReader, offset: number, expected: number, sizes: Rea
     for (let i = 0; i < n; i++, o += 4) selection.push(r.u32(o))
   }
 
-  const footer = readFooter(r, o)
+  const footer = readFooter(r, o, legacy)
   o = footer.end
   const tick = r.u32(o)
   o += 4
@@ -334,28 +344,28 @@ function readBatch(r: BinaryReader, offset: number, expected: number, sizes: Rea
 
 /**
  * Lê o log de comandos. `raw` são os bytes depois do gzip opcional; `start` é o offset do primeiro lote
- * (Envelope.commandLogOffset); `ticks` é o número de lotes declarado no envelope.
+ * (Envelope.commandLogOffset); `ticks` é o número de lotes declarado no envelope (0 = desconhecido: lê até o fim de
+ * `raw`, como no envelope 5); `envelopeVersion` abaixo de 7 liga o rodapé de lote antigo.
  */
-export function parseCommandLog(raw: Uint8Array, start: number, ticks: number, build?: number | null): CommandLog {
+export function parseCommandLog(raw: Uint8Array, start: number, ticks: number, build?: number | null, envelopeVersion?: number): CommandLog {
   const sizes = payloadSizesFor(build)
+  const legacy = envelopeVersion !== undefined && envelopeVersion < 7
   const r = new BinaryReader(raw)
   const batches: CommandBatch[] = []
   const commands: GameCommand[] = []
   let error: string | null = null
   if (start < 0) return { batches, commands, error: 'início do log de comandos não encontrado' }
+  const untilEnd = ticks <= 0
   let o = start
   let syncCategories = 0
-  let checksums = new Uint32Array(0)
+  let checksums: number[] = []
   let footerExtraBytes = 0
   try {
-    for (let i = 1; i <= ticks; i++) {
-      const { batch, end, footer } = readBatch(r, o, i, sizes)
-      if (i === 1) {
-        syncCategories = footer.checksumCount
-        checksums = new Uint32Array(ticks * syncCategories)
-      }
-      if (footer.checksumCount === syncCategories) {
-        for (let k = 0; k < syncCategories; k++) checksums[(i - 1) * syncCategories + k] = r.u32(footer.checksumsAt + 4 * k)
+    for (let i = 1; untilEnd ? o < raw.length : i <= ticks; i++) {
+      const { batch, end, footer } = readBatch(r, o, i, sizes, legacy)
+      if (i === 1) syncCategories = footer.checksumCount
+      for (let k = 0; k < syncCategories; k++) {
+        checksums[(i - 1) * syncCategories + k] = footer.checksumCount === syncCategories ? r.u32(footer.checksumsAt + 4 * k) : 0
       }
       footerExtraBytes += footer.extra
       batches.push(batch)
@@ -365,5 +375,7 @@ export function parseCommandLog(raw: Uint8Array, start: number, ticks: number, b
   } catch (err) {
     error = err instanceof Error ? err.message : String(err)
   }
-  return { batches, commands, error, end: o, checksums, syncCategories, footerExtraBytes }
+  const sums = new Uint32Array((untilEnd ? batches.length : ticks) * syncCategories)
+  sums.set(checksums.slice(0, sums.length))
+  return { batches, commands, error, end: o, checksums: sums, syncCategories, footerExtraBytes }
 }

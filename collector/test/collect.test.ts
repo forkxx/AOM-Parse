@@ -128,6 +128,23 @@ describe('coletor', () => {
     expect((db.raw.prepare('SELECT status FROM matches').get() as { status: string }).status).toBe('error')
   })
 
+  it('tenta de novo as partidas de 2024 que o parser antigo recusava (nó raiz BG)', async () => {
+    const db = memoryDb()
+    const file = 'marsh-1v1-build490745-envelope5.mythrec.gz'
+    const m = await fakeMatch(30, file, NOW - 400 * 86400)
+    db.raw
+      .prepare(
+        `INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, collected_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'error', ?, ?)`,
+      )
+      .run(m.id, m.start, m.map, m.duration, m.leaderboard, JSON.stringify(m.players), file, 'Esperado nó raiz "BG", encontrado ""', NOW - 86400)
+    const client = fakeClient({})
+    const r = await collect(db, client, opts([]))
+    expect(r.parsed).toBe(1)
+    expect(r.fingerprints).toBe(2)
+    expect((db.raw.prepare('SELECT status FROM matches WHERE match_id = 30').get() as { status: string }).status).toBe('parsed')
+  })
+
   it('não rebaixa uma conta semente ou do site para adversário', async () => {
     const db = memoryDb()
     await track(db, [7], 'site', NOW)

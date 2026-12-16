@@ -3,7 +3,7 @@
  * `PARSER_CHANGES` quais builds do jogo foram afetados: o coletor (collector/) baixa e processa de novo as partidas
  * guardadas com uma versão anterior.
  */
-export const PARSER_VERSION = 3
+export const PARSER_VERSION = 4
 
 export interface ParserChange {
   version: number
@@ -21,6 +21,11 @@ export const PARSER_CHANGES: ParserChange[] = [
   {
     version: 3,
     note: 'novas medidas de comportamento (eAPM por fase, fila, refazer grupo, passagens de era, micro): todas as partidas',
+  },
+  {
+    version: 4,
+    buildsBefore: 564659,
+    note: 'envelopes 5 e 6 (2024 e 2025, até o build 559086): rodapé de lote antigo e tamanhos de comando antigos; o parser antigo não lia nenhum comando',
   },
 ]
 

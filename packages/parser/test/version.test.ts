@@ -10,6 +10,9 @@ describe('versão do parser', () => {
     expect(needsReparse(1, 601511)).toBe(true)
     expect(needsReparse(2, 610000)).toBe(true)
     expect(needsReparse(2, null)).toBe(true)
+    // Versão 4: envelopes antigos (até o build 559086).
+    expect(needsReparse(3, 559086)).toBe(true)
+    expect(needsReparse(3, 595758)).toBe(false)
     expect(needsReparse(PARSER_VERSION, 595758)).toBe(false)
     expect(needsReparse(PARSER_VERSION, null)).toBe(false)
   })
