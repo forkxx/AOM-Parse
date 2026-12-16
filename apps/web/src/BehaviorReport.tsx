@@ -134,7 +134,13 @@ export function SimilarAccounts({
       if (behavior && behavior.accounts.length) {
         const list: Similar[] = []
         let own: string | null = null
+        let n = 0
         for (const [id, accName, replays, features, c] of behavior.accounts) {
+          // Em pedaços de 300 contas, devolvendo a vez à página: com o banco crescendo, a comparação não trava a tela.
+          if (++n % 300 === 0) {
+            await new Promise((r) => setTimeout(r, 0))
+            if (!alive) return null
+          }
           if (id === profileId) {
             own = cc(c)
             continue
@@ -162,7 +168,7 @@ export function SimilarAccounts({
       list.sort((a, b) => b.score - a.score)
       return { status: 'done' as const, list, source: 'hotkeys' as const, total: accounts.length, computedAt, own: null }
     })().then(
-      (s) => alive && setState(s),
+      (s) => alive && s && setState(s),
       (err: unknown) => alive && setState({ status: 'error', message: err instanceof Error ? err.message : String(err) }),
     )
     return () => {

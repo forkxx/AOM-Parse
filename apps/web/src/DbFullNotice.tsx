@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { DB_FULL_EVENT } from './aomstats'
+import { DB_FULL_EVENT } from './events'
 import { useToast } from './ui/Toast'
 
 /** Avisa uma vez quando o banco atingiu a cota de gravações do dia (as análises continuam, só não ficam guardadas). */

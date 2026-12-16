@@ -1,16 +1,18 @@
-import { useEffect, useState, type ComponentType } from 'react'
+import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Home } from './pages/Home'
-import { Analyze } from './pages/Analyze'
-import { Profile } from './pages/Profile'
-import { Docs } from './pages/Docs'
-import { SmurfDetector } from './pages/SmurfDetector'
-import { ReportView, Reports } from './pages/Reports'
-import { Collections } from './pages/Collections'
+const Analyze = lazy(() => import('./pages/Analyze').then((m) => ({ default: m.Analyze })))
+const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
+const Docs = lazy(() => import('./pages/Docs').then((m) => ({ default: m.Docs })))
+const SmurfDetector = lazy(() => import('./pages/SmurfDetector').then((m) => ({ default: m.SmurfDetector })))
+const Reports = lazy(() => import('./pages/Reports').then((m) => ({ default: m.Reports })))
+const ReportView = lazy(() => import('./pages/Reports').then((m) => ({ default: m.ReportView })))
+const Collections = lazy(() => import('./pages/Collections').then((m) => ({ default: m.Collections })))
 import { InstallButton } from './InstallButton'
 import { ToastProvider } from './ui/Toast'
 import { DbFullNotice } from './DbFullNotice'
 import { IconDatabase, IconEye, IconHome, IconUpload, IconUser } from './ui/icons'
 
+// Cada página (e o parser, os gráficos e os geradores de imagem que ela usa) só é baixada quando é aberta.
 // Roteamento por hash: funciona em qualquer hospedagem estática sem configurar fallback.
 const routes = {
   '': { label: 'Início', Page: Home },
@@ -97,7 +99,7 @@ export function App() {
       <main>
         {/* A key faz a página entrar com a animação a cada troca de aba (sugestão 18). */}
         <div className="page" key={reportId ?? route}>
-          {reportId ? <ReportView id={reportId} /> : <Page />}
+          <Suspense fallback={<p className="muted">Carregando…</p>}>{reportId ? <ReportView id={reportId} /> : <Page />}</Suspense>
         </div>
       </main>
 

@@ -13,6 +13,8 @@
 
 import { KNOWN_CIVS } from '@aom-parse/parser'
 import { gzipText } from './gzip'
+import { cached } from './localCache'
+import { DB_FULL_EVENT } from './events'
 
 export const AOMSTATS = 'https://aomstats.io'
 /** URL do Worker publicado pelo workflow "Deploy proxy". */
@@ -388,12 +390,17 @@ export const searchDb = (q: string) =>
 
 export const similarInDb = (profileId: number) => historyGet<DbSimilar>(`/history/similar/${profileId}`)
 
+/** Os índices do banco são recalculados uma vez por dia: no aparelho, valem por 6 horas. */
+const INDEX_MAX_AGE = 6 * 3600
+
 /** Conta do banco com o padrão de hotkeys: [profile_id, nome, replays, campos de grupos de controle]. */
 export type HotkeyAccount = [number, string, number, import('@aom-parse/parser').HotkeyFeatures]
 let hotkeyIndex: Promise<{ accounts: HotkeyAccount[]; computedAt: number | null }> | null = null
 /** Padrão de hotkeys das contas do banco (baixado uma vez por visita). */
 export function fetchHotkeyIndex() {
-  hotkeyIndex ??= historyGet<{ accounts: HotkeyAccount[]; computedAt: number | null }>('/history/hotkeys').catch((err: unknown) => {
+  hotkeyIndex ??= cached('hotkeys', INDEX_MAX_AGE, () =>
+    historyGet<{ accounts: HotkeyAccount[]; computedAt: number | null }>('/history/hotkeys'),
+  ).catch((err: unknown) => {
     hotkeyIndex = null
     throw err
   })
@@ -406,15 +413,15 @@ export type BehaviorAccount = [number, string, number, import('@aom-parse/parser
 let behaviorIndex: Promise<{ accounts: BehaviorAccount[]; computedAt: number | null }> | null = null
 /** Impressão digital completa das contas do banco (baixada uma vez por visita; calculada uma vez por dia). */
 export function fetchBehaviorIndex() {
-  behaviorIndex ??= historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>('/history/behavior').catch((err: unknown) => {
+  behaviorIndex ??= cached('behavior', INDEX_MAX_AGE, () =>
+    historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>('/history/behavior'),
+  ).catch((err: unknown) => {
     behaviorIndex = null
     throw err
   })
   return behaviorIndex
 }
 
-/** Disparado (uma vez por visita) quando o servidor diz que a cota de gravação do banco acabou por hoje. */
-export const DB_FULL_EVENT = 'aom-parse:db-full'
 let dbFull = false
 
 /**
