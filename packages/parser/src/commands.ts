@@ -182,20 +182,21 @@ export class CommandFormatError extends Error {
  * Mudanças de tamanho de payload entre builds do jogo. Cada entrada vale para replays com build MENOR que `before`.
  * Quando o build não é conhecido, vale o layout atual. O `before` é o build mais antigo em que o tamanho novo foi visto.
  *
- * - build 505309 (2024): setGatherPoint (4) passou de 28 para 32 bytes. Confirmado na partida 5778306 (build 490745):
- *   com 28 o log vai até o último byte; os builds 505309 e 512899 já usam 32.
- * - build 557606 (2025): finishUnitTransform (23) passou de 14 para 18 e seekShelter (71) de 8 para 12. Confirmado nas
- *   partidas 13502805 e 13615044 (build 523280) e 8767171/11316372 (505309/512899): com esses tamanhos o log termina
- *   exatamente no fim declarado. A provocação (41) mudou de 41 para 45 no mesmo patch, segundo o restoration (julho/2025);
- *   não houve provocação nos replays antigos de teste.
+ * - build 502628 (2024): setGatherPoint (4) passou de 28 para 32 bytes. Confirmado na partida 5778306 (build 490745):
+ *   com 28 o log vai até o último byte; os builds 502628 (partida 8223430), 505309 e 512899 já usam 32.
+ * - build 534149 (2025): finishUnitTransform (23) passou de 14 para 18 e seekShelter (71) de 8 para 12. Confirmado nas
+ *   partidas 13502805 e 13615044 (build 523280) e 8767171/11316372 (505309/512899) com os tamanhos antigos, e em 7
+ *   partidas dos builds 534149, 537250 e 553002 com os novos: o log termina exatamente no fim declarado. A provocação
+ *   (41) mudou de 41 para 45 junto com o seekShelter segundo o restoration (julho/2025); nenhum replay antigo de teste
+ *   tem provocação, então o build da troca do 41 é inferido.
  *
  * - build 601511 (maio/2026): prequeueTech (72) passou de 13 bytes (8 × 0xff, id da tecnologia, u8) para 16 (o u8 virou
  *   um int32). Confirmado em 16 replays dos builds 592914 e 595758 (mar–abr/2026): com 16 bytes a leitura saía do
  *   alinhamento no primeiro prequeueTech e parava no meio da partida.
  */
 export const LAYOUT_CHANGES: readonly { before: number; sizes: Readonly<Record<number, number>> }[] = [
-  { before: 505309, sizes: { 4: 28 } },
-  { before: 557606, sizes: { 23: 14, 41: 41, 71: 8 } },
+  { before: 502628, sizes: { 4: 28 } },
+  { before: 534149, sizes: { 23: 14, 41: 41, 71: 8 } },
   { before: 601511, sizes: { 72: 13 } },
 ]
 

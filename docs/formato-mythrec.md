@@ -144,8 +144,8 @@ build atual, um replay antigo é lido com os tamanhos do seu build.
 | --- | --- | --- |
 | < 601511 (até abril/2026) | `prequeueTech` (72) tem 13 bytes de payload (8 × 0xff, id da tecnologia, u8 1) em vez de 16 | 16 replays 3v3 do Afim nos builds 592914 e 595758: com 16 bytes, a leitura parava entre 1% e 80% da partida; com 13, os 16 leem até o fim, terminam em `commandLogEnd` e as tecnologias resolvem nomes (ex. `ClassicalAgeUllr`) |
 | < 601511 | o catálogo de unidades fica em `GD/gd` ("proto") e não em `GD/mU` | já tratado em `parseXmbMap` |
-| < 557606 (até meados de 2025) | `finishUnitTransform` (23) tem 14 bytes em vez de 18, `seekShelter` (71) 8 em vez de 12 e a provocação (41) 41 em vez de 45 | partidas 13502805 e 13615044 (build 523280) e 8767171/11316372 (505309/512899): o log termina exatamente no fim; o 41 vem do restoration (julho/2025) |
-| < 505309 (2024) | `setGatherPoint` (4) tem 28 bytes em vez de 32 | partida 5778306 (build 490745): o log vai até o último byte |
+| < 534149 (até o começo de 2025) | `finishUnitTransform` (23) tem 14 bytes em vez de 18, `seekShelter` (71) 8 em vez de 12 e a provocação (41) 41 em vez de 45 | partidas 13502805 e 13615044 (build 523280) e 8767171/11316372 (505309/512899) com os tamanhos antigos; 7 partidas dos builds 534149, 537250 e 553002 com os novos. O 41 acompanha o 71 como no restoration (inferido: nenhum replay antigo de teste tem provocação) |
+| < 502628 (2024) | `setGatherPoint` (4) tem 28 bytes em vez de 32 | partida 5778306 (build 490745) com 28; 8223430 (502628) já com 32 |
 
 O resto do formato (lotes, checksums, tabela de sincronia, snapshot) é igual nesses builds. Fixture:
 `fixtures/kii-afim-3v3-build595758.mythrec`.
@@ -160,7 +160,10 @@ O primeiro `u32` do arquivo é a versão do envelope:
 | 6 | 523280 a 559086 (2025) | o rodapé de cada lote tem 8 bytes depois do byte `1` (no 7, só depois do `0`). Sem isso a leitura parava no 1º lote com "índice de lote fora de ordem: 0, esperava 1" |
 | 5 | até 512899 (2024) | o arquivo inteiro (depois do gzip) é um bloco `l33t`. Dentro dele: o envelope sem `"RG"` + `u32 21` (257 bytes; jogador que gravou em `@30`), o nó `BG` em 257 e o log de comandos logo depois do cabeçalho, até o fim dos dados. O número de lotes não é gravado (`ticks` = 0). Sem isso, 'Esperado nó raiz "BG", encontrado ""' |
 
-Fixtures: `fixtures/oasis-3v3-build523280-envelope6.mythrec.gz` e `fixtures/marsh-1v1-build490745-envelope5.mythrec.gz`
+Algumas partidas de 2025 (ex.: 15485018, 15606637, 15887058) vêm da World's Edge como um arquivo de 24 bytes (gzip de 4 bytes
+sem sentido): não há replay. O parser avisa "Arquivo vazio ou corrompido na fonte".
+
+Fixtures: `fixtures/oasis-3v3-build523280-envelope6.mythrec.gz`, `fixtures/alfheim-3v3-build534149-envelope6.mythrec.gz` e `fixtures/marsh-1v1-build490745-envelope5.mythrec.gz`
 (baixados da World's Edge em dez/2026).
 
 Nos replays antigos também apareceram tipos que não existiam nos de dezembro: garrison (18), tribute (19), townBell (34),

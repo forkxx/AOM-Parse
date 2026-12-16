@@ -3,7 +3,7 @@
  * `PARSER_CHANGES` quais builds do jogo foram afetados: o coletor (collector/) baixa e processa de novo as partidas
  * guardadas com uma versão anterior.
  */
-export const PARSER_VERSION = 4
+export const PARSER_VERSION = 5
 
 export interface ParserChange {
   version: number
@@ -26,6 +26,11 @@ export const PARSER_CHANGES: ParserChange[] = [
     version: 4,
     buildsBefore: 564659,
     note: 'envelopes 5 e 6 (2024 e 2025, até o build 559086): rodapé de lote antigo e tamanhos de comando antigos; o parser antigo não lia nenhum comando',
+  },
+  {
+    version: 5,
+    buildsBefore: 557606,
+    note: 'finishUnitTransform/seekShelter com o tamanho novo desde o build 534149 e setGatherPoint desde o 502628; a versão 4 parava no meio dessas partidas',
   },
 ]
 

@@ -42,10 +42,25 @@ describe('replays de envelopes antigos', () => {
     expect(fingerprintReplay(r).length).toBe(2)
   })
 
+  it('envelope 6, build 534149: finishUnitTransform já tem 18 bytes e seekShelter 12', async () => {
+    const r = await readReplay(load('alfheim-3v3-build534149-envelope6.mythrec.gz'))
+    expect(r.build?.number).toBe(534149)
+    expect(r.commands.error).toBeNull()
+    expect(r.commands.batches.length).toBe(r.envelope.ticks)
+    expect(r.commands.end).toBe(r.envelope.commandLogEnd)
+    expect(r.commands.commands.find((c) => c.type === 23)!.payload.length).toBe(18)
+    expect(r.commands.commands.find((c) => c.type === 71)!.payload.length).toBe(12)
+  })
+
+  it('arquivo vazio da fonte: diz que está vazio', async () => {
+    const { gzipSync } = await import('node:zlib')
+    await expect(readReplay(new Uint8Array(gzipSync(Buffer.from([0x15, 0x37, 0x7b, 0xd8]))))).rejects.toThrow(/vazio ou corrompido/)
+  })
+
   it('tamanhos por build', () => {
     expect(payloadSizesFor(490745)[4]).toBe(28)
-    expect(payloadSizesFor(505309)[4]).toBe(32)
+    expect(payloadSizesFor(502628)[4]).toBe(32)
     expect(payloadSizesFor(523280)).toMatchObject({ 23: 14, 41: 41, 71: 8, 72: 13 })
-    expect(payloadSizesFor(557606)).toMatchObject({ 23: 18, 41: 45, 71: 12, 72: 13 })
+    expect(payloadSizesFor(534149)).toMatchObject({ 23: 18, 41: 45, 71: 12, 72: 13 })
   })
 })
