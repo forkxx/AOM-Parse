@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { HABITS } from './share/profileCard'
+import { HABITS } from './habits'
 
 /** Barras dos hábitos de comando (a impressão digital do Smurf Detector), na ordem de HABITS. */
 export function HabitBars({ values, color }: { values: (number | null)[]; color?: string }) {

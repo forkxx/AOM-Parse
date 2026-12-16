@@ -46,15 +46,8 @@ export interface ProfileCardData {
   apmCurve: number[]
 }
 
-/** Hábitos do cartão e da página (frações de 0 a 1). */
-export const HABITS: { label: string; get: (f: ProfileFingerprint['features']) => number | null }[] = [
-  { label: 'Ordens com Shift', get: (f) => f.shiftTask },
-  { label: 'Ordens via grupo de controle', get: (f) => f.cgCommandFrac },
-  { label: 'Ordens com clique no chão', get: (f) => f.groundFrac },
-  { label: 'Ordens a uma unidade só', get: (f) => f.singleUnitFrac },
-  { label: 'Cliques repetidos (spam)', get: (f) => f.repeatFrac },
-  { label: 'Treino em rajada', get: (f) => f.trainBurst },
-]
+import { HABITS } from '../habits'
+export { HABITS }
 
 const secs = (s: number | null) => (s == null ? '—' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`)
 const num = (x: number | null, digits = 0) => (x == null ? '—' : x.toLocaleString('pt-BR', { maximumFractionDigits: digits, minimumFractionDigits: digits }))

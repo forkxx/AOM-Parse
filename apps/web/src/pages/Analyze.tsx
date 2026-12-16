@@ -1,10 +1,12 @@
 import { useState, type DragEvent } from 'react'
-import { KNOWN_CIVS, readReplay, walk, type Replay, type ReplayOverview } from '@aom-parse/parser'
+import { KNOWN_CIVS, walk } from '@aom-parse/parser'
+import { readReplayLite } from '../readReplay'
+import type { ReplayLite } from '../replayLite'
 import { MatchReport } from '../MatchReport'
 import { useToast } from '../ui/Toast'
 import { IconFile, IconUpload } from '../ui/icons'
 
-type Result = { file: string; size: number; status: 'waiting' | 'reading' | 'done' | 'failed'; replay?: Replay; error?: string }
+type Result = { file: string; size: number; status: 'waiting' | 'reading' | 'done' | 'failed'; replay?: ReplayLite; error?: string }
 
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : kb(n))
@@ -32,10 +34,10 @@ export function Analyze() {
     let ok = 0
     for (const [i, file] of list.entries()) {
       update(i, { status: 'reading' })
-      // Deixa o navegador desenhar o "Lendo…" antes do trabalho pesado.
-      await new Promise((r) => setTimeout(r, 30))
       try {
-        const replay = await readReplay(new Uint8Array(await file.arrayBuffer()))
+        // Lido no Web Worker: a página continua respondendo. Só o resultado calculado fica na memória (~KB), não o
+        // replay inteiro (~32 MB).
+        const replay = await readReplayLite(new Uint8Array(await file.arrayBuffer()), { report: true })
         update(i, { status: 'done', replay })
         ok++
       } catch (err) {
@@ -58,8 +60,8 @@ export function Analyze() {
     <>
       <h1>Analisar replay</h1>
       <p>
-        O arquivo é lido no seu navegador e não é enviado a nenhum servidor. Só o resultado da análise fica salvo, com
-        um link permanente (veja <a href="#/relatorios">Relatórios</a>).
+        O arquivo é lido no seu navegador e não é enviado a nenhum servidor. Se quiser, o resultado da análise ganha um
+        link permanente para compartilhar (veja <a href="#/relatorios">Relatórios</a>).
       </p>
 
       <label
@@ -116,7 +118,7 @@ export function Analyze() {
   )
 }
 
-export function Overview({ overview }: { overview: ReplayOverview }) {
+export function Overview({ overview }: { overview: ReplayLite }) {
   const rows: { token: string; path: string; length: number; depth: number }[] = []
   walk(overview.header, (n, depth) => rows.push({ token: n.token, path: n.path, length: n.length, depth }))
 

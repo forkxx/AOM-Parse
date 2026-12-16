@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
-import { KNOWN_CIVS, aggregateFingerprints, fingerprintReplay, type ProfileFingerprint, type Replay, type ReplayFingerprint } from '@aom-parse/parser'
+import { useState } from 'react'
+import { KNOWN_CIVS, aggregateFingerprints, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
+import type { ReplayLite } from './replayLite'
 import { parseProfileId } from './profileId'
 import { loadAccountPrints } from './accountPrints'
 import { PairDetail } from './pages/SmurfDetector'
@@ -13,14 +14,8 @@ const sameGame = (x: ReplayFingerprint, y: ReplayFingerprint) => x.map === y.map
  * Compara um jogador do replay aberto com uma conta (link do aomstats ou do aom.gg), só pelos padrões de comportamento:
  * o relatório do par do Smurf Detector, sem deuses, conexão nem região.
  */
-export function CompareWithAccount({ replay }: { replay: Replay }) {
-  const prints = useMemo(() => {
-    try {
-      return fingerprintReplay(replay)
-    } catch {
-      return []
-    }
-  }, [replay])
+export function CompareWithAccount({ replay }: { replay: Pick<ReplayLite, 'prints'> }) {
+  const prints = replay.prints
   const [player, setPlayer] = useState(0)
   const [input, setInput] = useState('')
   const [count, setCount] = useState(8)

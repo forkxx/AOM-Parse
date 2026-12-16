@@ -114,8 +114,45 @@ export interface GameTables {
   gods: string[]
 }
 
+/**
+ * Tabelas já lidas, pela assinatura dos XMB (tamanho + amostra dos bytes). Elas são iguais em todos os replays do
+ * mesmo build, e lê-las era ~20% do tempo de leitura de um replay.
+ */
+const tablesCache = new Map<string, GameTables>()
+const TABLE_NAMES = ['civs', 'proto', 'techtree', 'powers'] as const
+
+function tablesKey(data: Uint8Array, map: Map<string, number>): string {
+  const parts: string[] = []
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  for (const name of TABLE_NAMES) {
+    const at = map.get(name)
+    if (at === undefined || at + 6 > data.length) {
+      parts.push('-')
+      continue
+    }
+    const size = view.getUint32(at + 2, true)
+    const end = Math.min(data.length, at + 6 + size)
+    // FNV-1a numa amostra (1 byte a cada 61, mais os 4 KB finais): barato e muda com qualquer patch dos dados.
+    let h = 0x811c9dc5
+    for (let i = at; i < end; i += 61) h = Math.imul(h ^ data[i]!, 0x01000193)
+    for (let i = Math.max(at, end - 4096); i < end; i++) h = Math.imul(h ^ data[i]!, 0x01000193)
+    parts.push(`${size}:${(h >>> 0).toString(36)}`)
+  }
+  return parts.join('|')
+}
+
 export function readGameTables(data: Uint8Array, root: HeaderNode): GameTables {
   const map = parseXmbMap(data, root)
+  const key = tablesKey(data, map)
+  const cached = tablesCache.get(key)
+  if (cached) return cached
+  const tables = readGameTablesUncached(data, map)
+  if (tablesCache.size >= 4) tablesCache.delete(tablesCache.keys().next().value!)
+  tablesCache.set(key, tables)
+  return tables
+}
+
+function readGameTablesUncached(data: Uint8Array, map: Map<string, number>): GameTables {
   const load = (name: string): XmbNode | null => {
     const at = map.get(name)
     if (at === undefined) return null

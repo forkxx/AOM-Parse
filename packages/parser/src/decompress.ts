@@ -21,6 +21,19 @@ async function inflate(bytes: Uint8Array, format: 'gzip' | 'deflate'): Promise<U
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
+/** Stream zlib cortado no tamanho exato, pelo descompressor nativo. null se falhar ou o tamanho não bater. */
+async function inflateExact(stream: Uint8Array, expected: number): Promise<Uint8Array | null> {
+  // No Node (coletor) os web streams são escritos em JavaScript e ficam mais lentos que o fflate: só no navegador.
+  const node = (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node
+  if (typeof DecompressionStream === 'undefined' || node) return null
+  try {
+    const out = await inflate(stream, 'deflate')
+    return out.length === expected ? out : null
+  } catch {
+    return null
+  }
+}
+
 export interface DecompressResult {
   /** Camadas encontradas, de fora para dentro. */
   layers: Container[]
@@ -77,10 +90,14 @@ export async function decompressReplay(input: Uint8Array): Promise<DecompressRes
       }
     }
   }
-  const l33tDeclaredSize = new BinaryReader(bytes).u32(l33tAt + 4)
-  // O stream zlib não vai até o fim do arquivo: depois dele vem o log de comandos, sem compressão.
-  // DecompressionStream rejeita bytes depois do fim do stream, então usamos o fflate, que para no fim do stream.
-  const data = unzlibSync(bytes.subarray(l33tAt + 8))
+  const reader = new BinaryReader(bytes)
+  const l33tDeclaredSize = reader.u32(l33tAt + 4)
+  // O stream zlib não vai até o fim do arquivo: depois dele vem o log de comandos, sem compressão. O uint32 logo antes
+  // de "l33t" é o tamanho do bloco ("l33t" + tamanho + stream), confirmado nos replays de dez/2026: cortando ali, o
+  // DecompressionStream nativo (2x mais rápido que o fflate) aceita o stream. Se não bater, o fflate para sozinho no fim.
+  const block = l33tAt >= 4 ? reader.u32(l33tAt - 4) : 0
+  const exact = block > 8 && l33tAt + block <= bytes.length ? bytes.subarray(l33tAt + 8, l33tAt + block) : null
+  const data = (exact && (await inflateExact(exact, l33tDeclaredSize))) ?? unzlibSync(bytes.subarray(l33tAt + 8))
 
   return { layers, raw: bytes, l33tOffset: l33tAt, l33tDeclaredSize, data }
 }
