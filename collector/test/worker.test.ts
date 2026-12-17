@@ -284,8 +284,14 @@ describe('Worker /history', () => {
       let queries = 0
       const binding = d1Binding(raw)
       const env = { DB: { ...binding, prepare: (sql: string) => (queries++, binding.prepare(sql)) } }
+      // Vazia (cálculo sendo refeito), a lista não fica na borda: o próximo pedido consulta o D1 de novo.
+      const empty = await worker.fetch(new Request('https://x/history/behavior'), env)
+      expect(await empty.json()).toMatchObject({ accounts: [] })
+      expect(store.size).toBe(0)
+      raw.exec(`INSERT INTO behavior (profile_id, name, replays, data) VALUES (1, 'a', 5, '{"eapm":100}')`)
       const a = await worker.fetch(new Request('https://x/history/behavior'), env)
       expect(a.status).toBe(200)
+      expect((await a.clone().json()).accounts).toHaveLength(1)
       const after = queries
       const b = await worker.fetch(new Request('https://x/history/behavior'), env)
       expect(await b.json()).toEqual(await a.json())

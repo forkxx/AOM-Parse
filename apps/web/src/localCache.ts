@@ -48,13 +48,16 @@ async function put(key: string, value: unknown): Promise<void> {
   }
 }
 
-/** Valor guardado há menos de `maxAgeSecs`; senão chama `load`, guarda e devolve. */
-export async function cached<T>(key: string, maxAgeSecs: number, load: () => Promise<T>): Promise<T> {
+/**
+ * Valor guardado há menos de `maxAgeSecs`; senão chama `load`, guarda e devolve. Com `keep`, só guarda (e só aceita do
+ * cache) valores que passam no teste: uma lista vazia, por exemplo, não fica presa no aparelho por horas.
+ */
+export async function cached<T>(key: string, maxAgeSecs: number, load: () => Promise<T>, keep: (v: T) => boolean = () => true): Promise<T> {
   const hit = await get<T>(key)
-  if (hit && Date.now() / 1000 - hit.at < maxAgeSecs) return hit.value
+  if (hit && Date.now() / 1000 - hit.at < maxAgeSecs && keep(hit.value)) return hit.value
   try {
     const value = await load()
-    void put(key, value)
+    if (keep(value)) void put(key, value)
     return value
   } catch (err) {
     // Sem rede: uma versão antiga ainda serve.

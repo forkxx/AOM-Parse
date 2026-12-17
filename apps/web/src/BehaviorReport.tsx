@@ -148,6 +148,8 @@ export function SimilarAccounts({
   const [state, setState] = useState<
     | { status: 'loading'; done: number; total: number }
     | { status: 'error'; message: string }
+    /** As listas do banco estão vazias: o cálculo diário está sendo refeito no servidor. */
+    | { status: 'rebuilding' }
     | { status: 'done'; list: Similar[]; source: Source; total: number | null; computedAt: number | null; own: string | null }
   >({ status: 'loading', done: 0, total: 0 })
   /** Muda para buscar de novo ("Tentar de novo"). */
@@ -159,8 +161,9 @@ export function SimilarAccounts({
     let alive = true
     setState({ status: 'loading', done: 0, total: 0 })
     const byHotkeys = async () => {
-      if (!query.cgAssignKeys) throw new Error('a conta não usa grupos de controle, e ainda não entrou no cálculo diário do banco')
       const { accounts, computedAt } = await fetchHotkeyIndex()
+      if (!accounts.length) return { status: 'rebuilding' as const }
+      if (!query.cgAssignKeys) throw new Error('a conta não usa grupos de controle, e ainda não entrou no cálculo diário do banco')
       const list: Similar[] = []
       for (const [id, accName, replays, data] of accounts) {
         if (id === profileId) continue
@@ -249,6 +252,20 @@ export function SimilarAccounts({
           </div>
           <div className={`progress${state.total ? '' : ' indeterminate'}`}>
             <i style={state.total ? { width: `${(state.done / state.total) * 100}%` } : undefined} />
+          </div>
+        </div>
+      )}
+      {state.status === 'rebuilding' && (
+        <div className="box-soft warn-box">
+          <strong>A lista de parecidos está sendo recalculada no servidor.</strong>
+          <p className="muted small">
+            O banco de contas está refazendo o cálculo diário de semelhanças e, enquanto isso, não há contas para comparar. O restante do
+            relatório está completo. Tente de novo em alguns minutos.
+          </p>
+          <div className="row">
+            <button type="button" className="button small-button" onClick={() => setAttempt((n) => n + 1)}>
+              Tentar de novo
+            </button>
           </div>
         </div>
       )}
