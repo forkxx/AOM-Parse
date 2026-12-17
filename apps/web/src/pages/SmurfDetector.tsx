@@ -1541,12 +1541,15 @@ function WhatIsMeasured() {
       </ul>
       <h3>Como ler o resultado</h3>
       <p>
-        Na calibração com 40 replays reais (65 contas, de 1v1 a 4v4), os três pares confirmados de contas da mesma
-        pessoa ficaram 84%, 75% e 68% parecidos, e em todos cada conta era a mais parecida da outra. Os 2.077 pares de
-        pessoas diferentes ficaram em média 42%, 95% deles abaixo de 60% e só um acima de 70% (72%). Por isso o site
-        fala em "indícios fortes" a partir de {pct(STRONG)} (quando o par também é o mais parecido um do outro), em "indícios
-        moderados" a partir de {pct(MODERATE)} e em "inconclusivo" entre 50% e {pct(MODERATE)}. Um smurf de verdade pode
-        ficar só em "indícios moderados": a nota é um indício, não uma prova.
+        Na calibração com 40 replays reais (65 contas, de 1v1 a 4v4), os pares confirmados de contas da mesma pessoa
+        ficaram 82%, 74% e 65% parecidos, e em todos cada conta era a mais parecida da outra. Com 16 a 20 partidas por
+        conta, tiradas do banco, mais dois pares confirmados chegaram a 85% (também mútuos). Os 2.076 pares de pessoas
+        diferentes ficaram em média 40%, 95% deles abaixo de 57% e nenhum acima de 70%. Por isso o site fala em
+        "indícios fortes" a partir de {pct(STRONG)} (quando o par também é o mais parecido um do outro), em "indícios
+        moderados" a partir de {pct(MODERATE)} e em "inconclusivo" entre 50% e {pct(MODERATE)}. Com poucas partidas a
+        nota cai: uma conta com 2 replays chegou a ficar em 54% com a própria dona, que com 20 partidas deu 85%. Use 12 ou
+        mais replays por conta quando puder. Um smurf de verdade pode ficar só em "indícios moderados": a nota é um
+        indício, não uma prova.
       </p>
       <h3>O que o replay não mostra</h3>
       <p>
