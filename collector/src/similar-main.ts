@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { gunzipSync } from 'fflate'
 import { countryMap } from './country.js'
 import { FINGERPRINT_VERSION, type ReplayFingerprint } from '@aom-parse/parser'
-import { d1, d1Usage, D1_FREE, findD1 } from './db.js'
+import { d1, d1Usage, D1_FREE, findD1, READ_RESERVE } from './db.js'
 import { computeRegions, computeSimilarity, diffSql, regionTable, similarityTables, type TableRows, type StoredRow } from './similarity.js'
 
 const env = process.env
@@ -16,6 +16,16 @@ if (!token || !account) throw new Error('Faltam CLOUDFLARE_API_TOKEN e CLOUDFLAR
 const databaseId = await findD1(token, account, env.D1_DATABASE || 'aom-parse-history')
 if (!databaseId) throw new Error('Banco D1 não encontrado')
 const db = d1(token, account, databaseId)
+
+// Freio de leitura: o cálculo lê todas as impressões digitais. Se a cota de leitura do dia já está no fim, ele espera o
+// dia seguinte, em vez de estourar a cota e deixar o site sem o banco (listas de parecidos, perfis) até a meia-noite UTC.
+const before = await d1Usage(token, account)
+if (before && before.rowsRead >= D1_FREE.rowsRead * READ_RESERVE) {
+  console.log(
+    `::warning::Cálculo adiado: o banco já leu ${before.rowsRead} das ${D1_FREE.rowsRead} linhas de hoje. As listas de ontem continuam no site.`,
+  )
+  process.exit(0)
+}
 
 const rows: StoredRow[] = []
 let after = 0
@@ -42,11 +52,17 @@ for (;;) {
 /** Estado atual de uma tabela calculada (leituras são baratas no D1: 5 milhões por dia). */
 async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = []
-  const order = t.cols.slice(0, t.pk).join(', ')
-  for (let offset = 0; ; offset += 2000) {
-    const page = await db.query(`SELECT ${t.cols.join(', ')} FROM ${t.table} ORDER BY ${order} LIMIT 2000 OFFSET ${offset}`)
+  // Paginação pela chave (não por OFFSET): no D1, cada linha pulada pelo OFFSET conta como lida.
+  const pk = t.cols.slice(0, t.pk)
+  const order = pk.join(', ')
+  let last: unknown[] | null = null
+  for (;;) {
+    const where = last ? `WHERE (${order}) > (${pk.map(() => '?').join(', ')})` : ''
+    const page = await db.query(`SELECT ${t.cols.join(', ')} FROM ${t.table} ${where} ORDER BY ${order} LIMIT 2000`, (last ?? []) as Parameters<typeof db.query>[1])
     out.push(...page)
     if (page.length < 2000) return out
+    const end = page[page.length - 1]!
+    last = pk.map((c) => end[c])
   }
 }
 

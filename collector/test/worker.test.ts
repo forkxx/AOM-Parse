@@ -300,6 +300,59 @@ describe('Worker /history', () => {
       vi.unstubAllGlobals()
     }
   })
+  it('serve a última lista boa quando o D1 falha ou devolve a lista vazia', async () => {
+    const store = new Map<string, Response>()
+    vi.stubGlobal('caches', {
+      default: {
+        match: async (r: Request) => store.get(r.url)?.clone(),
+        put: async (r: Request, res: Response) => void store.set(r.url, res),
+      },
+    })
+    try {
+      const raw = new DatabaseSync(':memory:')
+      raw.exec(schema)
+      raw.exec(`INSERT INTO behavior (profile_id, name, replays, data) VALUES (1, 'a', 5, '{"eapm":100}')`)
+      raw.exec(`INSERT INTO hotkeys (profile_id, name, replays, data) VALUES (1, 'a', 5, '{"cgAssignKeys":1}')`)
+      const binding = d1Binding(raw)
+      let fail = false
+      const env = {
+        DB: {
+          ...binding,
+          prepare: (sql: string) => {
+            if (fail) throw new Error("D1_ERROR: 7500 Your account has exceeded D1's free tier daily row read limit.")
+            return binding.prepare(sql)
+          },
+        },
+      }
+      const good = await (await worker.fetch(new Request('https://x/history/behavior?v=2'), env)).json()
+      expect(good.accounts).toHaveLength(1)
+      await worker.fetch(new Request('https://x/history/hotkeys?v=2'), env)
+      store.delete('https://x/history/behavior?v=2')
+      store.delete('https://x/history/hotkeys?v=2')
+
+      // Cota de leitura estourada: a cópia guardada volta, mesmo com outro ?v=.
+      fail = true
+      const stale = await worker.fetch(new Request('https://x/history/behavior?v=3'), env)
+      expect(stale.status).toBe(200)
+      expect(stale.headers.get('X-Last-Good')).toBeTruthy()
+      expect(await stale.json()).toEqual(good)
+
+      // Lista vazia (tabela no meio do cálculo): também a cópia.
+      fail = false
+      raw.exec('DELETE FROM hotkeys')
+      const hk = await (await worker.fetch(new Request('https://x/history/hotkeys?v=2'), env)).json()
+      expect(hk.accounts).toHaveLength(1)
+
+      // Sem cópia guardada, o erro da cota explica o que houve.
+      fail = true
+      const none = await worker.fetch(new Request('https://x/history/similar/99'), env)
+      expect(none.status).toBe(503)
+      expect((await none.json()).error).toMatch(/limite de leituras/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('recebe Web Vitals e erros do site e devolve o p75 no painel de saúde', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)

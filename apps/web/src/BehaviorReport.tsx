@@ -123,6 +123,8 @@ function whyAlike(groups: GroupResult[]) {
 
 /** Mensagem em linguagem comum para uma falha do banco. */
 function friendlyError(message: string) {
+  if (/limite de (leituras|gravações)/.test(message))
+    return 'O banco de contas atingiu o limite grátis de hoje e volta às 21h (Brasília). Os dados não foram perdidos.'
   if (/\b5\d\d\b/.test(message)) return 'O banco de contas não respondeu agora.'
   if (/fetch|network|rede|cors/i.test(message)) return 'Não deu para falar com o banco de contas (rede).'
   return `Não deu para procurar no banco: ${message}.`

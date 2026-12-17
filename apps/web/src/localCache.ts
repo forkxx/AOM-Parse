@@ -60,8 +60,9 @@ export async function cached<T>(key: string, maxAgeSecs: number, load: () => Pro
     if (keep(value)) void put(key, value)
     return value
   } catch (err) {
-    // Sem rede: uma versão antiga ainda serve.
-    if (hit) return hit.value
+    // Sem rede ou servidor fora: uma versão antiga ainda serve, se for das que valem guardar (uma lista vazia que ficou
+    // guardada antes do `keep` existir não volta a aparecer quando o servidor falha).
+    if (hit && keep(hit.value)) return hit.value
     throw err
   }
 }

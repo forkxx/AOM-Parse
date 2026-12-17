@@ -193,10 +193,12 @@ async function savedTotals(env) {
   }
 }
 
-/** Erro 7500 do D1: acabou a cota grátis de escrita do dia (volta à meia-noite UTC). */
-const isWriteLimit = (err) => /\b7500\b|row write limit/i.test(String(err && err.message ? err.message : err))
-const writeLimitResponse = () =>
-  json({ error: 'o banco atingiu o limite de gravações de hoje; volta às 21h (Brasília)', full: true }, 503)
+/** Erro 7500 do D1: acabou a cota grátis do dia, de escrita ou de leitura (volta à meia-noite UTC). */
+const isWriteLimit = (err) => /\b7500\b|row (write|read) limit/i.test(String(err && err.message ? err.message : err))
+const writeLimitResponse = (err) =>
+  /read limit/i.test(String(err && err.message ? err.message : err))
+    ? json({ error: 'o banco atingiu o limite de leituras de hoje; volta às 21h (Brasília)', full: true, limit: 'read' }, 503)
+    : json({ error: 'o banco atingiu o limite de gravações de hoje; volta às 21h (Brasília)', full: true, limit: 'write' }, 503)
 
 async function history(request, url, env) {
   if (!env.DB) return json({ error: 'banco de histórico não configurado' }, 503)
@@ -738,7 +740,8 @@ export default {
       const hit = await caches.default.match(request)
       if (hit) return hit
     }
-    const res = await route(request, url, env)
+    let res = await route(request, url, env)
+    if (edge && LAST_GOOD.test(url.pathname)) res = await lastGood(url, res, ctx)
     if (edge && res.status === 200 && /public, max-age=\d+/.test(res.headers.get('Cache-Control') || '')) {
       const put = caches.default.put(request, res.clone())
       if (ctx && ctx.waitUntil) ctx.waitUntil(put)
@@ -746,6 +749,40 @@ export default {
     }
     return res
   },
+}
+
+/**
+ * Listas do banco que nunca devem sumir do site: a última resposta boa (lista cheia) fica guardada na borda por 30 dias,
+ * à parte do cache normal. Se o D1 falhar (cota de leitura do dia estourada, erro 5xx) ou devolver a lista vazia
+ * (cálculo diário no meio), o Worker serve essa cópia, marcada com X-Last-Good (a data em que foi guardada).
+ */
+const LAST_GOOD = /^\/history\/(behavior|hotkeys|similar\/\d+)$/
+const LAST_GOOD_SECS = 30 * 86400
+/** Uma resposta é "boa" quando é 200 e o Worker a deixou em cache por 5 minutos ou mais (as vazias ficam menos). */
+const isGood = (res) => res.status === 200 && Number((res.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] ?? 0) >= 300
+
+async function lastGood(url, res, ctx) {
+  // A chave ignora o ?v= do site: qualquer versão do endereço usa a mesma cópia.
+  const key = new Request(`${url.origin}/__last-good${url.pathname}`)
+  if (isGood(res)) {
+    const headers = new Headers(res.headers)
+    headers.set('Cache-Control', `public, max-age=${LAST_GOOD_SECS}`)
+    headers.set('X-Last-Good', String(Math.floor(Date.now() / 1000)))
+    const put = res
+      .clone()
+      .text()
+      .then((body) => caches.default.put(key, new Response(body, { status: 200, headers })))
+      .catch(() => {})
+    if (ctx && ctx.waitUntil) ctx.waitUntil(put)
+    else await put
+    return res
+  }
+  const saved = await caches.default.match(key).catch(() => null)
+  if (!saved) return res
+  const headers = new Headers(saved.headers)
+  // Na borda por 5 minutos: durante a falha, o D1 não é consultado a cada visita.
+  headers.set('Cache-Control', 'public, max-age=300')
+  return new Response(saved.body, { status: 200, headers })
 }
 
 /** Caminhos guardados na borda, pelo tempo do Cache-Control de cada um. */
@@ -762,7 +799,7 @@ async function route(request, url, env) {
       try {
         return await (url.pathname.startsWith('/history/') ? history : reports)(request, url, env)
       } catch (err) {
-        if (isWriteLimit(err)) return writeLimitResponse()
+        if (isWriteLimit(err)) return writeLimitResponse(err)
         return json({ error: String(err && err.message ? err.message : err) }, 500)
       }
     }

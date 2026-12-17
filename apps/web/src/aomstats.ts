@@ -381,7 +381,11 @@ export interface DbSimilar {
 async function historyGet<T>(path: string): Promise<T> {
   if (BASE === AOMSTATS) throw new Error('o site está sem o servidor do histórico')
   const res = await fetch(BASE + path)
-  if (!res.ok) throw new Error(`o servidor respondeu ${res.status}`)
+  if (!res.ok) {
+    // O Worker explica o erro no corpo (ex.: cota diária do banco estourada); o código vai junto para o site reconhecer.
+    const body = (await res.json().catch(() => null)) as { error?: unknown } | null
+    throw new Error(`o servidor respondeu ${res.status}${typeof body?.error === 'string' ? `: ${body.error}` : ''}`)
+  }
   return (await res.json()) as T
 }
 
