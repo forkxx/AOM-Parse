@@ -394,6 +394,11 @@ export const similarInDb = (profileId: number) => historyGet<DbSimilar>(`/histor
 const INDEX_MAX_AGE = 6 * 3600
 /** Índice vazio (o cálculo diário está sendo refeito) não fica guardado no aparelho nem na memória da visita. */
 const hasAccounts = (i: { accounts: unknown[] }) => i.accounts.length > 0
+/**
+ * Endereço dos índices. O `v` muda quando uma resposta errada pode ter ficado presa em cache (navegador ou borda da
+ * Cloudflare): v=2 pula as listas vazias guardadas em 17/12/2026, quando o cálculo diário perdeu as tabelas.
+ */
+const INDEX_PATH = (name: 'behavior' | 'hotkeys') => `/history/${name}?v=2`
 
 /** Conta do banco com o padrão de hotkeys: [profile_id, nome, replays, campos de grupos de controle]. */
 export type HotkeyAccount = [number, string, number, import('@aom-parse/parser').HotkeyFeatures]
@@ -401,7 +406,7 @@ let hotkeyIndex: Promise<{ accounts: HotkeyAccount[]; computedAt: number | null 
 /** Padrão de hotkeys das contas do banco (baixado uma vez por visita). */
 export function fetchHotkeyIndex() {
   hotkeyIndex ??= cached('hotkeys', INDEX_MAX_AGE, () =>
-    historyGet<{ accounts: HotkeyAccount[]; computedAt: number | null }>('/history/hotkeys'),
+    historyGet<{ accounts: HotkeyAccount[]; computedAt: number | null }>(INDEX_PATH('hotkeys')),
     hasAccounts,
   ).then(
     (i) => {
@@ -423,7 +428,7 @@ let behaviorIndex: Promise<{ accounts: BehaviorAccount[]; computedAt: number | n
 /** Impressão digital completa das contas do banco (baixada uma vez por visita; calculada uma vez por dia). */
 export function fetchBehaviorIndex() {
   behaviorIndex ??= cached('behavior', INDEX_MAX_AGE, () =>
-    historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>('/history/behavior'),
+    historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>(INDEX_PATH('behavior')),
     hasAccounts,
   ).then(
     (i) => {
