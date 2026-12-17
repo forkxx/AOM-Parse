@@ -80,6 +80,8 @@ export async function insertMany(db: Db, head: string, rows: Param[][]): Promise
 
 /** Limites diários do plano grátis do D1 (somados entre todos os bancos da conta). */
 export const D1_FREE = { rowsWritten: 100_000, rowsRead: 5_000_000 }
+/** Parte da cota diária de leitura que os workflows podem usar; o resto fica para o site. */
+export const READ_RESERVE = 0.8
 
 export interface D1Usage {
   rowsWritten: number
@@ -131,6 +133,9 @@ export function isWriteLimitError(err: unknown): boolean {
  */
 export function replayBudget(maxReplays: number, usage: D1Usage | null): number {
   if (!usage) return maxReplays
+  // Leituras: o site também lê do banco (listas de parecidos, perfis). Acima de READ_RESERVE da cota, a coleta para e
+  // deixa o resto do dia para o site; se a cota de leitura acaba, o site inteiro fica sem o banco até a meia-noite UTC.
+  if (usage.rowsRead >= D1_FREE.rowsRead * READ_RESERVE) return 0
   const share = usage.rowsWritten / D1_FREE.rowsWritten
   if (share >= 0.95) return 0
   if (share < 0.8) return maxReplays

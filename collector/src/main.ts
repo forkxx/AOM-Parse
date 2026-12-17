@@ -49,7 +49,9 @@ console.log(usageLine)
 const wantReplays = num(env.MAX_REPLAYS, DEFAULTS.maxReplays)
 const budget = replayBudget(wantReplays, usage)
 if (budget === 0) {
-  console.log(`::warning::Coleta pulada: o banco já usou ${usage!.rowsWritten} das ${D1_FREE.rowsWritten} linhas escritas de hoje. Volta depois da meia-noite UTC (21h em Brasília).`)
+  console.log(
+    `::warning::Coleta pulada: o banco já usou ${usage!.rowsWritten} das ${D1_FREE.rowsWritten} linhas escritas e ${usage!.rowsRead} das ${D1_FREE.rowsRead} lidas de hoje (o resto da leitura fica para o site). Volta depois da meia-noite UTC (21h em Brasília).`,
+  )
   process.exit(0)
 }
 if (budget < wantReplays) console.log(`::notice::Freio de escrita: ${budget} replays nesta execução (em vez de ${wantReplays}).`)

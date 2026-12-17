@@ -112,6 +112,8 @@ describe('coletor', () => {
   it('freio de escrita: menos replays perto do limite diário do D1', () => {
     expect(replayBudget(300, null)).toBe(300)
     expect(replayBudget(300, { rowsWritten: 50_000, rowsRead: 0, at: 0 })).toBe(300)
+    // Cota de leitura no fim: a coleta para e deixa o resto para o site.
+    expect(replayBudget(300, { rowsWritten: 0, rowsRead: 4_200_000, at: 0 })).toBe(0)
     expect(replayBudget(300, { rowsWritten: 87_500, rowsRead: 0, at: 0 })).toBe(150)
     expect(replayBudget(300, { rowsWritten: 96_000, rowsRead: 0, at: 0 })).toBe(0)
   })
