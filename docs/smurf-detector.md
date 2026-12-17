@@ -193,9 +193,39 @@ O par da Cafeína é o mais difícil dos três: a margem para o segundo colocado
 
 **Pares mútuos** (cada conta é a mais parecida da outra), a regra que a tela usa para "muito parecido": os três pares verdadeiros são mútuos (84%, 75% e 68%), mas também há 11 pares mútuos de pessoas diferentes, de 72% para baixo (EzZ × Matew52 72%, Dexito × ErrowAOM 70%, ᚼᛅᚾᛅᛏᚱ × YoSoyCharlex 69%, 洪荒耗神 × Nexus 68%...). Baixar o limiar para 68% traria a Cafeína junto com três falsos positivos; por isso ele fica em 70%. A maioria dos falsos é de contas com 1 replay só: com mais replays por conta, a nota fica mais estável.
 
+### Quarta rodada: Balerion / CaOK_Caraxes e as contas do Klaus
+
+Dois pares novos, confirmados pelo Max:
+
+- **Balerion (1073749531) e CaOK_Caraxes (1075561301)** são a mesma pessoa. O Balerion aparece em 3 dos 40 replays locais (2 válidos); o Caraxes em nenhum.
+- **O relatório salvo `t6re2ab4wuu2`** (Smurf Detector com Nexus/Fallen 1077740313, iamklaus 1076507196 e as contas 1077683099, 1077142731, 1074147347 e 1076718610, 20 partidas por conta) confirma que são todas do Klaus. Ali o par mais parecido foi Fallen × IamKlaus com 85%, e os 15 pares das seis contas ficaram em "indícios fortes".
+
+Os dois pares foram testados no site, com as impressões digitais guardadas no banco (versão 3 do parser, com as medidas por fase, filas, grupos, abertura e cliques):
+
+| Par | Partidas válidas | Nota | Mútuo | Constância da própria conta |
+| --- | --- | --- | --- | --- |
+| Balerion × CaOK_Caraxes | 19 + 16 | **85%** | sim (entre 71 jogadores) | 61% |
+| Fallen × IamKlaus | 19 + 20 | **85%** | sim (entre 168 jogadores) | 64% |
+
+Nos dois casos todos os grupos bateram: grupos de controle 88% e 99% (tecla principal 1 com 84% e 83%; tecla 8 com 51% e 59%), ritmo 93% e 92%, uso dos grupos 92% e 98%, seleção 89% e 83%. O idioma (inglês ×13 e ×12), o pacote HD e o país também batem no par Balerion / Caraxes, e o horário em que jogam é 97% parecido.
+
+Na bancada local (40 replays, rótulos novos em `scripts/smurf-labels.json`):
+
+| Teste | 3ª rodada | 4ª rodada |
+| --- | --- | --- |
+| Replay × replay: AUC / d' | 0,907 / 1,96 | 0,884 / 1,79 |
+| Contas diferentes da mesma pessoa contra pessoas diferentes (AUC) | 0,917 | 0,853 |
+| Conta × conta, pessoas diferentes: média / p95 / máximo | 42% / 58% / 69% | 40% / 56% / 69% |
+| iamklaus × Nexus | (contado como pessoas diferentes) | **54%** |
+| Balerion | — | o 2º mais parecido do Zapata_BR (61%); sem o Caraxes na amostra |
+
+A queda do AUC vem só do par iamklaus × Nexus: o Nexus tem 2 replays válidos na amostra local e fica em 54% com o iamklaus, enquanto com 19 e 20 partidas do banco o mesmo dono dá 85%. É a lição desta rodada: **com 1 ou 2 replays a nota oscila demais**; a partir de uns 12 por conta ela estabiliza. A tela agora diz isso em "Como ler o resultado".
+
+Os limiares ficam onde estão (70% para "indícios fortes" com par mútuo, 60% para "moderados"): os cinco pares confirmados com bastante partidas ficaram entre 65% e 85%, os dois novos bem acima de 70%, e nenhum dos 2.076 pares de pessoas diferentes passou de 69%. Os pesos também ficam: nada nos pares novos pede outra distribuição, e mexer neles com dois pares a mais seria decorar a amostra.
+
 ### O que a amostra pequena não permite dizer
 
-- A taxa de acerto real: com três pares confirmados de contas, 84%, 75% e 68% são três pontos, não uma distribuição. Um deles já ficou abaixo do limiar de "muito parecido".
+- A taxa de acerto real: com cinco pares confirmados (65% a 85%), ainda são pontos soltos, não uma distribuição. Um deles fica abaixo do limiar de "indícios fortes".
 - Se o grupo "Seleção" é tão bom quanto parece (26 pares, quase todos do Klaus, do Phantom e do Oyarzabal).
 - Se 70% é o limiar certo. Ele foi escolhido acima do máximo de 629 pares, mas com mais contas algum par de pessoas diferentes vai passar.
 
