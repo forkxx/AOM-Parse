@@ -147,3 +147,48 @@ export function KeyHeat({ values, max, format }: { values: number[]; max: number
     </div>
   )
 }
+
+/** Radar com dois perfis sobrepostos (sugestão 15). Valores de 0 a 1. */
+export function Radar({ axes, series }: { axes: string[]; series: Series[] }) {
+  const cx = 280
+  const cy = 175
+  const r = 120
+  const n = axes.length
+  const p = (i: number, v: number) => [cx + r * v * Math.sin((2 * Math.PI * i) / n), cy - r * v * Math.cos((2 * Math.PI * i) / n)] as const
+  return (
+    <svg className="viz" viewBox="0 0 560 350" style={{ maxWidth: 560 }} role="img" aria-label="Radar dos hábitos">
+      {[0.25, 0.5, 0.75, 1].map((v) => (
+        <polygon key={v} points={axes.map((_, i) => p(i, v).join(',')).join(' ')} fill="none" stroke="#ffffff" opacity={0.09} />
+      ))}
+      {axes.map((a, i) => {
+        const [x, y] = p(i, 1)
+        const [lx, ly] = p(i, 1.14)
+        const anchor = Math.abs(lx - cx) < 10 ? 'middle' : lx > cx ? 'start' : 'end'
+        return (
+          <g key={a}>
+            <line x1={cx} y1={cy} x2={x} y2={y} stroke="#ffffff" opacity={0.09} />
+            <text x={lx} y={ly + 4} fill="#c9c3b6" fontSize={12.5} textAnchor={anchor}>
+              {a}
+            </text>
+          </g>
+        )
+      })}
+      {series.map((s) => (
+        <g key={s.label}>
+          <polygon
+            points={s.values.map((v, i) => p(i, Math.max(0, Math.min(1, v))).join(',')).join(' ')}
+            fill={s.color}
+            fillOpacity={0.2}
+            stroke={s.color}
+            strokeWidth={2.5}
+            strokeLinejoin="round"
+          />
+          {s.values.map((v, i) => {
+            const [x, y] = p(i, Math.max(0, Math.min(1, v)))
+            return <circle key={i} cx={x} cy={y} r={3.5} fill={s.color} />
+          })}
+        </g>
+      ))}
+    </svg>
+  )
+}

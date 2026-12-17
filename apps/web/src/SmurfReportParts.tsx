@@ -13,6 +13,7 @@ import {
   UNRELATED_MEAN,
   fmtHabit,
   habitRows,
+  type HabitRow,
   pct,
   plural,
   scoreClass,
@@ -23,6 +24,7 @@ import {
   type Verdict,
 } from './smurfInsights'
 import { onlyGods, godEapmData } from './SmurfVisuals'
+import { Radar } from './ui/charts'
 import { prettyMap } from './share/replayReport'
 import { useToast } from './ui/Toast'
 
@@ -326,8 +328,59 @@ export function ContributionChart({
 }
 
 /** Hábitos lado a lado com os valores reais (barras espelhadas), com filtro por deus. */
+type HabitView = 'pontos' | 'radar'
+const HABIT_VIEW_KEY = 'smurf-habit-view'
+function readHabitView(): HabitView {
+  try {
+    return localStorage.getItem(HABIT_VIEW_KEY) === 'radar' ? 'radar' : 'pontos'
+  } catch {
+    return 'pontos'
+  }
+}
+
+/** Os mesmos hábitos em radar: cada eixo de 0 ao maior valor entre os jogadores carregados. */
+function HabitRadar({ rows }: { rows: HabitRow[] }) {
+  const norm = (v: number | null, max: number) => (v == null ? 0 : Math.min(1, v / max))
+  const va = rows.map((r) => norm(r.a, r.max))
+  const vb = rows.map((r) => norm(r.b, r.max))
+  const diffs = rows
+    .map((r, i) => ({ label: r.label, d: r.a == null || r.b == null ? null : Math.abs(va[i]! - vb[i]!) }))
+    .filter((x): x is { label: string; d: number } => x.d != null)
+    .sort((x, y) => x.d - y.d)
+  return (
+    <div className="radar-wrap">
+      <Radar
+        axes={rows.map((r) => r.label)}
+        series={[
+          { label: 'a', color: COLOR_A, values: va },
+          { label: 'b', color: COLOR_B, values: vb },
+        ]}
+      />
+      {diffs.length >= 3 && (
+        <div className="radar-legend">
+          <p className="muted">Mais parecidos em</p>
+          <p>{diffs.slice(0, 3).map((x) => x.label).join(', ')}</p>
+          <p className="muted" style={{ marginTop: '0.6rem' }}>
+            Mais diferentes em
+          </p>
+          <p className="error">{diffs.slice(-2).reverse().map((x) => x.label).join(', ')}</p>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function HabitCompare({ a, b, profiles, civName }: { a: ProfileFingerprint; b: ProfileFingerprint; profiles: ProfileFingerprint[]; civName?: (id: number) => string }) {
   const [gods, setGods] = useState<Set<string>>(new Set())
+  const [view, setView] = useState<HabitView>(readHabitView)
+  const changeView = (v: HabitView) => {
+    setView(v)
+    try {
+      localStorage.setItem(HABIT_VIEW_KEY, v)
+    } catch {
+      /* sem localStorage: vale só nesta página */
+    }
+  }
   const options = civName ? godEapmData(a, b, civName) : []
   const filtered = !!civName && gods.size > 0
   const fa = filtered ? onlyGods(a, gods, civName) : a
@@ -343,9 +396,21 @@ export function HabitCompare({ a, b, profiles, civName }: { a: ProfileFingerprin
   const rows = fa && fb ? habitRows(fa, fb, profiles) : []
   return (
     <div className="pair-viz" id="habitos">
-      <h3>Hábitos lado a lado</h3>
+      <div className="habit-head">
+        <h3>Hábitos lado a lado</h3>
+        <div className="view-toggle" role="group" aria-label="Visual dos hábitos">
+          <button type="button" className={view === 'pontos' ? 'on' : ''} aria-pressed={view === 'pontos'} onClick={() => changeView('pontos')}>
+            Pontos
+          </button>
+          <button type="button" className={view === 'radar' ? 'on' : ''} aria-pressed={view === 'radar'} onClick={() => changeView('radar')}>
+            Radar
+          </button>
+        </div>
+      </div>
       <p className="muted">
-        Valor de cada conta, somando as partidas. O traço entre os pontos é a diferença; em vermelho, as diferenças grandes para o que varia entre os jogadores carregados.
+        {view === 'pontos'
+          ? 'Valor de cada conta, somando as partidas. O traço entre os pontos é a diferença; em vermelho, as diferenças grandes para o que varia entre os jogadores carregados.'
+          : 'Valor de cada conta, somando as partidas. Cada eixo vai de zero ao maior valor entre os jogadores carregados; quanto mais as formas se sobrepõem, mais parecidos os hábitos.'}
       </p>
       {options.length > 1 && (
         <div className="radar-gods">
@@ -385,6 +450,8 @@ export function HabitCompare({ a, b, profiles, civName }: { a: ProfileFingerprin
               {b.name} <span className="muted">({plural(fb!.replays.length, 'replay')})</span>
             </span>
           </div>
+          {view === 'radar' && <HabitRadar rows={rows} />}
+          {view === 'pontos' && (
           <div className="dumbbells">
             {rows.map((r) => {
               const xa = r.a == null ? null : (r.a / r.max) * 100
@@ -407,6 +474,7 @@ export function HabitCompare({ a, b, profiles, civName }: { a: ProfileFingerprin
               )
             })}
           </div>
+          )}
         </>
       )}
     </div>
