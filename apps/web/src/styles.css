@@ -808,3 +808,15 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
   .pair-viz, .evidence, .verdict-block { break-inside: avoid; }
   a { color: #111; }
 }
+
+/* Hábitos: troca entre pontos e radar */
+.habit-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
+.habit-head h3 { margin: 0; }
+.view-toggle { display: inline-flex; border: 1px solid var(--border); border-radius: 99px; overflow: hidden; }
+.view-toggle button { background: transparent; color: var(--muted); border: 0; padding: 0.3rem 0.9rem; font: inherit; font-size: 0.85rem; cursor: pointer; }
+.view-toggle button + button { border-left: 1px solid var(--border); }
+.view-toggle button.on { background: color-mix(in srgb, var(--accent, #e0b04a) 22%, transparent); color: var(--text); }
+.radar-wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 220px); gap: 1rem; align-items: center; }
+.radar-wrap .radar-legend p { margin: 0 0 0.4rem; font-size: 0.88rem; }
+@media (max-width: 640px) { .radar-wrap { grid-template-columns: minmax(0, 1fr); } }
+@media print { .view-toggle { display: none; } }
