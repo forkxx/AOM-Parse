@@ -392,6 +392,8 @@ export const similarInDb = (profileId: number) => historyGet<DbSimilar>(`/histor
 
 /** Os índices do banco são recalculados uma vez por dia: no aparelho, valem por 6 horas. */
 const INDEX_MAX_AGE = 6 * 3600
+/** Índice vazio (o cálculo diário está sendo refeito) não fica guardado no aparelho nem na memória da visita. */
+const hasAccounts = (i: { accounts: unknown[] }) => i.accounts.length > 0
 
 /** Conta do banco com o padrão de hotkeys: [profile_id, nome, replays, campos de grupos de controle]. */
 export type HotkeyAccount = [number, string, number, import('@aom-parse/parser').HotkeyFeatures]
@@ -400,10 +402,17 @@ let hotkeyIndex: Promise<{ accounts: HotkeyAccount[]; computedAt: number | null 
 export function fetchHotkeyIndex() {
   hotkeyIndex ??= cached('hotkeys', INDEX_MAX_AGE, () =>
     historyGet<{ accounts: HotkeyAccount[]; computedAt: number | null }>('/history/hotkeys'),
-  ).catch((err: unknown) => {
-    hotkeyIndex = null
-    throw err
-  })
+    hasAccounts,
+  ).then(
+    (i) => {
+      if (!hasAccounts(i)) hotkeyIndex = null
+      return i
+    },
+    (err: unknown) => {
+      hotkeyIndex = null
+      throw err
+    },
+  )
   return hotkeyIndex
 }
 
@@ -415,10 +424,17 @@ let behaviorIndex: Promise<{ accounts: BehaviorAccount[]; computedAt: number | n
 export function fetchBehaviorIndex() {
   behaviorIndex ??= cached('behavior', INDEX_MAX_AGE, () =>
     historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>('/history/behavior'),
-  ).catch((err: unknown) => {
-    behaviorIndex = null
-    throw err
-  })
+    hasAccounts,
+  ).then(
+    (i) => {
+      if (!hasAccounts(i)) behaviorIndex = null
+      return i
+    },
+    (err: unknown) => {
+      behaviorIndex = null
+      throw err
+    },
+  )
   return behaviorIndex
 }
 

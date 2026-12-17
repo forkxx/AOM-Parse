@@ -50,6 +50,9 @@ async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
   }
 }
 
+/** Ordem de gravação quando a cota não dá para tudo: o site baixa behavior e hotkeys; similar é a maior e vem por último. */
+const PRIORITY = ['behavior', 'hotkeys', 'profiles', 'regions', 'similar']
+
 const t = Date.now()
 const result = computeSimilarity(rows)
 const compareSecs = Math.round((Date.now() - t) / 1000)
@@ -68,29 +71,45 @@ if (dump && existsSync(dump)) {
   const mismatch = regions.filter((r) => r.consistent === false && r.confidence !== 'baixa').length
   regionLine = `Regiões: ${regions.length} contas, ${withEstimate} com estimativa, ${mismatch} com confiança média/alta que não batem com a bandeira (${countries.size} países no dump)`
 }
-const statements: string[] = []
-const diffLines: string[] = []
-const diffTotals = { written: 0, deleted: 0 }
-for (const t of tables) {
-  const old = await readAll(t)
-  const d = diffSql(t, old)
-  statements.push(...d.sql)
-  diffTotals.written += d.written
-  diffTotals.deleted += d.deleted
-  diffLines.push(`${t.table}: ${d.written} gravadas, ${d.deleted} apagadas (de ${t.rows.length})`)
-}
-// Cada linha gravada conta 2 ou 3 vezes com os índices. Se não cabe no que sobrou da cota de hoje, deixa para amanhã
-// em vez de parar no meio (o site continua com o cálculo de ontem).
+const diffs: { table: string; sql: string[]; written: number; deleted: number; rows: number }[] = []
+for (const t of tables) diffs.push({ table: t.table, rows: t.rows.length, ...diffSql(t, await readAll(t)) })
+// Cada linha gravada conta 2 ou 3 vezes com os índices.
+const cost = (d: { written: number; deleted: number }) => d.written * 3 + d.deleted * 2
 const usage = await d1Usage(token, account)
-const estimate = diffTotals.written * 3 + diffTotals.deleted * 2
-if (usage && usage.rowsWritten + estimate > D1_FREE.rowsWritten * 0.97) {
-  console.log(`::warning::Cálculo não gravado: precisa de ~${estimate} linhas e o banco já usou ${usage.rowsWritten} das ${D1_FREE.rowsWritten} de hoje.`)
+const room = usage ? D1_FREE.rowsWritten * 0.97 - usage.rowsWritten : Infinity
+const total = diffs.reduce((n, d) => n + cost(d), 0)
+let chosen = diffs
+if (total > room) {
+  // Não cabe tudo na cota de hoje. Em vez de não gravar nada (e o site ficar com tabelas vazias, se um cálculo
+  // anterior parou no meio), grava primeiro o que o site usa para achar parecidos e deixa o resto para amanhã.
+  chosen = []
+  let left = room
+  for (const name of PRIORITY) {
+    const d = diffs.find((x) => x.table === name)
+    if (d && cost(d) <= left) {
+      chosen.push(d)
+      left -= cost(d)
+    }
+  }
+  const skipped = diffs.filter((d) => !chosen.includes(d) && cost(d) > 0).map((d) => d.table)
+  console.log(
+    `::warning::Cota do D1 apertada (já usadas ${usage?.rowsWritten} de ${D1_FREE.rowsWritten}; o cálculo precisa de ~${total}). ` +
+      (skipped.length ? `Ficaram para amanhã: ${skipped.join(', ')}.` : ''),
+  )
+}
+const statements = chosen.flatMap((d) => d.sql)
+const diffLines = diffs.map((d) => `${d.table}: ${chosen.includes(d) ? `${d.written} gravadas, ${d.deleted} apagadas` : 'adiada'} (de ${d.rows})`)
+// A data do cálculo só muda quando as listas que o site baixa foram gravadas.
+if (chosen.some((d) => d.table === 'behavior')) {
+  statements.push(
+    `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_computed_at', '${now}');`,
+    `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_compared', '${result.compared}');`,
+  )
+}
+if (!statements.length) {
+  console.log('::warning::Cálculo não gravado: nem a lista de comportamento cabe no que sobrou da cota de hoje.')
   process.exit(0)
 }
-statements.push(
-  `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_computed_at', '${now}');`,
-  `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_compared', '${result.compared}');`,
-)
 for (const sql of statements) await db.query(sql)
 const lines = [
   `Impressões digitais lidas: ${rows.length}`,

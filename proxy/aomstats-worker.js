@@ -412,7 +412,8 @@ async function history(request, url, env) {
       env.DB.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").first(),
     ])
     const accounts = results.map((r) => [r.profile_id, r.name, r.replays, JSON.parse(r.data)])
-    return json({ accounts, computedAt: computed ? Number(computed.value) : null }, 200, 600)
+    // Lista vazia (tabela sendo recalculada) não fica em cache: assim que o cálculo voltar, o site já vê.
+    return json({ accounts, computedAt: computed ? Number(computed.value) : null }, 200, accounts.length ? 600 : 0)
   }
   if (url.pathname === '/history/behavior' && request.method === 'GET') {
     // Impressão digital completa de comportamento de cada conta comparável (o Smurf Detector com uma conta só compara a
@@ -426,7 +427,7 @@ async function history(request, url, env) {
       .map((r) => `[${r.profile_id},${JSON.stringify(r.name)},${r.replays},${r.data},${JSON.stringify(r.country ?? null)}]`)
       .join(',')
     return new Response(`{"accounts":[${accounts}],"computedAt":${computed ? Number(computed.value) : null}}`, {
-      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=3600' },
+      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': results.length ? 'public, max-age=3600' : 'no-store' },
     })
   }
   const similar = url.pathname.match(/^\/history\/similar\/(\d{1,12})$/)
@@ -456,7 +457,7 @@ async function history(request, url, env) {
         region: await regionOf(env, id),
       },
       200,
-      300,
+      rows.results.length ? 300 : 60,
     )
   }
   if (url.pathname === '/history/upload' && request.method === 'POST') {
