@@ -84,6 +84,16 @@ describe('Worker /history', () => {
     const stats2 = await (await worker.fetch(new Request('https://x/history/stats'), env)).json()
     expect(stats2).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
 
+    // Nas coletas seguintes do mesmo dia, os totais só somam o que a execução fez (sem varrer as tabelas de novo).
+    const delta = { parsed: 4, reparsed: 1, fingerprints: 8, noReplay: 2, errors: 1, opponentsAdded: 5 }
+    expect(await saveTotals(db, 100, null, delta)).toBe('delta')
+    const col3 = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
+    expect(col3.totals).toMatchObject({ replays: 4, fingerprints: 8, players: 2, last_collected: 100 })
+    // Um dia depois da última recontagem, recontagem completa.
+    expect(await saveTotals(db, 5 + 86400, null, delta)).toBe('full')
+    const col4 = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
+    expect(col4.totals).toMatchObject({ replays: 1, fingerprints: 2 })
+
     const opponent = players[1]!.profileId!
     expect((await worker.fetch(new Request(`https://x/history/track/${opponent}`, { method: 'POST' }), env)).status).toBe(200)
     await worker.fetch(new Request('https://x/history/track/123', { method: 'POST' }), env)

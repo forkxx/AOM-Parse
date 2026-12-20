@@ -19,10 +19,60 @@ export const SOURCES_SQL = `SELECT source, COUNT(*) AS accounts, SUM(last_checke
   SUM(EXISTS (SELECT 1 FROM fingerprints f WHERE f.profile_id = t.profile_id)) AS with_data
   FROM tracked t GROUP BY source`
 
-export async function saveTotals(db: Db, now: number, usage: unknown): Promise<void> {
+/** Recontagem completa dos totais no máximo uma vez por dia; nas outras coletas, só soma o que a execução fez. */
+export const FULL_TOTALS_SECS = 86400
+
+/** O que uma execução da coleta mudou (os campos de CollectReport que entram nos totais). */
+export interface TotalsDelta {
+  parsed: number
+  reparsed: number
+  fingerprints: number
+  noReplay: number
+  errors: number
+  opponentsAdded: number
+}
+
+interface Saved {
+  totals: Record<string, number | null>
+  sources: unknown[]
+  fullAt?: number
+}
+
+/**
+ * Guarda os totais da aba Coletas. A recontagem completa varre matches e fingerprints (~220 mil linhas lidas); feita a
+ * cada hora, sozinha gastava ~5 dos 5 milhões de linhas lidas por dia do D1 grátis. Por isso ela roda uma vez por dia
+ * (ou sem totais anteriores) e, entre uma e outra, os totais são atualizados com os números da própria execução.
+ */
+export async function saveTotals(db: Db, now: number, usage: unknown, delta?: TotalsDelta): Promise<'full' | 'delta'> {
+  let prev: Saved | null = null
+  if (delta) {
+    const [row] = await db.query("SELECT value FROM meta WHERE key = 'collector_totals'")
+    try {
+      prev = row ? (JSON.parse(String(row.value)) as Saved) : null
+    } catch {
+      prev = null
+    }
+  }
+  if (delta && prev?.fullAt && now - prev.fullAt < FULL_TOTALS_SECS) {
+    const t = { ...prev.totals }
+    const add = (k: string, n: number) => (t[k] = (Number(t[k]) || 0) + n)
+    const fresh = Math.max(0, delta.parsed - delta.reparsed)
+    add('replays', fresh)
+    // Reprocessadas substituem as impressões digitais que já existiam: só as partidas novas somam.
+    add('fingerprints', delta.parsed ? Math.round((delta.fingerprints * fresh) / delta.parsed) : 0)
+    add('no_replay', delta.noReplay)
+    add('errors', delta.errors)
+    add('tracked', delta.opponentsAdded)
+    t.last_collected = now
+    await db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('collector_totals', ?)", [
+      JSON.stringify({ totals: t, sources: prev.sources, usage, at: now, fullAt: prev.fullAt }),
+    ])
+    return 'delta'
+  }
   const [totals] = await db.query(TOTALS_SQL)
   const sources = await db.query(SOURCES_SQL)
   await db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('collector_totals', ?)", [
-    JSON.stringify({ totals: totals ?? {}, sources, usage, at: now }),
+    JSON.stringify({ totals: totals ?? {}, sources, usage, at: now, fullAt: now }),
   ])
+  return 'full'
 }

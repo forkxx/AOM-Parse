@@ -128,7 +128,8 @@ await db.query(
 )
 
 try {
-  await saveTotals(db, Math.floor(Date.now() / 1000), usage)
+  const kind = await saveTotals(db, Math.floor(Date.now() / 1000), usage, report)
+  console.log(`Totais da aba Coletas: ${kind === 'full' ? 'recontados (uma vez por dia)' : 'somados com esta execução'}`)
 } catch (err) {
   console.log(`Totais da aba Coletas: erro (${err instanceof Error ? err.message : err})`)
 }
