@@ -548,65 +548,193 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2
 }
 
+const mean = (xs: number[]) => (xs.length ? xs.reduce((t, v) => t + v, 0) / xs.length : null)
+
+/** Tempo médio de cada passagem de era (e da partida) num conjunto de partidas; conta só as partidas que chegaram lá. */
+function eraAverages(replays: ReplayFingerprint[]) {
+  return {
+    n: replays.length,
+    minutes: mean(replays.map((r) => r.minutes)) ?? 0,
+    ages: AGES.map((g) => {
+      const xs = replays.map((r) => g.get(r.features)).filter((x): x is number => x != null)
+      return { ...g, sec: mean(xs), reached: xs.length }
+    }),
+  }
+}
+
+type EraAvg = ReturnType<typeof eraAverages>
+
+function EraBar({ avg, side, name, maxSec }: { avg: EraAvg; side: 0 | 1; name: string; maxSec: number }) {
+  return (
+    <div className="era-row">
+      <span className="era-who" title={`${name}: ${plural(avg.n, 'partida')}, ${Math.round(avg.minutes)} min em média`}>
+        <Who side={side}>{name}</Who> <span className="muted">· {plural(avg.n, 'partida')}</span>
+      </span>
+      <span className="era-track">
+        <img className="era-ico" src={ageIcon('archaic')} alt="Arcaica" style={{ left: '0%' }} />
+        {avg.ages.map((g) =>
+          g.sec == null ? null : (
+            <img
+              key={g.key}
+              className="era-ico"
+              src={ageIcon(g.key)}
+              alt={g.label}
+              title={`${g.label}: ${mmss(g.sec)} em média${g.reached < avg.n ? ` (chegou em ${g.reached} de ${avg.n} partidas)` : ''}`}
+              style={{ left: `${(g.sec / maxSec) * 100}%` }}
+            />
+          ),
+        )}
+        <i className="era-line" style={{ width: `${(Math.min(avg.minutes * 60, maxSec) / maxSec) * 100}%`, background: side === 0 ? COLOR_A : COLOR_B }} />
+      </span>
+      <span className="era-times num">
+        {avg.ages.map((g) => (
+          <span key={g.key} title={g.label}>
+            <img className="era-mini" src={ageIcon(g.key)} alt="" />
+            {g.sec == null ? '—' : mmss(g.sec)}
+          </span>
+        ))}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * Eras lado a lado: para cada deus que os dois jogaram, uma barra por conta com o tempo médio de cada passagem de era
+ * nas partidas com aquele deus (a abertura muda muito de deus para deus). Sem deus em comum, compara a média de todas
+ * as partidas. Cada partida, uma por linha, abre num botão.
+ */
 export function EraTimeline({ a, b, civName }: { a: ProfileFingerprint; b: ProfileFingerprint; civName: (id: number) => string }) {
+  const [perMatch, setPerMatch] = useState(false)
   const [all, setAll] = useState(false)
   const rows = [a, b].flatMap((p, side) => p.replays.map((r) => ({ r, side: side as 0 | 1, name: p.name })))
   if (!rows.some((x) => AGES.some((g) => g.get(x.r.features) != null))) return null
+  const godsOf = (p: ProfileFingerprint) => new Set(p.replays.map((r) => civName(r.civId)))
+  const ga = godsOf(a)
+  const common = [...godsOf(b)].filter((g) => ga.has(g))
+  const byGod = (p: ProfileFingerprint, god: string) => p.replays.filter((r) => civName(r.civId) === god)
+  const groups = (common.length ? common : [null])
+    .map((god) => {
+      const ra = god ? byGod(a, god) : a.replays
+      const rb = god ? byGod(b, god) : b.replays
+      return { god, a: eraAverages(ra), b: eraAverages(rb) }
+    })
+    .sort((x, y) => y.a.n + y.b.n - (x.a.n + x.b.n))
+  const maxSec =
+    Math.max(
+      15 * 60,
+      ...(perMatch
+        ? rows.flatMap((x) => [x.r.minutes * 60, ...AGES.map((g) => g.get(x.r.features) ?? 0)])
+        : groups.flatMap((g) => [g.a.minutes * 60, g.b.minutes * 60, ...g.a.ages.map((x) => x.sec ?? 0), ...g.b.ages.map((x) => x.sec ?? 0)])),
+    ) * 1.04
+  const ticks = Array.from({ length: Math.floor(maxSec / 300) + 1 }, (_, i) => i * 5)
+  const first = groups[0]!
+  const cl = [first.a.ages[0]!.sec, first.b.ages[0]!.sec]
+  const close = cl[0] != null && cl[1] != null ? Math.abs(cl[0] - cl[1]) <= 25 : null
   const LIMIT = 6
   const shown = all ? rows : [...rows.filter((x) => x.side === 0).slice(0, LIMIT), ...rows.filter((x) => x.side === 1).slice(0, LIMIT)]
-  const maxSec = Math.max(20 * 60, ...rows.flatMap((x) => AGES.map((g) => g.get(x.r.features) ?? 0))) * 1.04
-  const ticks = Array.from({ length: Math.floor(maxSec / 300) + 1 }, (_, i) => i * 5)
-  const medianOf = (p: ProfileFingerprint, g: (typeof AGES)[number]) => median(p.replays.map((r) => g.get(r.features)).filter((x): x is number => x != null))
-  const cl = [medianOf(a, AGES[0]), medianOf(b, AGES[0])]
-  const common = [...a.civs.keys()].some((c) => b.civs.has(c))
-  const close = cl[0] != null && cl[1] != null ? Math.abs(cl[0] - cl[1]) <= 25 : null
+  const axis = (
+    <div className="era-row era-axis-row" aria-hidden="true">
+      <span />
+      <span className="era-axis">
+        {ticks.map((t, i) => (
+          <span key={t} style={{ left: `${((t * 60) / maxSec) * 100}%` }}>
+            {i === ticks.length - 1 ? `${t} min` : t}
+          </span>
+        ))}
+      </span>
+      <span />
+    </div>
+  )
   return (
     <div className="pair-viz" id="eras">
       <BlockTitle
         ok={close}
         title={
           cl[0] != null && cl[1] != null
-            ? `Era Clássica em ${mmss(cl[0])} × ${mmss(cl[1])} (mediana)${!common ? ', com deuses diferentes' : ''}`
-            : 'Passagens de era em cada partida'
+            ? `Era Clássica em ${mmss(cl[0])} × ${mmss(cl[1])} em média${first.god ? ` com ${first.god}` : ', com deuses diferentes'}`
+            : 'Passagens de era'
         }
-        sub="Linha do tempo das eras em cada partida · Clássica entra na nota, Heroica pela metade, Mítica só informa (Abertura)"
+        sub="Tempo médio de cada passagem de era · Clássica entra na nota, Heroica pela metade, Mítica só informa (Abertura)"
       />
-      <div className="era-legend">
-        {[{ key: 'archaic', label: 'Arcaica' }, ...AGES].map((g) => (
-          <span key={g.key}>
-            <img src={ageIcon(g.key)} alt="" width={18} height={18} /> {g.label}
-          </span>
-        ))}
-      </div>
-      <div className="era-rows">
-        {shown.map(({ r, side, name }, i) => (
-          <div key={i} className="era-row">
-            <span className="era-who" title={`${name} · ${prettyMap(r.map)} · ${Math.round(r.minutes)} min`}>
-              <Who side={side}>{name}</Who> <span className="muted">· {civName(r.civId)}</span>
-            </span>
-            <span className="era-track">
-              <img className="era-ico" src={ageIcon('archaic')} alt="Arcaica" style={{ left: '0%' }} />
-              {AGES.map((g) => {
-                const s = g.get(r.features)
-                if (s == null) return null
-                return <img key={g.key} className="era-ico" src={ageIcon(g.key)} alt={g.label} title={`${g.label} em ${mmss(s)}`} style={{ left: `${(s / maxSec) * 100}%` }} />
-              })}
-              <i className="era-line" style={{ width: `${(Math.min(r.minutes * 60, maxSec) / maxSec) * 100}%`, background: side === 0 ? COLOR_A : COLOR_B }} />
-            </span>
-          </div>
-        ))}
-        <div className="era-axis">
-          {ticks.map((t, i) => (
-            <span key={t} style={{ left: `${((t * 60) / maxSec) * 100}%` }}>
-              {i === ticks.length - 1 ? `${t} min` : t}
+      <div className="era-head">
+        <div className="era-legend">
+          {[{ key: 'archaic', label: 'Arcaica' }, ...AGES].map((g) => (
+            <span key={g.key}>
+              <img src={ageIcon(g.key)} alt="" width={18} height={18} /> {g.label}
             </span>
           ))}
         </div>
+        <div className="view-toggle" role="group" aria-label="Como mostrar as eras">
+          <button type="button" className={!perMatch ? 'on' : ''} aria-pressed={!perMatch} onClick={() => setPerMatch(false)}>
+            Média por deus
+          </button>
+          <button type="button" className={perMatch ? 'on' : ''} aria-pressed={perMatch} onClick={() => setPerMatch(true)}>
+            Cada partida
+          </button>
+        </div>
       </div>
-      {rows.length > shown.length && (
-        <button type="button" className="linklike" onClick={() => setAll(true)}>
-          Ver as {rows.length} partidas
-        </button>
+      {!perMatch && (
+        <>
+          {!common.length && <p className="radar-few">Nenhum deus em comum: a comparação usa a média de todas as partidas, e a abertura muda bastante de deus para deus.</p>}
+          <div className="era-groups">
+            {groups.map((g) => (
+              <div key={g.god ?? 'todos'} className="era-group">
+                <div className="era-group-head">
+                  <strong>{g.god ?? 'Todos os deuses'}</strong>
+                  <span className="era-times num muted">
+                    {AGES.map((x) => (
+                      <span key={x.key}>{x.label}</span>
+                    ))}
+                  </span>
+                </div>
+                <div className="era-rows">
+                  <EraBar avg={g.a} side={0} name={a.name} maxSec={maxSec} />
+                  <EraBar avg={g.b} side={1} name={b.name} maxSec={maxSec} />
+                </div>
+              </div>
+            ))}
+            {axis}
+          </div>
+        </>
+      )}
+      {perMatch && (
+        <>
+          <div className="era-rows">
+            {shown.map(({ r, side, name }, i) => (
+              <div key={i} className="era-row">
+                <span className="era-who" title={`${name} · ${prettyMap(r.map)} · ${Math.round(r.minutes)} min`}>
+                  <Who side={side}>{name}</Who> <span className="muted">· {civName(r.civId)}</span>
+                </span>
+                <span className="era-track">
+                  <img className="era-ico" src={ageIcon('archaic')} alt="Arcaica" style={{ left: '0%' }} />
+                  {AGES.map((g) => {
+                    const sec = g.get(r.features)
+                    if (sec == null) return null
+                    return <img key={g.key} className="era-ico" src={ageIcon(g.key)} alt={g.label} title={`${g.label} em ${mmss(sec)}`} style={{ left: `${(sec / maxSec) * 100}%` }} />
+                  })}
+                  <i className="era-line" style={{ width: `${(Math.min(r.minutes * 60, maxSec) / maxSec) * 100}%`, background: side === 0 ? COLOR_A : COLOR_B }} />
+                </span>
+                <span className="era-times num">
+                  {AGES.map((g) => {
+                    const sec = g.get(r.features)
+                    return (
+                      <span key={g.key} title={g.label}>
+                        <img className="era-mini" src={ageIcon(g.key)} alt="" />
+                        {sec == null ? '—' : mmss(sec)}
+                      </span>
+                    )
+                  })}
+                </span>
+              </div>
+            ))}
+            {axis}
+          </div>
+          {rows.length > shown.length && (
+            <button type="button" className="linklike" onClick={() => setAll(true)}>
+              Ver as {rows.length} partidas
+            </button>
+          )}
+        </>
       )}
     </div>
   )
