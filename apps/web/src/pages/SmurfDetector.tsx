@@ -98,6 +98,7 @@ import {
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
+import { useWeightProfile, WeightProfilePicker } from '../weightProfile'
 import { WatchList } from '../WatchList'
 import { regionRow } from '../RegionEvidence'
 import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
@@ -214,6 +215,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   /** Contas com pouco dado (saíram cedo, quase sem ações) ou com um valor fora do comum. */
   const flags = useMemo(() => dataFlags(allProfiles), [allProfiles])
   const [hideWeak, setHideWeak] = useState(false)
+  const weights = useWeightProfile()
   const weakCount = allProfiles.filter((p) => flags.get(p.key)?.weak && !suspects.includes(p.key)).length
   const profiles = useMemo(
     () => (hideWeak ? allProfiles.filter((p) => !flags.get(p.key)?.weak || suspects.includes(p.key)) : allProfiles),
@@ -558,9 +560,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const pairScores = useMemo(() => {
     const out: { a: ProfileFingerprint; b: ProfileFingerprint; score: number }[] = []
     for (let i = 0; i < targets.length; i++)
-      for (let j = i + 1; j < targets.length; j++) out.push({ a: targets[i]!, b: targets[j]!, score: compareProfiles(targets[i]!, targets[j]!, civName).score })
+      for (let j = i + 1; j < targets.length; j++) out.push({ a: targets[i]!, b: targets[j]!, score: compareProfiles(targets[i]!, targets[j]!, civName, { profile: weights }).score })
     return out.sort((x, y) => y.score - x.score)
-  }, [targets.map((t) => `${t.key}:${t.replays.length}`).join(), civNames]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [targets.map((t) => `${t.key}:${t.replays.length}`).join(), civNames, weights]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Sem par escolhido, o relatório já abre o par mais parecido. */
   const shownPair: [string, string] | null = pair ?? (pairScores[0] ? [pairScores[0].a.key, pairScores[0].b.key] : null)
   const pairA = shownPair && byKey.get(shownPair[0])
@@ -606,7 +608,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const reportDay = fmtDay.format(savedAt ? new Date(savedAt * 1000) : new Date())
   const replayCount = new Set(cleaned.used.map((e) => e.source)).size
   const best = pairScores[0]
-  const bestInsights = best ? pairInsights(best.a, best.b, profiles, civName, {}, cleaned.ignored) : null
+  const bestInsights = best ? pairInsights(best.a, best.b, profiles, civName, { profile: weights }, cleaned.ignored) : null
   /** O PDF sai com o que está aberto na tela: o par escolhido na matriz (ou o mais parecido) ou a conta analisada sozinha. */
   const printShown = () => {
     if (pairA && pairB) printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
@@ -748,6 +750,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
 
       {profiles.length > 0 && (
         <>
+          <WeightProfilePicker />
           {best && bestInsights && targets.length >= 2 && (
             <div className="report-summary">
               <button type="button" className="sum-card" onClick={() => pick(best.a.key, best.b.key)}>
@@ -1426,14 +1429,15 @@ function Matrix({
 }) {
   const [all, setAll] = useState(false)
   const [hover, setHover] = useState<[string, string] | null>(null)
+  const weights = useWeightProfile()
   const scores = useMemo(() => {
     const m = new Map<string, number>()
-    for (const x of targets) for (const y of targets) if (x.key < y.key) m.set(`${x.key}|${y.key}`, compareProfiles(x, y, civName).score)
+    for (const x of targets) for (const y of targets) if (x.key < y.key) m.set(`${x.key}|${y.key}`, compareProfiles(x, y, civName, { profile: weights }).score)
     return m
-  }, [targets, civName])
+  }, [targets, civName, weights])
   const score = (x: string, y: string) => scores.get(x < y ? `${x}|${y}` : `${y}|${x}`) ?? 0
   /** Quem é o mais parecido de cada conta, entre todos os jogadores carregados. */
-  const top = useMemo(() => new Map(targets.map((t) => [t.key, rankAgainst(t, profiles, civName).ranked[0]?.profile.key ?? null])), [targets, profiles, civName])
+  const top = useMemo(() => new Map(targets.map((t) => [t.key, rankAgainst(t, profiles, civName, { profile: weights }).ranked[0]?.profile.key ?? null])), [targets, profiles, civName, weights])
   const order = matrixOrder(targets, score)
   const shown = all || order.length <= MATRIX_MAX ? order : order.slice(0, MATRIX_MAX)
   return (
@@ -1524,7 +1528,8 @@ function RankingCard({
   civName: (id: number) => string
   onPick: (key: string) => void
 }) {
-  const { ranked, selfScore } = rankAgainst(target, profiles, civName)
+  const weights = useWeightProfile()
+  const { ranked, selfScore } = rankAgainst(target, profiles, civName, { profile: weights })
   const rows: { key: string; label: string; score: number; self?: boolean }[] = ranked
     .slice(0, 5)
     .map((r) => ({ key: r.profile.key, label: `${r.profile.name} (${r.profile.replays.length})`, score: r.score }))
@@ -1722,7 +1727,8 @@ function PairBody({
   onFetchHistory,
   nav,
 }: PairDetailProps) {
-  const opts: CompareOptions = { behaviorOnly }
+  const weights = useWeightProfile()
+  const opts: CompareOptions = { behaviorOnly, profile: weights }
   const ins = pairInsights(a, b, profiles, civName, opts, ignored)
   const { c, verdict, confidence } = ins
   const setup = behaviorOnly ? [] : setupRows(a, b, countries, regions)
@@ -1748,7 +1754,7 @@ function PairBody({
   const today = day ?? fmtDay.format(now)
   const link = reportId ? reportUrl(reportId) : null
   const summary = summaryText({ a: a.name, b: b.name, score: c.score, verdict, confidence, evidence, link, date: today })
-  const range = useMemo(() => scoreRange(a, b, civName, opts, c.score), [a, b, c.score]) // eslint-disable-line react-hooks/exhaustive-deps
+  const range = useMemo(() => scoreRange(a, b, civName, opts, c.score), [a, b, c.score, weights]) // eslint-disable-line react-hooks/exhaustive-deps
   const sections = [
     { id: 'veredito', label: 'Veredito' },
     { id: 'a-favor-e-contra', label: 'A favor e contra' },
@@ -1771,6 +1777,11 @@ function PairBody({
         verdict={{ score: c.score, cls: verdict.cls, short: verdict.short, confidence: confidence.level, nameA: a.name, nameB: b.name, replays: [a.replays.length, b.replays.length] }}
       />
       <PairVerdict score={c.score} verdict={verdict} selfRef={ins.selfRef} range={range} />
+      {weights?.id === 'teclado' && !a.features.cgAssignKeys && !b.features.cgAssignKeys && (
+        <p className="notice warning">
+          Nenhuma das duas contas usa Ctrl+N, e o perfil Teclado se apoia nos grupos de controle: aqui a nota diz pouco. Prefira Padrão ou Mãos.
+        </p>
+      )}
       <PairKpis
         score={c.score}
         cls={verdict.cls}
@@ -1791,7 +1802,7 @@ function PairBody({
         }}
       />
       <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
-      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={{ full: c.fullScore, early: c.earlyScore }} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
+      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={{ full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
       <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
       {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
       <div id="teclas">

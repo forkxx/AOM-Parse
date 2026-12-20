@@ -1,0 +1,80 @@
+/**
+ * Perfis de pesos do Smurf Detector: maneiras diferentes de somar os mesmos blocos de comparação na %, cada uma
+ * valorizando um tipo de comportamento. O "Padrão" é a nota de sempre (pesos do GROUP_SPECS ou os da calibração
+ * semanal). Os outros só trocam pesos: as medidas, o desconto por poucos eventos, o modo de jogo e a regra de quem não
+ * usa grupos continuam iguais. Estudo de 10 ciclos com 59 replays em 20/12/2026: docs/perfis-de-pesos.md.
+ */
+
+/** Ids dos grupos (GROUP_SPECS) mais "deuses". */
+export type WeightGroupId = 'grupos' | 'uso-grupos' | 'mix' | 'ritmo' | 'filas' | 'micro' | 'selecao' | 'abertura' | 'deuses'
+
+export interface WeightProfile {
+  id: string
+  /** Nome no seletor. */
+  label: string
+  /** Uma linha sobre o que o perfil valoriza. */
+  summary: string
+  /** Peso de cada grupo. Grupo ausente fica com o peso do Padrão; 0 tira o grupo da nota. */
+  groupWeights?: Partial<Record<WeightGroupId, number>>
+  /** Peso de medidas dentro do grupo, pela chave `grupo/rótulo` (ex.: `ritmo/Intervalo entre ações`). */
+  specWeights?: Record<string, number>
+  /** Quanto os primeiros minutos pesam na nota (o Padrão usa EARLY_SHARE). */
+  earlyShare?: number
+  /**
+   * Ajuste linear (a × nota + b, entre 0 e 1) que leva a nota do perfil para a escala do Padrão: a mediana e o 99º
+   * percentil das notas de contas de pessoas diferentes ficam iguais às do Padrão, para 60% e 70% quererem dizer a
+   * mesma coisa em todos os perfis (ciclo 10 do estudo).
+   */
+  scale?: { a: number; b: number }
+}
+
+export const DEFAULT_WEIGHT_PROFILE_ID = 'padrao'
+
+export const WEIGHT_PROFILES: readonly WeightProfile[] = [
+  {
+    id: DEFAULT_WEIGHT_PROFILE_ID,
+    label: 'Padrão',
+    summary: 'Todos os blocos, com grupos de controle, ritmo e seleção pesando mais. É a nota de sempre.',
+  },
+  {
+    // Ciclo 3: grupos + uso dos grupos + seleção com 70% do peso. Foi o que mais separou replays de pessoas diferentes (AUC 0,923 contra 0,912 do Padrão),
+    // mas não diz nada quando nenhum dos dois usa Ctrl+N.
+    id: 'teclado',
+    label: 'Teclado',
+    summary: 'Valoriza os atalhos: teclas do Ctrl+N, o que vai em cada grupo, uso dos grupos e seleção.',
+    groupWeights: { grupos: 3, 'uso-grupos': 2, selecao: 2, ritmo: 0.75, micro: 0.75, mix: 0.4, filas: 0.4, abertura: 0.4, deuses: 0.4 },
+    scale: { a: 0.829, b: 0.092 },
+  },
+  {
+    // Ciclo 4: ritmo + ordens e cliques com metade do peso. Mais que isso, as duas metades da mesma conta deixavam de
+    // ficar em 1º.
+    id: 'maos',
+    label: 'Mãos',
+    summary: 'Valoriza o jeito de clicar: eAPM, intervalo entre ações, ordens repetidas e pontos de encontro.',
+    groupWeights: { ritmo: 2.5, micro: 2.5, grupos: 1.4, 'uso-grupos': 0.9, selecao: 0.9, mix: 0.45, filas: 0.45, abertura: 0.45, deuses: 0.45 },
+    scale: { a: 1.035, b: -0.043 },
+  },
+  {
+    // Ciclo 5: filas + abertura + mix com metade do peso; a passagem para a Mítica e a 1ª construção voltam com meio peso.
+    id: 'macro',
+    label: 'Macro',
+    summary: 'Valoriza a economia: Shift e filas, fila automática, passagens de era, abertura e tipos de comando.',
+    groupWeights: { filas: 2.5, abertura: 1.25, mix: 1.25, grupos: 1.25, 'uso-grupos': 0.8, ritmo: 0.8, micro: 0.8, selecao: 0.8, deuses: 0.4 },
+    specWeights: { 'abertura/Passagem para a Mítica (s)': 0.5, 'abertura/1ª construção (s)': 0.5 },
+    scale: { a: 1.37, b: -0.241 },
+  },
+  {
+    // Ciclos 6 e 9: sem deuses e sem abertura (o que a pessoa troca ou que muda com o deus e o mapa), com os primeiros
+    // 10 minutos em 70% da nota. Foi o que mais separou contas diferentes da mesma pessoa (AUC 0,894 contra 0,878).
+    id: 'conta-nova',
+    label: 'Conta nova',
+    summary: 'Para smurfs: ignora os deuses e a abertura e dá 70% da nota aos hábitos dos primeiros 10 minutos.',
+    groupWeights: { deuses: 0, abertura: 0, mix: 0.5 },
+    earlyShare: 0.7,
+    scale: { a: 0.898, b: 0.028 },
+  },
+]
+
+export function weightProfile(id: string | null | undefined): WeightProfile {
+  return WEIGHT_PROFILES.find((p) => p.id === id) ?? WEIGHT_PROFILES[0]!
+}

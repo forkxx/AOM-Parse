@@ -11,6 +11,7 @@ import { prettyMap } from './share/names'
 import { duration } from './pages/Analyze'
 import { GodPortrait } from './ui/gods'
 import { godImage } from './ui/gameArt'
+import { useWeightProfile } from './weightProfile'
 
 const dayFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
 
@@ -169,6 +170,7 @@ export function SimilarAccounts({
   /** Só o padrão de grupos de controle, quando a lista completa falhou. */
   const [hotkeysOnly, setHotkeysOnly] = useState(false)
   const query = useMemo(() => hotkeyFeatures(profile.features), [profile])
+  const weights = useWeightProfile()
   useEffect(() => {
     let alive = true
     setState({ status: 'loading', done: 0, total: 0 })
@@ -205,7 +207,7 @@ export function SimilarAccounts({
             continue
           }
           const other: ProfileFingerprint = { key: String(id), profileId: id, name: accName, replays: [], civs: new Map(), features }
-          const cmp = compareProfiles(profile, other, undefined, { behaviorOnly: true })
+          const cmp = compareProfiles(profile, other, undefined, { behaviorOnly: true, profile: weights })
           list.push({ id, name: accName, replays, country: cc(c), score: cmp.score, why: whyAlike(cmp.groups) })
         }
         list.sort((a, b) => b.score - a.score)
@@ -225,7 +227,7 @@ export function SimilarAccounts({
     return () => {
       alive = false
     }
-  }, [profileId, query, profile, attempt, hotkeysOnly])
+  }, [profileId, query, profile, attempt, hotkeysOnly, weights])
   const [all, setAll] = useState(false)
   const [where, setWhere] = useState<CountryFilter>('all')
   const [enough, setEnough] = useState(false)
@@ -301,9 +303,9 @@ export function SimilarAccounts({
         <>
           <p className="muted">
             {state.source === 'behavior'
-              ? `As contas${scope} mais parecidas do banco, comparando a impressão digital de comportamento dos ${profile.replays.length} replays desta análise (grupos de controle, comandos, ritmo, filas, cliques e abertura; sem os deuses)${state.computedAt ? `, com dados de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}.`
+              ? `As contas${scope} mais parecidas do banco, comparando a impressão digital de comportamento dos ${profile.replays.length} replays desta análise (grupos de controle, comandos, ritmo, filas, cliques e abertura; sem os deuses)${state.computedAt ? `, com dados de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}.${weights ? ` Perfil de pesos: ${weights.label}.` : ''}`
               : state.source === 'db'
-                ? `As contas${scope} mais parecidas do banco, pela impressão digital completa (cálculo diário${state.computedAt ? ` de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}).`
+                ? `As contas${scope} mais parecidas do banco, pela impressão digital completa (cálculo diário${state.computedAt ? ` de ${dayFmt.format(new Date(state.computedAt * 1000))}` : ''}).${weights ? ' Esta lista usa o perfil Padrão.' : ''}`
                 : `As contas${scope} do banco com o padrão de grupos de controle mais parecido com o destes replays. A lista completa ainda não está disponível, então aqui vale só o padrão de teclas.`}
           </p>
           <div className="radar-gods">

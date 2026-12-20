@@ -1139,3 +1139,8 @@ td.bad, span.bad { color: var(--loss); }
   .era-mini { display: inline; }
   .era-group .era-who .muted { display: none; }
 }
+
+/* Perfil de pesos da % (weightProfile.tsx) */
+.weight-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; margin: 0.6rem 0 0.9rem; }
+.weight-picker .weight-summary { flex-basis: 100%; }
+@media print { .weight-picker .view-toggle { display: none; } }

@@ -333,7 +333,7 @@ export function EvidenceColumns({ evidence, nameA = '', nameB = '' }: { evidence
   )
 }
 
-const dots = (w: number) => '●'.repeat(Math.max(1, Math.round(w)))
+const dots = (w: number) => (w <= 0 ? '—' : '●'.repeat(Math.max(1, Math.round(w))))
 const num1 = (x: number) => x.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
 
 /** De onde veio a nota: barra empilhada com a contribuição de cada hábito e a tabela peso × semelhança. */
@@ -345,12 +345,15 @@ export function ContributionChart({
   nameB,
   emptyNote,
   split,
+  profileLabel,
 }: {
   rows: Contribution[]
   groups: GroupResult[]
   score: number
   /** Nota da partida inteira e dos primeiros minutos, quando as duas entram (a final é a mistura). */
-  split?: { full: number; early: number | null }
+  split?: { full: number; early: number | null; share?: number }
+  /** Perfil de pesos em uso, quando não é o Padrão (o nome aparece na explicação). */
+  profileLabel?: string
   nameA: string
   nameB: string
   /** Frase para grupos sem semelhança (ex.: deuses sem nada em comum). */
@@ -364,11 +367,17 @@ export function ContributionChart({
       <h3>De onde veio a nota de {pct(score)}</h3>
       {split && split.early !== null && (
         <p className="muted">
-          A nota junta a partida inteira ({pct(split.full)}, {Math.round((1 - EARLY_SHARE) * 100)}%) com os primeiros {EARLY_MINUTES} minutos ({pct(split.early)},{' '}
-          {Math.round(EARLY_SHARE * 100)}%), a parte mais pessoal da partida. Os blocos abaixo são da partida inteira.
+          A nota junta a partida inteira ({pct(split.full)}, {Math.round((1 - (split.share ?? EARLY_SHARE)) * 100)}%) com os primeiros {EARLY_MINUTES} minutos ({pct(split.early)},{' '}
+          {Math.round((split.share ?? EARLY_SHARE) * 100)}%), a parte mais pessoal da partida. Os blocos abaixo são da partida inteira.
         </p>
       )}
       <p className="muted">Cada bloco é quanto o hábito somou: semelhança × peso. Um hábito de peso 3 conta três vezes mais que um de peso 1. Toque numa linha para ver as métricas.</p>
+      {profileLabel && (
+        <p className="muted">
+          Pesos do perfil <strong>{profileLabel}</strong>. A soma dos blocos é levada para a escala do Padrão, para 60% e 70% quererem dizer a mesma coisa em
+          todos os perfis.
+        </p>
+      )}
       <div className="contrib-bar" role="img" aria-label={sorted.map((r) => `${r.label}: ${num1(r.points)}`).join(', ')}>
         {sorted
           .filter((r) => r.points > 0)

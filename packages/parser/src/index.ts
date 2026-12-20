@@ -24,6 +24,7 @@ export * from './mapscript.js'
 export * from './audit.js'
 export * from './storage.js'
 export * from './behaviorIndex.js'
+export * from './weightProfiles.js'
 export { CALIBRATION, applyCalibration, type Calibration } from './calibration.js'
 export { SYNC_CATEGORIES } from './envelope.js'
 
