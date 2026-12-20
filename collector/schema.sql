@@ -12,7 +12,11 @@ CREATE TABLE IF NOT EXISTS tracked (
   last_checked INTEGER,
   last_played INTEGER
 );
-CREATE INDEX IF NOT EXISTS tracked_check ON tracked (source, last_checked);
+-- Só a origem no índice: com last_checked junto, cada verificação de conta (~200 por hora) regravava também a entrada do
+-- índice, e no D1 cada índice tocado conta mais uma linha escrita. A lista de contas a verificar lê a tabela inteira de
+-- qualquer jeito (o filtro por last_played não usa índice).
+CREATE INDEX IF NOT EXISTS tracked_source ON tracked (source);
+DROP INDEX IF EXISTS tracked_check;
 
 -- Estado do coletor (ex.: checksum do último dump de ranking lido).
 CREATE TABLE IF NOT EXISTS meta (
@@ -41,6 +45,9 @@ CREATE INDEX IF NOT EXISTS matches_start ON matches (start);
 -- Só as partidas com erro (poucas): a lista de erros da aba Coletas e a nova tentativa do coletor liam a tabela inteira
 -- a cada chamada (~25 mil linhas), e no D1 cada linha percorrida conta para a cota de leitura do dia.
 CREATE INDEX IF NOT EXISTS matches_error ON matches (collected_at) WHERE status = 'error';
+-- Partidas antigas "sem replay" de antes da World's Edge (erro vazio), que o coletor procura de novo a cada execução:
+-- sem este índice a consulta descia o índice de start pela tabela inteira (~23 mil linhas lidas por execução).
+CREATE INDEX IF NOT EXISTS matches_no_replay_old ON matches (start) WHERE status = 'no_replay' AND error IS NULL;
 
 -- Impressão digital de cada jogador de cada partida (ReplayFingerprint em JSON, na versão FINGERPRINT_VERSION).
 CREATE TABLE IF NOT EXISTS fingerprints (

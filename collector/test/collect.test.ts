@@ -3,8 +3,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it } from 'vitest'
 import { FINGERPRINT_VERSION, PARSER_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from '../src/aomstats.js'
-import { collect, DEFAULTS, NO_REPLAY_ERROR, track } from '../src/collect.js'
-import { insertMany, MAX_PARAMS, replayBudget, type Db } from '../src/db.js'
+import { advanceCursor, collect, DEFAULTS, NO_REPLAY_ERROR, parseCursor, track } from '../src/collect.js'
+import { insertMany, MAX_PARAMS, replayBudget, runBudget, type Db } from '../src/db.js'
 import { latestStarts, pickReplays, type WorldsEdgeClient } from '../src/worldsedge.js'
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
@@ -289,6 +289,79 @@ describe('coletor', () => {
     const r2 = await collect(db, fakeClient({}), { ...opts([]), worldsEdge: we })
     expect(r2.reparsed).toBe(0)
     expect(we.lookups).toHaveLength(1)
+  })
+
+  it('reprocessa aos poucos pelo cursor e para de consultar quando acaba', async () => {
+    const db = memoryDb()
+    const base = await fakeMatch(70, 'kii-afim-3v3-build595758.mythrec', NOW - 100 * 86400)
+    const insert = db.raw.prepare(
+      "INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, build, collected_at) VALUES (?, ?, 'x', 900, 2, ?, 'worldsedge', 'parsed', 650000, ?)",
+    )
+    for (const [id, days] of [[70, 100], [71, 101], [72, 102]] as const) insert.run(id, NOW - days * 86400, JSON.stringify(base.players), NOW - 86400)
+    const we = fakeWe({ 70: 'kii-afim-3v3-build595758.mythrec', 71: 'kii-afim-3v3-build595758.mythrec', 72: 'kii-afim-3v3-build595758.mythrec' })
+    const scans: string[] = []
+    const spy: Db = {
+      query(sql, params) {
+        if (sql.includes('LEFT JOIN match_parser')) scans.push(String(params?.[0]))
+        return db.query(sql, params)
+      },
+    }
+    const run = () => collect(spy, fakeClient({}), { ...opts([], { reparse: 2 }), worldsEdge: we })
+    expect((await run()).reparsed).toBe(2)
+    expect((await run()).reparsed).toBe(1)
+    expect((await run()).reparsed).toBe(0)
+    // A quarta execução nem consulta: o cursor está marcado como concluído para esta versão do parser.
+    expect((await run()).reparsed).toBe(0)
+    expect(scans).toHaveLength(3)
+    expect(Number(scans[1])).toBe(NOW - 101 * 86400)
+    const meta = db.raw.prepare("SELECT value FROM meta WHERE key = 'reparse_cursor'").get() as { value: string }
+    expect(JSON.parse(meta.value)).toMatchObject({ version: PARSER_VERSION, done: true })
+  })
+
+  it('não lê as outras contas quando semente e site já enchem as vagas', async () => {
+    const db = memoryDb()
+    await track(db, [5001], 'opponent', NOW)
+    const seen: string[] = []
+    const spy: Db = { query: (sql, params) => (seen.push(sql), db.query(sql, params)) }
+    await collect(spy, fakeClient({}), opts([1, 2], { maxProfiles: 2 }))
+    expect(seen.some((q) => q.includes("source NOT IN ('seed', 'site')"))).toBe(false)
+    seen.length = 0
+    await collect(spy, fakeClient({}), opts([1, 2], { maxProfiles: 3 }))
+    expect(seen.some((q) => q.includes("source NOT IN ('seed', 'site')"))).toBe(true)
+  })
+
+  it('para de baixar replays ao chegar no teto de leitura/escrita da execução', async () => {
+    const db = memoryDb()
+    const a = await fakeMatch(80, 'oasis-odi-vs-fux.mythrec', NOW - 3600)
+    const b = await fakeMatch(81, 'oasis-odi-vs-fux.mythrec', NOW - 7200)
+    let written = 0
+    const metered: Db = {
+      async query(sql, params) {
+        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) written += 10
+        return db.query(sql, params)
+      },
+      spent: () => ({ rowsRead: 0, rowsWritten: written }),
+    }
+    const client = fakeClient({ 1: [a, b] })
+    const r = await collect(metered, client, { ...opts([1]), ioBudget: { rowsRead: Infinity, rowsWritten: 100 } })
+    expect(r.overBudget).toBe(true)
+    expect(r.parsed).toBe(1)
+    expect(r.pending).toBe(1)
+    expect(runBudget(null).rowsWritten).toBe(Infinity)
+    expect(runBudget({ rowsRead: 4_100_000, rowsWritten: 96_000, at: 0 })).toEqual({ rowsRead: 0, rowsWritten: 0 })
+  })
+
+  it('o cursor do reprocessamento não passa de uma partida que ficou para a próxima execução', () => {
+    const c = { version: PARSER_VERSION, before: null, done: false }
+    const rows = [
+      { id: 1, start: 300, queued: true },
+      { id: 2, start: 200, queued: false },
+      { id: 3, start: 100, queued: true },
+    ]
+    expect(advanceCursor(c, rows, new Set([1])).before).toBe(200)
+    expect(advanceCursor(c, rows, new Set()).before).toBe(null)
+    expect(advanceCursor(c, rows, new Set([1, 3])).before).toBe(100)
+    expect(parseCursor(JSON.stringify({ version: PARSER_VERSION - 1, before: 5, done: true }))).toEqual(c)
   })
 
   it("prefere a World's Edge ao aomstats e pede link novo quando o antigo expirou", async () => {

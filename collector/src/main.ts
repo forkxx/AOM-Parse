@@ -10,9 +10,9 @@
 import { readFileSync } from 'node:fs'
 import { aomstatsClient } from './aomstats.js'
 import { worldsEdgeClient } from './worldsedge.js'
-import { collect, DEFAULTS } from './collect.js'
+import { collect, DEFAULTS, LATE_INDEXES } from './collect.js'
 import { syncCountry } from './country.js'
-import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, topQueriesLog } from './db.js'
+import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, runBudget, spentLine, topQueriesLog } from './db.js'
 import { saveTotals } from './totals.js'
 
 const env = process.env
@@ -61,6 +61,9 @@ if (budget === 0) {
 }
 if (budget < wantReplays) console.log(`::notice::Freio de escrita: ${budget} replays nesta execução (em vez de ${wantReplays}).`)
 
+for (const sql of LATE_INDEXES) {
+  await db.query(sql).catch((err) => console.log(`Índice: ${err instanceof Error ? err.message : err}`))
+}
 const started = Date.now()
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null
 await db.query('INSERT INTO runs (started_at, status, run_url) VALUES (?, ?, ?)', [Math.floor(started / 1000), 'running', runUrl])
@@ -92,6 +95,7 @@ try {
     maxReplays: budget,
     deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
     worldsEdge: worldsEdgeClient(1000),
+    ioBudget: runBudget(usage),
     log: (line) => console.log(line),
   })
 } catch (err) {
@@ -146,6 +150,7 @@ const lines = [
   `Replays para a próxima execução: ${report.pending}`,
   `Erros: ${report.errors}`,
   `Tempo: ${Math.round((Date.now() - started) / 1000)}s`,
+  `Custo no D1 desta execução: ${spentLine(db) ?? 'indisponível'}${report.overBudget ? ' (parou no teto do dia)' : ''}`,
 ]
 console.log(lines.join('\n'))
 if (env.GITHUB_STEP_SUMMARY) {

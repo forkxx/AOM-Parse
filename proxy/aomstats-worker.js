@@ -723,6 +723,10 @@ async function history(request, url, env) {
   const track = url.pathname.match(/^\/history\/track\/(\d{1,12})$/)
   if (track && request.method === 'POST') {
     const id = Number(track[1])
+    // Conta já acompanhada como semente ou do site (o caso comum: a mesma conta analisada de novo): nada a fazer, sem
+    // contar as contas do site (até 3 mil linhas lidas por chamada).
+    const cur = await env.DB.prepare('SELECT source FROM tracked WHERE profile_id = ?').bind(id).first()
+    if (cur && (cur.source === 'seed' || cur.source === 'site')) return json({ ok: true })
     await env.DB.prepare(
       `INSERT INTO tracked (profile_id, source, added_at)
        SELECT ?, 'site', ? WHERE (SELECT COUNT(*) FROM tracked WHERE source = 'site') < ?

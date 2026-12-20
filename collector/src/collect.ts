@@ -42,6 +42,8 @@ export interface CollectOptions {
   backlog?: number
   /** Partidas processadas por uma versão antiga do parser (com erro corrigido depois) baixadas de novo por execução. */
   reparse?: number
+  /** Teto de linhas lidas e escritas nesta execução (db.spent): ao passar, para de baixar replays como no fim do tempo. */
+  ioBudget?: { rowsRead: number; rowsWritten: number }
   now?: () => number
   log?: (line: string) => void
 }
@@ -63,6 +65,17 @@ export interface CollectReport {
   errorLines: string[]
   /** Contas que a World's Edge mostrou sem partida nova (não listadas no aomstats). */
   quiet?: number
+  /** A execução parou de baixar replays por ter chegado ao teto de leitura/escrita (ioBudget). */
+  overBudget?: boolean
+}
+
+/** Margem por replay (~20 linhas escritas, ~60 lidas): para antes do teto, não depois. */
+const REPLAY_IO = { rowsRead: 200, rowsWritten: 40 }
+
+function overBudget(db: Db, budget: CollectOptions['ioBudget']): boolean {
+  const s = budget && db.spent?.()
+  if (!s) return false
+  return s.rowsRead + REPLAY_IO.rowsRead > budget!.rowsRead || s.rowsWritten + REPLAY_IO.rowsWritten > budget!.rowsWritten
 }
 
 /** Contas por pedido de partidas recentes à World's Edge. */
@@ -112,6 +125,11 @@ export async function track(db: Db, ids: number[], source: Source, now: number, 
   }
 }
 
+const FINGERPRINT_UPSERT = `ON CONFLICT (match_id, slot) DO UPDATE SET profile_id = excluded.profile_id, name = excluded.name,
+  civ_id = excluded.civ_id, god = excluded.god, minutes = excluded.minutes, version = excluded.version, data = excluded.data`
+const PARSER_UPSERT = `ON CONFLICT (match_id) DO UPDATE SET version = excluded.version, checked_at = excluded.checked_at,
+  note = excluded.note, note_version = excluded.note_version`
+
 async function knownMatches(db: Db, ids: number[]): Promise<Set<number>> {
   const known = new Set<number>()
   for (let i = 0; i < ids.length; i += 90) {
@@ -130,8 +148,14 @@ async function saveMatch(
   extra: { replayFile?: string; error?: string; build?: number | null; summary?: string | null } = {},
 ): Promise<void> {
   await db.query(
-    `INSERT OR REPLACE INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, summary, collected_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    // UPSERT em vez de INSERT OR REPLACE: numa partida que já existe (reprocessamento, "sem replay" que achou o arquivo),
+    // o REPLACE apaga e insere de novo, e no D1 isso conta a linha e cada índice duas vezes; o UPDATE no lugar conta 1.
+    `INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, summary, collected_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (match_id) DO UPDATE SET start = excluded.start, map = excluded.map, duration = excluded.duration,
+       leaderboard = excluded.leaderboard, players = excluded.players, replay_file = excluded.replay_file,
+       status = excluded.status, error = excluded.error, build = excluded.build, summary = excluded.summary,
+       collected_at = excluded.collected_at`,
     [
       m.id,
       m.start,
@@ -170,14 +194,16 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     summary = null
   }
   // As impressões digitais primeiro: se algo falhar no meio, a partida não fica marcada como processada.
-  await insertMany(db, 'INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows)
+  // UPSERT: no reprocessamento só a linha muda (o índice de profile_id fica igual), 1 escrita em vez de 6. A linha mantém o
+  // rowid, então o cálculo diário acha as reprocessadas por match_parser.checked_at (load-rows.ts), não pelo rowid.
+  await insertMany(db, 'INSERT INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows, FINGERPRINT_UPSERT)
   // Num reprocessamento, jogadores que a versão antiga leu e a nova não lê mais saem.
   await db.query(
     `DELETE FROM fingerprints WHERE match_id = ?${rows.length ? ` AND slot NOT IN (${rows.map(() => '?').join(', ')})` : ''}`,
     [m.id, ...rows.map((r) => r[1]!)],
   )
   await saveMatch(db, m, 'parsed', now, { replayFile: file, build: replay.build?.number ?? null, summary })
-  await db.query('INSERT OR REPLACE INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, NULL, NULL)', [
+  await db.query(`INSERT INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, NULL, NULL) ${PARSER_UPSERT}`, [
     m.id,
     PARSER_VERSION,
     now,
@@ -191,7 +217,11 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
       await db.query('DELETE FROM matches WHERE match_id = ?', [Number(old.match_id)])
       await db.query('DELETE FROM upload_matches WHERE match_id = ?', [Number(old.match_id)])
     }
-    await db.query('INSERT OR REPLACE INTO match_guids (guid, match_id) VALUES (?, ?)', [guid, m.id])
+    // Reprocessamento: a linha já está certa e não é regravada (o REPLACE apagava e inseria de novo, 4 escritas).
+    await db.query(
+      'INSERT INTO match_guids (guid, match_id) VALUES (?, ?) ON CONFLICT (guid) DO UPDATE SET match_id = excluded.match_id WHERE match_guids.match_id != excluded.match_id',
+      [guid, m.id],
+    )
   }
   return rows.length
 }
@@ -235,14 +265,24 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
 
   // Quem verificar: semente e site a cada execução; brasileiros e adversários depois de `opponentRecheckSecs`, e só os
   // que jogaram nos últimos 45 dias (ou que ainda não sabemos). As que estão há mais tempo sem verificação primeiro.
+  // Em duas consultas: semente e site pelo índice de origem (só as linhas delas) e, se ainda sobrar vaga, as outras. A
+  // consulta única com OR lia a tabela inteira de contas (~7 mil linhas) a cada hora, mesmo quando semente e site já
+  // enchiam todas as vagas.
   const due = await db.query(
-    `SELECT profile_id, source, last_played FROM tracked
-     WHERE source IN ('seed', 'site')
-        OR ((last_checked IS NULL OR last_checked < ?) AND (last_played IS NULL OR last_played > ?))
-     ORDER BY CASE WHEN source IN ('seed', 'site') THEN 0 ELSE 1 END, COALESCE(last_checked, 0)
-     LIMIT ?`,
-    [now() - opts.opponentRecheckSecs, now() - 45 * 86400, opts.maxProfiles],
+    `SELECT profile_id, source, last_played FROM tracked WHERE source IN ('seed', 'site')
+     ORDER BY COALESCE(last_checked, 0) LIMIT ?`,
+    [opts.maxProfiles],
   )
+  if (due.length < opts.maxProfiles) {
+    due.push(
+      ...(await db.query(
+        `SELECT profile_id, source, last_played FROM tracked
+         WHERE source NOT IN ('seed', 'site') AND (last_checked IS NULL OR last_checked < ?) AND (last_played IS NULL OR last_played > ?)
+         ORDER BY COALESCE(last_checked, 0) LIMIT ?`,
+        [now() - opts.opponentRecheckSecs, now() - 45 * 86400, opts.maxProfiles - due.length],
+      )),
+    )
+  }
   const [{ n: opponentCount = 0 } = {}] = await db.query(`SELECT COUNT(*) AS n FROM tracked WHERE source = 'opponent'`)
   let opponentRoom = Math.max(0, opts.maxOpponents - Number(opponentCount))
 
@@ -350,25 +390,40 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   const reparse = new Map<number, number>() // match_id → versão com que foi processada
   const reparseQueue: Match[] = []
   const reparseLimit = opts.reparse ?? DEFAULTS.reparse
+  // Cursor do reprocessamento (meta 'reparse_cursor'): a consulta anda pelo índice de start a partir de onde a execução
+  // anterior parou, em vez de varrer a tabela de partidas inteira a cada hora (~9 mil linhas lidas por execução). Quando
+  // não sobra nada para esta versão do parser, fica marcado como concluído e a consulta nem roda.
+  let cursor: ReparseCursor = { version: PARSER_VERSION, before: null, done: false }
+  const reparseRows: { id: number; start: number; queued: boolean }[] = []
   if (reparseLimit > 0 && PARSER_CHANGES.length) {
+    const [saved] = await db.query('SELECT value FROM meta WHERE key = ?', [REPARSE_CURSOR_KEY])
+    cursor = parseCursor(saved?.value)
+  }
+  const savedCursor = JSON.stringify(cursor)
+  if (reparseLimit > 0 && PARSER_CHANGES.length && !cursor.done) {
     const before = PARSER_CHANGES.every((c) => c.buildsBefore != null) ? Math.max(...PARSER_CHANGES.map((c) => c.buildsBefore!)) : null
+    // O + em match_id impede o SQLite de trocar o índice de start pela chave primária (que percorreria todas as linhas).
     const rows = await db.query(
       `SELECT m.match_id, m.start, m.map, m.duration, m.leaderboard, m.players, m.replay_file, m.build, p.version
        FROM matches m LEFT JOIN match_parser p ON p.match_id = m.match_id
-       WHERE m.status = 'parsed' AND m.match_id > 0 AND COALESCE(p.version, 1) < ? AND COALESCE(p.note_version, 0) < ?
+       WHERE m.status = 'parsed' AND +m.match_id > 0 AND m.start <= ?
+         AND COALESCE(p.version, 1) < ? AND COALESCE(p.note_version, 0) < ?
          ${before == null ? '' : 'AND m.build < ?'}
        ORDER BY m.start DESC LIMIT ?`,
-      [PARSER_VERSION, PARSER_VERSION, ...(before == null ? [] : [before]), reparseLimit],
+      [cursor.before ?? Number.MAX_SAFE_INTEGER, PARSER_VERSION, PARSER_VERSION, ...(before == null ? [] : [before]), reparseLimit],
     )
     for (const r of rows) {
       const version = r.version == null ? null : Number(r.version)
-      if (!needsReparse(version, r.build == null ? null : Number(r.build))) continue
+      const queued = needsReparse(version, r.build == null ? null : Number(r.build))
+      reparseRows.push({ id: Number(r.match_id), start: Number(r.start), queued })
+      if (!queued) continue
       const file = String(r.replay_file ?? '')
       const m = fromRow(r, file && file !== 'worldsedge' && file !== 'upload' ? [file] : [])
       candidates.delete(m.id)
       reparse.set(m.id, version ?? 1)
       reparseQueue.push(m)
     }
+    if (!rows.length) cursor = { ...cursor, done: true }
   }
 
   // Partidas antigas marcadas "sem replay" antes da World's Edge existir no coletor (erro vazio): procura de novo.
@@ -432,17 +487,24 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   /** Partida que não deu para reprocessar: mantém a leitura antiga e só tenta de novo numa versão nova do parser. */
   async function keepOld(m: Match, note: string): Promise<void> {
     await db.query(
-      'INSERT OR REPLACE INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, ?, ?)',
+      `INSERT INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, ?, ?) ${PARSER_UPSERT}`,
       [m.id, reparse.get(m.id) ?? 1, now(), note, PARSER_VERSION],
     )
   }
 
   let downloads = 0
+  const attempted = new Set<number>()
   for (const [i, m] of queue.entries()) {
-    if (downloads >= opts.maxReplays || Date.now() > opts.deadline) {
+    if (downloads >= opts.maxReplays || Date.now() > opts.deadline || overBudget(db, opts.ioBudget)) {
+      if (overBudget(db, opts.ioBudget)) {
+        report.overBudget = true
+        log('Teto de leitura/escrita do D1 desta execução atingido: o resto fica para a próxima.')
+      }
       report.pending = queue.slice(i).filter((q) => q.replays.length).length
       break
     }
+    // Toda tentativa de reprocessar termina gravada (versão nova ou nota em match_parser), então o cursor pode passar dela.
+    if (reparse.has(m.id)) attempted.add(m.id)
     let file = m.replays[0] ?? 'worldsedge'
     // Fora do try: no erro, o build do replay vai junto (alarme de patch novo, por versão do jogo).
     let bytes: Uint8Array | null = null
@@ -488,7 +550,58 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
       await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500), build }).catch(() => {})
     }
   }
+  if (reparseLimit > 0 && PARSER_CHANGES.length) {
+    const next = advanceCursor(cursor, reparseRows, attempted)
+    if (JSON.stringify(next) !== savedCursor) {
+      await db.query('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)', [REPARSE_CURSOR_KEY, JSON.stringify(next)])
+    }
+  }
   return report
+}
+
+/**
+ * Índices mais novos do schema.sql que o coletor garante sozinho no começo da execução: o schema roda no deploy do proxy,
+ * que falha quando a cota de leitura do dia já estourou. CREATE INDEX IF NOT EXISTS não lê nada quando o índice existe.
+ */
+export const LATE_INDEXES = [
+  "CREATE INDEX IF NOT EXISTS matches_no_replay_old ON matches (start) WHERE status = 'no_replay' AND error IS NULL",
+  'CREATE INDEX IF NOT EXISTS tracked_source ON tracked (source)',
+  'DROP INDEX IF EXISTS tracked_check',
+]
+
+export const REPARSE_CURSOR_KEY = 'reparse_cursor'
+
+/** Até onde o reprocessamento já passou: `before` = start da última partida tratada (ordem decrescente). */
+export interface ReparseCursor {
+  version: number
+  before: number | null
+  done: boolean
+}
+
+/** Cursor guardado em meta; de outra versão do parser (ou ausente) começa do topo. */
+export function parseCursor(value: unknown): ReparseCursor {
+  try {
+    const c = JSON.parse(String(value)) as Partial<ReparseCursor>
+    if (c && c.version === PARSER_VERSION) return { version: PARSER_VERSION, before: typeof c.before === 'number' ? c.before : null, done: c.done === true }
+  } catch {}
+  return { version: PARSER_VERSION, before: null, done: false }
+}
+
+/**
+ * Novo cursor depois da execução: anda pelas partidas devolvidas (em ordem decrescente de start) enquanto cada uma foi
+ * tentada ou nem precisava de reprocessamento, e para na primeira que ficou para depois (limite de replays ou de tempo).
+ */
+export function advanceCursor(
+  cursor: ReparseCursor,
+  rows: { id: number; start: number; queued: boolean }[],
+  attempted: Set<number>,
+): ReparseCursor {
+  let before = cursor.before
+  for (const r of rows) {
+    if (r.queued && !attempted.has(r.id)) break
+    before = r.start
+  }
+  return { ...cursor, before }
 }
 
 function describe(err: unknown): string {
