@@ -59,6 +59,8 @@ const VITALS = [
 
 const WE_API = 'https://athens-live-api.worldsedgelink.com/community/leaderboard'
 const WE_BATCH = 10
+/** Abaixo disso o arquivo é um envio do jogo que falhou (24 bytes com o gzip de 4 bytes vazios), não um replay. */
+const WE_MIN_REPLAY = 1024
 const WE_BLOB = /^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\//
 
 /** Para cada partida com replay na World's Edge, o maior arquivo enviado: Map<matchId, { url, size }>. */
@@ -66,7 +68,7 @@ async function weReplayFiles(ids) {
   const data = await weFetch(`getReplayFiles?title=athens&matchIDs=${encodeURIComponent(`[${ids.join(',')}]`)}`)
   const out = new Map()
   for (const f of data.replayFiles || []) {
-    if (typeof f.matchhistory_id !== 'number' || typeof f.url !== 'string' || !WE_BLOB.test(f.url) || !(f.size > 0)) continue
+    if (typeof f.matchhistory_id !== 'number' || typeof f.url !== 'string' || !WE_BLOB.test(f.url) || !(f.size >= WE_MIN_REPLAY)) continue
     const cur = out.get(f.matchhistory_id)
     if (!cur || f.size > cur.size) out.set(f.matchhistory_id, { url: f.url, size: f.size })
   }
