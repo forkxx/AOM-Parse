@@ -62,5 +62,7 @@ describe('replays de envelopes antigos', () => {
     expect(payloadSizesFor(502628)[4]).toBe(32)
     expect(payloadSizesFor(523280)).toMatchObject({ 23: 14, 41: 41, 71: 8, 72: 13 })
     expect(payloadSizesFor(534149)).toMatchObject({ 23: 18, 41: 45, 71: 12, 72: 13 })
+    // Partida 15476765 (build 533324): o finishUnitTransform já tinha 18 bytes; com 14 parava no lote 8184 de 30072.
+    expect(payloadSizesFor(533324)).toMatchObject({ 23: 18, 41: 41, 71: 8, 72: 13 })
   })
 })

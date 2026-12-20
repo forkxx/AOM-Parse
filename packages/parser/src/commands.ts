@@ -189,6 +189,9 @@ export class CommandFormatError extends Error {
  *   partidas dos builds 534149, 537250 e 553002 com os novos: o log termina exatamente no fim declarado. A provocação
  *   (41) mudou de 41 para 45 junto com o seekShelter segundo o restoration (julho/2025); nenhum replay antigo de teste
  *   tem provocação, então o build da troca do 41 é inferido.
+ * - O finishUnitTransform (23) já tinha 18 bytes no build 533324: a partida 15476765 parava no lote 8184 (o primeiro com
+ *   esse comando) com 14 e lê os 30072 lotes até o fim com 18. O seekShelter (71) e a provocação (41) não aparecem nela,
+ *   então continuam com a troca no 534149.
  *
  * - build 601511 (maio/2026): prequeueTech (72) passou de 13 bytes (8 × 0xff, id da tecnologia, u8) para 16 (o u8 virou
  *   um int32). Confirmado em 16 replays dos builds 592914 e 595758 (mar–abr/2026): com 16 bytes a leitura saía do
@@ -196,7 +199,8 @@ export class CommandFormatError extends Error {
  */
 export const LAYOUT_CHANGES: readonly { before: number; sizes: Readonly<Record<number, number>> }[] = [
   { before: 502628, sizes: { 4: 28 } },
-  { before: 534149, sizes: { 23: 14, 41: 41, 71: 8 } },
+  { before: 533324, sizes: { 23: 14 } },
+  { before: 534149, sizes: { 41: 41, 71: 8 } },
   { before: 601511, sizes: { 72: 13 } },
 ]
 

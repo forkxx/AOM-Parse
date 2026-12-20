@@ -256,17 +256,40 @@ export async function worldsEdgeAvailable(ids: number[], onSkip?: (skipped: numb
 
 /** Baixa o replay de uma partida da World's Edge, pelo nosso servidor (o arquivo dela não tem CORS). */
 export async function downloadWorldsEdgeReplay(matchId: number): Promise<Uint8Array> {
-  let res = await fetch(`${BASE}/history/we/replay/${matchId}`)
-  for (let attempt = 1; res.status >= 500 && attempt <= 2; attempt++) {
-    // Falha passageira da API (pedidos em sequência): espera um pouco e tenta de novo.
-    await new Promise((r) => setTimeout(r, 2000 * attempt))
-    res = await fetch(`${BASE}/history/we/replay/${matchId}`)
+  const url = `${BASE}/history/we/replay/${matchId}`
+  let lastNetworkError: unknown = null
+  // A conexão às vezes cai no meio do download ("NetworkError" / "Failed to fetch"), e a API falha em pedidos em
+  // sequência (5xx): até 3 tentativas, esperando um pouco mais a cada vez.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt))
+    let res: Response
+    try {
+      res = await fetch(url)
+    } catch (err) {
+      lastNetworkError = err
+      continue
+    }
+    if (res.status >= 500 && attempt < 2) continue
+    if (!res.ok) {
+      const detail = await res.json().then((b: { error?: string }) => b.error, () => null)
+      throw new Error(`a World's Edge não entregou o replay (${detail ?? res.status})`)
+    }
+    try {
+      return new Uint8Array(await res.arrayBuffer())
+    } catch (err) {
+      // O corpo parou no meio: tenta de novo.
+      lastNetworkError = err
+    }
   }
-  if (!res.ok) {
-    const detail = await res.json().then((b: { error?: string }) => b.error, () => null)
-    throw new Error(`a World's Edge não entregou o replay (${detail ?? res.status})`)
+  throw new ReplayNetworkError(lastNetworkError)
+}
+
+/** A conexão caiu nas 3 tentativas de baixar o replay (falha de rede passageira, não do arquivo). */
+export class ReplayNetworkError extends Error {
+  constructor(cause: unknown) {
+    super(`a conexão caiu ao baixar o replay, mesmo tentando 3 vezes (${cause instanceof Error ? cause.message : String(cause)})`)
+    this.name = 'ReplayNetworkError'
   }
-  return new Uint8Array(await res.arrayBuffer())
 }
 
 // ---------------------------------------------------------------------------------------------------------------
