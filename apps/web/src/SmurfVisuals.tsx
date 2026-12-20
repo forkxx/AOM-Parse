@@ -1,7 +1,8 @@
-import { useState, type CSSProperties } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { aggregateFingerprints, type ProfileFingerprint } from '@aom-parse/parser'
 import { KeyHeat } from './ui/charts'
 import { prettyMap } from './share/replayReport'
+import { plural } from './smurfInsights'
 
 /**
  * Peças visuais do Smurf Detector: teclas de grupo lado a lado, eAPM por deus e o filtro de replays por deus. O veredito
@@ -17,15 +18,88 @@ export function onlyGods(p: ProfileFingerprint, gods: Set<string>, civName: (id:
   return { ...aggregateFingerprints(p.key, replays), name: p.name, profileId: p.profileId }
 }
 
-export function PairKeys({ a, b }: { a: ProfileFingerprint; b: ProfileFingerprint }) {
-  return <KeysCard profiles={[a, b]} />
+/** Quanto duas distribuições de teclas se sobrepõem (0 a 1): soma do menor valor de cada tecla. */
+export function keysOverlap(x?: number[] | null, y?: number[] | null): number | null {
+  if (!x || !y) return null
+  const sx = x.reduce((t, v) => t + v, 0)
+  const sy = y.reduce((t, v) => t + v, 0)
+  if (sx <= 0 || sy <= 0) return null
+  return x.reduce((t, v, i) => t + Math.min(v / sx, (y[i] ?? 0) / sy), 0)
+}
+
+export function PairKeys({ a, b, civName }: { a: ProfileFingerprint; b: ProfileFingerprint; civName?: (id: number) => string }) {
+  return (
+    <KeysCard profiles={[a, b]}>
+      {civName && <KeysByGod a={a} b={b} civName={civName} />}
+    </KeysCard>
+  )
+}
+
+/** As teclas das duas contas separadas por deus em comum: cada deus abre e fecha, com o quanto as teclas se sobrepõem. */
+function KeysByGod({ a, b, civName }: { a: ProfileFingerprint; b: ProfileFingerprint; civName: (id: number) => string }) {
+  const gods = godEapmData(a, b, civName)
+    .filter((r) => r.both)
+    .map((r) => {
+      const only = new Set([r.god])
+      const fa = onlyGods(a, only, civName)
+      const fb = onlyGods(b, only, civName)
+      return { ...r, fa, fb, overlap: keysOverlap(fa?.features.cgAssignKeys, fb?.features.cgAssignKeys) }
+    })
+  if (!gods.length)
+    return <p className="muted small keys-by-god-empty">Nenhum deus em comum entre as duas contas para comparar as teclas por deus.</p>
+  return (
+    <div className="keys-by-god">
+      <h4>Por deus que os dois jogaram</h4>
+      {gods.map((g) => {
+        const max = Math.max(0.01, ...(g.fa?.features.cgAssignKeys ?? []), ...(g.fb?.features.cgAssignKeys ?? []))
+        return (
+          <details key={g.god} className="god-keys">
+            <summary>
+              <strong>{g.god}</strong>
+              <span className="muted small">
+                {a.name}: {plural(g.na, 'replay')} · {b.name}: {plural(g.nb, 'replay')}
+              </span>
+              {g.overlap != null && (
+                <span className={`overlap ${g.overlap >= 0.8 ? 'hi' : g.overlap >= 0.6 ? 'mid' : 'lo'}`} title="Quanto as teclas usadas se sobrepõem com este deus">
+                  {pct(g.overlap)} iguais
+                </span>
+              )}
+            </summary>
+            <div className="keyboards">
+              {[
+                { p: a, f: g.fa },
+                { p: b, f: g.fb },
+              ].map(({ p, f }) => (
+                <div key={p.key} className="keyboard">
+                  <h4>{p.name}</h4>
+                  {f?.features.cgAssignKeys ? (
+                    <KeyHeat values={f.features.cgAssignKeys} max={max} format={pct} />
+                  ) : (
+                    <p className="muted small">Sem Ctrl+N com {g.god}.</p>
+                  )}
+                </div>
+              ))}
+            </div>
+          </details>
+        )
+      })}
+    </div>
+  )
 }
 
 /**
  * Teclas de grupo de controle de uma ou mais contas: a soma dos replays de cada uma, ou cada replay (mesma escala de
  * cor para todas). Usado no par do Smurf Detector e no perfil do jogador.
  */
-export function KeysCard({ profiles, replayLabel }: { profiles: ProfileFingerprint[]; replayLabel?: (r: ProfileFingerprint['replays'][number], i: number) => string }) {
+export function KeysCard({
+  profiles,
+  replayLabel,
+  children,
+}: {
+  profiles: ProfileFingerprint[]
+  replayLabel?: (r: ProfileFingerprint['replays'][number], i: number) => string
+  children?: ReactNode
+}) {
   const [perReplay, setPerReplay] = useState(false)
   if (!profiles.some((p) => p.features.cgAssignKeys)) return null
   const one = profiles.length === 1
@@ -75,6 +149,7 @@ export function KeysCard({ profiles, replayLabel }: { profiles: ProfileFingerpri
         <i />
         Muito uso
       </div>
+      {children}
     </div>
   )
 }
