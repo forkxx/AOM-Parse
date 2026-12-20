@@ -59,6 +59,7 @@ import {
   MODERATE,
   SHORT_LABEL,
   STRONG,
+  STRONG_MIN_REPLAYS,
   cleanEntries,
   confidenceFor,
   contributions,
@@ -766,7 +767,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               >
                 <span className="lbl">Pares com indícios fortes</span>
                 <strong>
-                  {pairScores.filter((x) => x.score >= STRONG).length} de {pairScores.length}
+                  {pairScores.filter((x) => x.score >= STRONG && Math.min(x.a.replays.length, x.b.replays.length) >= STRONG_MIN_REPLAYS).length} de {pairScores.length}
                 </strong>
                 <span className="muted">ver a matriz</span>
               </a>
@@ -1344,7 +1345,22 @@ function pairInsights(
   const selfRefs = [ra.selfScore, rb.selfScore].filter((x): x is number => x !== null)
   const selfRef = selfRefs.length ? selfRefs.reduce((x, y) => x + y, 0) / selfRefs.length : null
   const base = profiles.length
-  const verdict = verdictFor({ score: c.score, nameA: a.name, nameB: b.name, topA, topB, selfRef, base, behaviorOnly: opts.behaviorOnly })
+  // Folga para o 2º colocado de cada lado em que o par é o 1º (a menor das duas).
+  const gaps = [topA ? ra : null, topB ? rb : null].filter((r) => r !== null).map((r) => (r.ranked[1] ? r.ranked[0]!.score - r.ranked[1].score : null))
+  const gap = gaps.length && gaps.every((g) => g !== null) ? Math.min(...(gaps as number[])) : null
+  const verdict = verdictFor({
+    score: c.score,
+    nameA: a.name,
+    nameB: b.name,
+    topA,
+    topB,
+    selfRef,
+    base,
+    behaviorOnly: opts.behaviorOnly,
+    replaysA: a.replays.length,
+    replaysB: b.replays.length,
+    gap,
+  })
   const godsA = godsOf(a, civName)
   const godsB = godsOf(b, civName)
   const ign = (p: ProfileFingerprint) => ignored.filter((x) => entryKey(x.entry) === p.key).length
@@ -1460,14 +1476,16 @@ function Matrix({
                   if (a.key === b.key) return <td key={b.key} className="diag">·</td>
                   const s = score(a.key, b.key)
                   // A estrela só vale como indício a partir dos indícios moderados: abaixo disso é nota de pessoas diferentes.
-                  const mutual = s >= MODERATE && top.get(a.key) === b.key && top.get(b.key) === a.key
-                  const few = a.replays.length < 3 || b.replays.length < 3
+                  const few = a.replays.length < STRONG_MIN_REPLAYS || b.replays.length < STRONG_MIN_REPLAYS
+                  // Com menos de 3 partidas numa das contas, nem estrela nem cor de "fortes" (auditoria de 20/12/2026).
+                  const mutual = !few && s >= MODERATE && top.get(a.key) === b.key && top.get(b.key) === a.key
+                  const cls = few && scoreClass(s) === 'strong' ? 'moderate' : scoreClass(s)
                   const cross = hover && (hover[0] === a.key || hover[1] === b.key)
                   const isSel = selected && ((selected[0] === a.key && selected[1] === b.key) || (selected[0] === b.key && selected[1] === a.key))
                   return (
                     <td key={b.key} className={cross ? 'cross' : undefined}>
                       <button
-                        className={`cell ${scoreClass(s)}${isSel ? ' selected' : ''}${few ? ' few' : ''}`}
+                        className={`cell ${cls}${isSel ? ' selected' : ''}${few ? ' few' : ''}`}
                         onClick={() => onPick(a.key, b.key)}
                         onMouseEnter={() => setHover([a.key, b.key])}
                         onMouseLeave={() => setHover(null)}
@@ -1773,7 +1791,7 @@ function PairBody({
         }}
       />
       <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
-      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
+      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={{ full: c.fullScore, early: c.earlyScore }} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
       <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
       {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
       <div id="teclas">
@@ -2082,8 +2100,11 @@ function WhatIsMeasured() {
         diferentes ficaram em média 40%, 95% deles abaixo de 57% e nenhum acima de 70%. Por isso o site fala em
         "indícios fortes" a partir de {pct(STRONG)} (quando o par também é o mais parecido um do outro), em "indícios
         moderados" a partir de {pct(MODERATE)} e em "inconclusivo" entre 50% e {pct(MODERATE)}. Com poucas partidas a
-        nota cai: uma conta com 2 replays chegou a ficar em 54% com a própria dona, que com 20 partidas deu 85%. Use 12 ou
-        mais replays por conta quando puder. Um smurf de verdade pode ficar só em "indícios moderados": a nota é um
+        nota cai: uma conta com 2 replays chegou a ficar em 54% com a própria dona, que com 20 partidas deu 85%. Por isso
+        "indícios fortes" exige pelo menos {STRONG_MIN_REPLAYS} partidas em cada conta. Use 12 ou mais replays por conta
+        quando puder. A nota junta a partida inteira com os primeiros 10 minutos (30%), a parte mais pessoal da partida, e
+        as passagens de era e as filas são comparadas entre partidas do mesmo modo (1x1 ou equipe) quando as duas contas
+        têm. Um smurf de verdade pode ficar só em "indícios moderados": a nota é um
         indício, não uma prova.
       </p>
       <h3>O que o replay não mostra</h3>

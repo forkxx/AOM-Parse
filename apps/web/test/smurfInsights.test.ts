@@ -26,6 +26,15 @@ describe('verdictFor', () => {
     const v = verdictFor({ ...base, score: 0.76, topA: true, topB: true })
     expect(v.reason).toBe('Os hábitos batem mais do que os replays da própria conta batem entre si (62%), e cada um é o jogador mais parecido do outro entre 20.')
   })
+  it('"indícios fortes" exige 3 partidas em cada conta e mostra a folga para o 2º', () => {
+    const v = verdictFor({ ...base, score: 0.76, topA: true, topB: true, replaysA: 2, replaysB: 8, gap: 0.12 })
+    expect(v.level).toBe('moderate')
+    expect(v.reason).toContain('menos de 3 partidas')
+    const ok = verdictFor({ ...base, score: 0.76, topA: true, topB: true, replaysA: 3, replaysB: 8, gap: 0.02 })
+    expect(ok.level).toBe('strong')
+    expect(ok.reason).toContain('folga para o 2º mais parecido é de 2 pontos')
+    expect(ok.reason).toContain('quase empatado')
+  })
 })
 
 describe('confidenceFor', () => {

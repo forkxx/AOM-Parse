@@ -3,7 +3,7 @@
  * `PARSER_CHANGES` quais builds do jogo foram afetados: o coletor (collector/) baixa e processa de novo as partidas
  * guardadas com uma versão anterior.
  */
-export const PARSER_VERSION = 5
+export const PARSER_VERSION = 6
 
 export interface ParserChange {
   version: number
@@ -31,6 +31,10 @@ export const PARSER_CHANGES: ParserChange[] = [
     version: 5,
     buildsBefore: 557606,
     note: 'finishUnitTransform/seekShelter com o tamanho novo desde o build 534149 e setGatherPoint desde o 502628; a versão 4 parava no meio dessas partidas',
+  },
+  {
+    version: 6,
+    note: 'impressão digital dos 10 primeiros minutos (early), que entra com 30% na nota do Smurf Detector: todas as partidas',
   },
 ]
 

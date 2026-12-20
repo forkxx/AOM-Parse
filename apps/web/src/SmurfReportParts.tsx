@@ -4,7 +4,7 @@
  * de método. Só mostram o que o algoritmo já calculou (veja smurfInsights.ts).
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { calibratedChance, type GroupResult, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
+import { calibratedChance, EARLY_MINUTES, EARLY_SHARE, type GroupResult, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 import {
   GOOD_REPLAYS,
   INCONCLUSIVE,
@@ -344,10 +344,13 @@ export function ContributionChart({
   nameA,
   nameB,
   emptyNote,
+  split,
 }: {
   rows: Contribution[]
   groups: GroupResult[]
   score: number
+  /** Nota da partida inteira e dos primeiros minutos, quando as duas entram (a final é a mistura). */
+  split?: { full: number; early: number | null }
   nameA: string
   nameB: string
   /** Frase para grupos sem semelhança (ex.: deuses sem nada em comum). */
@@ -359,6 +362,12 @@ export function ContributionChart({
   return (
     <div className="pair-viz" id="nota">
       <h3>De onde veio a nota de {pct(score)}</h3>
+      {split && split.early !== null && (
+        <p className="muted">
+          A nota junta a partida inteira ({pct(split.full)}, {Math.round((1 - EARLY_SHARE) * 100)}%) com os primeiros {EARLY_MINUTES} minutos ({pct(split.early)},{' '}
+          {Math.round(EARLY_SHARE * 100)}%), a parte mais pessoal da partida. Os blocos abaixo são da partida inteira.
+        </p>
+      )}
       <p className="muted">Cada bloco é quanto o hábito somou: semelhança × peso. Um hábito de peso 3 conta três vezes mais que um de peso 1. Toque numa linha para ver as métricas.</p>
       <div className="contrib-bar" role="img" aria-label={sorted.map((r) => `${r.label}: ${num1(r.points)}`).join(', ')}>
         {sorted

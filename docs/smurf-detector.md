@@ -262,3 +262,39 @@ Esta sessão não conseguiu baixar replays do aomstats (a rede do ambiente bloqu
 - Ler as tabelas XMB do replay para ter nomes de unidades e tecnologias: com elas entram a **ordem de construção** e **o que vai em cada grupo** (ex.: centro da cidade sempre no 8), que a pesquisa aponta como fortes.
 - Banco de impressões digitais para responder "com quem esta conta mais se parece" sem precisar informar os suspeitos, como o orc_brain.
 - Detectar mudança de dono da mesma conta (conta vendida ou compartilhada), comparando partidas antigas com recentes.
+
+## Auditoria de 20/12/2026: 20 ciclos com 59 replays
+
+Mais 20 ciclos, agora com os 59 replays do projeto (207 jogadores, 88 contas) e a nota completa do site. O relatório
+completo ficou no projeto ("Jogadores parecidos: 20 ciclos de análise"); a bancada é a de `smurf-calibrate.mts` mais os
+scripts da pasta `auditoria-parecidos-20-ciclos/bancada` do projeto.
+
+O que mais enganava a nota era o contexto da partida, não os pesos:
+
+| Achado | Número |
+| --- | --- |
+| 1x1 contra equipe | a mesma pessoa cai de 0,64 para 0,56; Clássica 0,55 no mesmo modo e 0,26 entre modos |
+| Deus diferente | a mesma pessoa perde até 17 pontos só por trocar de deus |
+| Conta com 1 replay | a própria conta em 1º em 56% dos sorteios (92% com 3); 12 dos 16 pares mútuos falsos |
+| Desconto por deus da calibração semanal | top-1 das metades de 94% para 85%: a mediana por deus mistura o deus com o nível de quem o joga |
+| Só os primeiros 10 minutos | contas diferentes da mesma pessoa de 0,867 para 0,882 |
+| Ajustes de peso (eventos, valor de grupo ausente, cosseno, pesos aprendidos) | menos de 0,01 de AUC |
+
+O que mudou:
+
+1. **Desconto por deus desligado** na calibração semanal (`collector/src/calibrate.ts`).
+2. **Trecho dos 10 primeiros minutos** (`ReplayFingerprint.early`, versão 6 do parser, que reprocessa as partidas): a
+   nota final é 70% partida inteira + 30% primeiros minutos (`mixEarly`), quando os dois perfis têm o trecho.
+3. **Medidas que mudam com o modo** (eras, 1ª pesquisa, fila automática, Ctrl+N por minuto, construções com Shift) usam
+   as médias do modo em comum (`alignModes`). Sem modo em comum ficam as da conta inteira: tirá-las piorou a lista.
+4. **"Indícios fortes" exige 3 partidas em cada conta**, e o veredito mostra a folga para o 2º mais parecido.
+5. `smurf-calibrate.mts` passou a usar `fingerprintReplay`: antes ela não via as eras e media outra nota.
+
+| Teste (59 replays) | Antes | Depois |
+| --- | --- | --- |
+| Replay × replay: AUC | 0,907 | 0,912 |
+| Contas diferentes da mesma pessoa: AUC | 0,867 | 0,878 |
+| Metades: a outra metade em 1º | 94% | 94% |
+| Conta × conta: par de pessoas diferentes mais alto | 75% | 69% |
+| Pares de pessoas diferentes com 70% ou mais | 2 | 0 |
+| Pares reais (Cafeína, Zapata, Klaus, Phantom/Oyarzabal) | 65%, 73%, 71%, 83% | 68%, 71%, 71%, 83%, todos em 1º |

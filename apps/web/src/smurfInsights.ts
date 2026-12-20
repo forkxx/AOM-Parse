@@ -16,6 +16,12 @@ export const UNRELATED_MEAN = 0.42
 export const MIN_MINUTES = 3
 /** Replays por conta para a nota ficar estável. */
 export const GOOD_REPLAYS = 5
+/**
+ * Partidas mínimas em cada conta para "indícios fortes". Na auditoria de 20/12/2026, com 1 partida a própria conta
+ * ficou em 1º em só 56% dos sorteios (92% com 3), e 12 dos 16 pares mútuos de pessoas diferentes tinham uma conta com
+ * 1 replay.
+ */
+export const STRONG_MIN_REPLAYS = 3
 
 export const pct = (x: number | null | undefined) => (x == null ? '—' : `${Math.round(x * 100)}%`)
 
@@ -102,6 +108,14 @@ export interface VerdictInput {
   base: number
   /** Só as duas contas na tela: "o mais parecido" não diz nada. */
   behaviorOnly?: boolean
+  /** Partidas válidas de cada conta (abaixo de STRONG_MIN_REPLAYS em alguma, não passa de "indícios moderados"). */
+  replaysA?: number
+  replaysB?: number
+  /**
+   * Folga (0..1) entre este par e o 2º mais parecido, do lado em que ela é menor; null quando o par não é o mais
+   * parecido de nenhum dos dois. Pares reais tiveram folga de 8 a 13 pontos; os falsos, quase sempre menos de 4.
+   */
+  gap?: number | null
 }
 
 export interface Verdict {
@@ -115,8 +129,9 @@ export interface Verdict {
 
 export function verdictFor(v: VerdictInput): Verdict {
   const top = v.topA || v.topB
+  const fewReplays = Math.min(v.replaysA ?? Infinity, v.replaysB ?? Infinity) < STRONG_MIN_REPLAYS
   let level: Verdict['level']
-  if (v.score >= STRONG && (top || v.behaviorOnly)) level = 'strong'
+  if (v.score >= STRONG && (top || v.behaviorOnly) && !fewReplays) level = 'strong'
   else if (v.score >= MODERATE) level = 'moderate'
   else if (v.score >= INCONCLUSIVE) level = 'inconclusive'
   else level = 'none'
@@ -138,7 +153,11 @@ export function verdictFor(v: VerdictInput): Verdict {
     else if (v.topA) parts.push(`${v.nameB} é o mais parecido com ${v.nameA} entre ${v.base}`)
     else if (v.topB) parts.push(`${v.nameA} é o mais parecido com ${v.nameB} entre ${v.base}`)
     else if (v.score >= MODERATE) parts.push(`mas outros jogadores carregados se parecem ainda mais com eles`)
+    if (top && v.gap != null && v.score >= MODERATE)
+      parts.push(`a folga para o 2º mais parecido é de ${Math.round(v.gap * 100)} ponto${Math.round(v.gap * 100) === 1 ? '' : 's'}${v.gap < 0.04 ? ' (pequena: outro jogador está quase empatado)' : ''}`)
   }
+  if (v.score >= STRONG && fewReplays && (top || v.behaviorOnly))
+    parts.push(`fica em "moderados" porque uma das contas tem menos de ${STRONG_MIN_REPLAYS} partidas válidas, e com tão pouco a nota oscila demais`)
   if (level === 'none') parts.push(`a nota fica na faixa comum entre pessoas diferentes (média de ${pct(UNRELATED_MEAN)})`)
   let reason = parts.join(', e ').replace(', e mas', ', mas')
   reason = reason ? reason.charAt(0).toUpperCase() + reason.slice(1) + '.' : ''

@@ -7,7 +7,10 @@
  * - pessoas diferentes: duas contas que estiveram na mesma partida (uma metade de cada).
  *
  * Com isso:
- * 1. civFactors: a mediana de cada medida que depende do deus (CIV_ADJUSTED), por deus, contra a da base inteira;
+ * 1. civFactors: DESLIGADO desde a auditoria de 20/12/2026 (20 ciclos). A mediana por deus mistura o deus com quem
+ *    costuma jogá-lo (jogadores fortes preferem certos deuses), e o fator acabava descontando o nível do jogador: nos 59
+ *    replays do projeto o acerto da "outra metade da conta em 1º" caiu de 94% para 85%. A função fica para um cálculo
+ *    futuro dentro de cada jogador (o mesmo jogador com deuses diferentes);
  * 2. groupWeights: busca, grupo a grupo, o multiplicador do peso fixo (0,5x a 2x) que mais separa os dois tipos de par
  *    (AUC) nas contas de ajuste; só vale se também separar melhor nas contas de teste, que ficam de fora;
  * 3. logistic: curva nota → chance, nos pares de teste (metade de cada tipo).
@@ -22,6 +25,7 @@ import {
   currentGroupWeights,
   GROUP_IDS,
   groupSimilarities,
+  mixEarly,
   type Calibration,
   type ProfileFingerprint,
   type ReplayFingerprint,
@@ -116,9 +120,8 @@ export function fitLogistic(pos: number[], neg: number[]): { a: number; b: numbe
 const isTest = (id: number) => ((id * 2654435761) >>> 0) % 10 < 3
 
 export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays: 30, maxNegatives: 20000 }): CalibrationReport {
+  // Sem desconto por deus (veja o item 1 no topo do arquivo).
   applyCalibration({})
-  const factors = civFactors(rows.map((r) => r.data))
-  applyCalibration({ civFactors: factors })
 
   // Metades de cada conta.
   const byProfile = new Map<number, StoredRow[]>()
@@ -135,9 +138,10 @@ export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays:
     const h2 = recent.filter((_, i) => i % 2 === 1).map((r) => r.data)
     halves.set(id, [aggregateFingerprints(`${id}a`, h1), aggregateFingerprints(`${id}b`, h2)])
   }
-  type Pair = { sims: (number | null)[]; same: boolean; test: boolean }
+  type Pair = { sims: (number | null)[]; early: (number | null)[] | null; same: boolean; test: boolean }
+  const earlySims = (a: ProfileFingerprint, b: ProfileFingerprint) => (a.early && b.early ? groupSimilarities(a.early, b.early) : null)
   const pairs: Pair[] = []
-  for (const [id, [a, b]] of halves) pairs.push({ sims: groupSimilarities(a, b), same: true, test: isTest(id) })
+  for (const [id, [a, b]] of halves) pairs.push({ sims: groupSimilarities(a, b), early: earlySims(a, b), same: true, test: isTest(id) })
   // Pessoas diferentes: contas na mesma partida.
   const byMatch = new Map<number, number[]>()
   for (const r of rows) if (halves.has(r.profile_id)) (byMatch.get(r.match_id) ?? byMatch.set(r.match_id, []).get(r.match_id)!).push(r.profile_id)
@@ -151,15 +155,17 @@ export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays:
         seen.add(`${x}:${y}`)
         // Teste só se as duas contas são de teste; ajuste só se as duas são de ajuste.
         if (isTest(x) !== isTest(y)) continue
-        pairs.push({ sims: groupSimilarities(halves.get(x)![0], halves.get(y)![1]), same: false, test: isTest(x) })
+        pairs.push({ sims: groupSimilarities(halves.get(x)![0], halves.get(y)![1]), early: earlySims(halves.get(x)![0], halves.get(y)![1]), same: false, test: isTest(x) })
         negatives++
       }
   }
   const fixed = currentGroupWeights()
+  // A mesma nota do site: partida inteira misturada com os primeiros minutos (mixEarly), com os mesmos pesos nos dois.
+  const pairScore = (p: Pair, w: number[]) => mixEarly(combineGroups(p.sims, w), p.early ? combineGroups(p.early, w) : null)
   const scoreAuc = (w: number[], test: boolean) => {
     const pos: number[] = []
     const neg: number[] = []
-    for (const p of pairs) if (p.test === test) (p.same ? pos : neg).push(combineGroups(p.sims, w))
+    for (const p of pairs) if (p.test === test) (p.same ? pos : neg).push(pairScore(p, w))
     return auc(pos, neg)
   }
   // Busca grupo a grupo (3 voltas), sem mexer no grupo "deuses".
@@ -182,7 +188,7 @@ export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays:
   const weights = accepted ? w : fixed
   const testPos: number[] = []
   const testNeg: number[] = []
-  for (const p of pairs) if (p.test) (p.same ? testPos : testNeg).push(combineGroups(p.sims, weights))
+  for (const p of pairs) if (p.test) (p.same ? testPos : testNeg).push(pairScore(p, weights))
   const calibration: Calibration = {
     computedAt: new Date().toISOString().slice(0, 10),
     positives: pairs.filter((p) => p.same).length,
@@ -193,10 +199,9 @@ export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays:
       ? { groupWeights: Object.fromEntries(GROUP_IDS.map((id, i) => [id, Math.round(weights[i]! * 100) / 100]).filter(([id]) => id !== 'deuses')) }
       : {}),
     logistic: testPos.length >= 20 && testNeg.length >= 20 ? fitLogistic(testPos, testNeg) : undefined,
-    civFactors: factors,
   }
   applyCalibration(calibration)
-  return { calibration, accepted, positives: calibration.positives!, negatives, aucFixed, aucLearned, civs: Object.keys(factors).length }
+  return { calibration, accepted, positives: calibration.positives!, negatives, aucFixed, aucLearned, civs: 0 }
 }
 
 /** Conteúdo de packages/parser/src/calibration.ts com a calibração nova (mantém o tipo e as funções). */
