@@ -65,16 +65,17 @@ export function d1(token: string, accountId: string, databaseId: string): Db {
 
 /**
  * INSERT de várias linhas, em lotes que respeitam o limite de parâmetros do D1.
- * `head` é o começo do comando até VALUES, ex.: "INSERT OR REPLACE INTO t (a, b) VALUES".
+ * `head` é o começo do comando até VALUES, ex.: "INSERT OR REPLACE INTO t (a, b) VALUES"; `tail`, o que vem depois das
+ * linhas (ex.: ON CONFLICT ... DO UPDATE).
  */
-export async function insertMany(db: Db, head: string, rows: Param[][]): Promise<void> {
+export async function insertMany(db: Db, head: string, rows: Param[][], tail = ''): Promise<void> {
   if (!rows.length) return
   const width = rows[0]!.length
   const per = Math.max(1, Math.floor(MAX_PARAMS / width))
   const tuple = `(${new Array(width).fill('?').join(', ')})`
   for (let i = 0; i < rows.length; i += per) {
     const chunk = rows.slice(i, i + per)
-    await db.query(`${head} ${chunk.map(() => tuple).join(', ')}`, chunk.flat())
+    await db.query(`${head} ${chunk.map(() => tuple).join(', ')}${tail ? ` ${tail}` : ''}`, chunk.flat())
   }
 }
 

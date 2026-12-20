@@ -12,7 +12,11 @@ CREATE TABLE IF NOT EXISTS tracked (
   last_checked INTEGER,
   last_played INTEGER
 );
-CREATE INDEX IF NOT EXISTS tracked_check ON tracked (source, last_checked);
+-- Só a origem no índice: com last_checked junto, cada verificação de conta (~200 por hora) regravava também a entrada do
+-- índice, e no D1 cada índice tocado conta mais uma linha escrita. A lista de contas a verificar lê a tabela inteira de
+-- qualquer jeito (o filtro por last_played não usa índice).
+CREATE INDEX IF NOT EXISTS tracked_source ON tracked (source);
+DROP INDEX IF EXISTS tracked_check;
 
 -- Estado do coletor (ex.: checksum do último dump de ranking lido).
 CREATE TABLE IF NOT EXISTS meta (

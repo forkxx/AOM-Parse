@@ -112,6 +112,11 @@ export async function track(db: Db, ids: number[], source: Source, now: number, 
   }
 }
 
+const FINGERPRINT_UPSERT = `ON CONFLICT (match_id, slot) DO UPDATE SET profile_id = excluded.profile_id, name = excluded.name,
+  civ_id = excluded.civ_id, god = excluded.god, minutes = excluded.minutes, version = excluded.version, data = excluded.data`
+const PARSER_UPSERT = `ON CONFLICT (match_id) DO UPDATE SET version = excluded.version, checked_at = excluded.checked_at,
+  note = excluded.note, note_version = excluded.note_version`
+
 async function knownMatches(db: Db, ids: number[]): Promise<Set<number>> {
   const known = new Set<number>()
   for (let i = 0; i < ids.length; i += 90) {
@@ -130,8 +135,14 @@ async function saveMatch(
   extra: { replayFile?: string; error?: string; build?: number | null; summary?: string | null } = {},
 ): Promise<void> {
   await db.query(
-    `INSERT OR REPLACE INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, summary, collected_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    // UPSERT em vez de INSERT OR REPLACE: numa partida que já existe (reprocessamento, "sem replay" que achou o arquivo),
+    // o REPLACE apaga e insere de novo, e no D1 isso conta a linha e cada índice duas vezes; o UPDATE no lugar conta 1.
+    `INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, summary, collected_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (match_id) DO UPDATE SET start = excluded.start, map = excluded.map, duration = excluded.duration,
+       leaderboard = excluded.leaderboard, players = excluded.players, replay_file = excluded.replay_file,
+       status = excluded.status, error = excluded.error, build = excluded.build, summary = excluded.summary,
+       collected_at = excluded.collected_at`,
     [
       m.id,
       m.start,
@@ -170,14 +181,16 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     summary = null
   }
   // As impressões digitais primeiro: se algo falhar no meio, a partida não fica marcada como processada.
-  await insertMany(db, 'INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows)
+  // UPSERT: no reprocessamento só a linha muda (o índice de profile_id fica igual), 1 escrita em vez de 6. A linha mantém o
+  // rowid, então o cálculo diário acha as reprocessadas por match_parser.checked_at (load-rows.ts), não pelo rowid.
+  await insertMany(db, 'INSERT INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows, FINGERPRINT_UPSERT)
   // Num reprocessamento, jogadores que a versão antiga leu e a nova não lê mais saem.
   await db.query(
     `DELETE FROM fingerprints WHERE match_id = ?${rows.length ? ` AND slot NOT IN (${rows.map(() => '?').join(', ')})` : ''}`,
     [m.id, ...rows.map((r) => r[1]!)],
   )
   await saveMatch(db, m, 'parsed', now, { replayFile: file, build: replay.build?.number ?? null, summary })
-  await db.query('INSERT OR REPLACE INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, NULL, NULL)', [
+  await db.query(`INSERT INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, NULL, NULL) ${PARSER_UPSERT}`, [
     m.id,
     PARSER_VERSION,
     now,
@@ -191,7 +204,11 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
       await db.query('DELETE FROM matches WHERE match_id = ?', [Number(old.match_id)])
       await db.query('DELETE FROM upload_matches WHERE match_id = ?', [Number(old.match_id)])
     }
-    await db.query('INSERT OR REPLACE INTO match_guids (guid, match_id) VALUES (?, ?)', [guid, m.id])
+    // Reprocessamento: a linha já está certa e não é regravada (o REPLACE apagava e inseria de novo, 4 escritas).
+    await db.query(
+      'INSERT INTO match_guids (guid, match_id) VALUES (?, ?) ON CONFLICT (guid) DO UPDATE SET match_id = excluded.match_id WHERE match_guids.match_id != excluded.match_id',
+      [guid, m.id],
+    )
   }
   return rows.length
 }
@@ -447,7 +464,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   /** Partida que não deu para reprocessar: mantém a leitura antiga e só tenta de novo numa versão nova do parser. */
   async function keepOld(m: Match, note: string): Promise<void> {
     await db.query(
-      'INSERT OR REPLACE INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, ?, ?)',
+      `INSERT INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, ?, ?) ${PARSER_UPSERT}`,
       [m.id, reparse.get(m.id) ?? 1, now(), note, PARSER_VERSION],
     )
   }
@@ -521,6 +538,8 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
  */
 export const LATE_INDEXES = [
   "CREATE INDEX IF NOT EXISTS matches_no_replay_old ON matches (start) WHERE status = 'no_replay' AND error IS NULL",
+  'CREATE INDEX IF NOT EXISTS tracked_source ON tracked (source)',
+  'DROP INDEX IF EXISTS tracked_check',
 ]
 
 export const REPARSE_CURSOR_KEY = 'reparse_cursor'

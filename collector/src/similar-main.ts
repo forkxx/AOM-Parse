@@ -139,7 +139,7 @@ const diffLines = diffs.map(
   (d) => `${d.table}: ${chosen.includes(d) ? `${d.written} gravadas, ${d.deleted} apagadas${d.partial ? ' (parcial: o resto amanhã)' : ''}` : 'adiada'} (de ${d.rows})`,
 )
 const lines = [
-  `Impressões digitais: ${rows.length} (${loaded.fetched} lidas do banco${loaded.full ? ', leitura completa' : ', o resto do cache'}; ${readSecs}s)`,
+  `Impressões digitais: ${rows.length} (${loaded.fetched} lidas do banco${loaded.full ? ', leitura completa' : `, o resto do cache; ${loaded.refreshed} de partidas reprocessadas`}; ${readSecs}s)`,
   `Contas: ${result.profiles.length} (${result.compared} com partidas suficientes para comparar)`,
   `Pares guardados: ${result.similar.length}`,
   regionLine,
