@@ -129,3 +129,29 @@ zero, os falsos com 60% ou mais subiram), então o Shift ficou como estava. As e
 
 Com o par novo, o Combinado ficou com menos pares falsos acima de 60% que qualquer outro perfil (67) e nenhum acima de
 70%, com a mesma separação do Padrão.
+
+## Ciclos 13 e 14: as sugestões da análise entre contas (20/12/2026)
+
+Mesma bancada (83 replays, 5 pares reais). Regra: fica só o que melhora sem aumentar os pares falsos.
+
+| Sugestão | Resultado | Ficou? |
+| --- | --- | --- |
+| Ctrl+N nos 5 primeiros minutos com peso cheio | metades em 1º iguais (81%), falsos 60%+ de 93 para 96 | não |
+| Macro: Shift e treino em rajada com meio peso | falsos 70%+ de 2 para 4 | não |
+| Macro: 1ª pesquisa e Clássica com peso 2 | pares reais um pouco mais baixos, falsos 70%+ de 2 para 3 | não |
+| Combinado com peso 1 em Padrão, Teclado e Conta nova e 0,5 em Mãos e Macro | AUC 0,949 contra 0,947, mas falsos 60%+ de 67 para 70 | não |
+| **Teclas de grupo pesadas pela raridade** | falsos 60%+ de 80 para 57 no Padrão e de 67 para 42 no Combinado; pares reais iguais e em 1º | **sim** |
+
+A raridade vale para "Teclas usadas no Ctrl+N", "Ctrl+N nos primeiros 5 min" e "Grupo que recebe as ordens": cada tecla
+pesa −log da parte dela nos Ctrl+N das 92 contas (Ctrl+1 47%, Ctrl+2 23%, Ctrl+3 13%, do Ctrl+4 em diante 5% ou menos),
+então coincidir em Ctrl+7 conta muito mais que coincidir em Ctrl+1 (`rarityCosineSimilarity`). O ganho se repetiu com
+1/√parte (61 e 48 falsos). As escalas dos perfis foram recalculadas.
+
+| Perfil (83 replays) | Replay × replay | Contas da mesma pessoa | Metades em 1º | Falsos 60%+ / 70%+ | Pares reais |
+| --- | --- | --- | --- | --- | --- |
+| Padrão | 0,950 | 0,946 | 86% | 57 / 0 | todos em 1º |
+| Teclado | 0,957 | 0,952 | 90% | 56 / 1 | todos em 1º |
+| Mãos | 0,933 | 0,937 | 81% | 57 / 1 | todos em 1º |
+| Macro | 0,938 | 0,934 | 88% | 58 / 2 | todos em 1º |
+| Conta nova | 0,952 | 0,954 | 90% | 58 / 1 | todos em 1º |
+| Combinado | 0,951 | 0,947 | 88% | 42 / 0 | todos em 1º |
