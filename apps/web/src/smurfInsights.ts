@@ -265,6 +265,9 @@ export interface HabitRow {
   rankB: number | null
   /** Diferença grande em relação ao espalhamento entre os jogadores. */
   far: boolean
+  /** Mediana entre os jogadores carregados (na mesma escala de a e b), e quantos têm o valor. */
+  median: number | null
+  base: number
 }
 
 const HABITS: { label: string; help: string; get: (f: Features) => number | null; unit: '%' | '' }[] = [
@@ -297,6 +300,8 @@ export function habitRows(a: ProfileFingerprint, b: ProfileFingerprint, profiles
       rankA: rank(va),
       rankB: rank(vb),
       far: va != null && vb != null && spread > 0 && Math.abs(va - vb) > spread * 0.75,
+      median: sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2]! : (sorted[sorted.length / 2 - 1]! + sorted[sorted.length / 2]!) / 2) * scale : null,
+      base: sorted.length,
     }
   })
 }

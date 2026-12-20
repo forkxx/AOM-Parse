@@ -72,6 +72,26 @@ import {
   type IgnoreReason,
 } from '../smurfInsights'
 import { reportUrl } from '../reports'
+import {
+  ApmCurve,
+  ApmPhases,
+  Bigrams,
+  EraTimeline,
+  Fold,
+  Intervals,
+  MicroDetails,
+  NO_FILTER,
+  OpeningRoutine,
+  PairFilters,
+  PairKpis,
+  RareHabits,
+  Who,
+  filterActive,
+  filterProfile,
+  filterTest,
+  scoreRange,
+  type PairFilter,
+} from '../SmurfPairStats'
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
@@ -182,7 +202,15 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
 
   /** Sem replays repetidos nem partidas curtas demais (que ficam listadas em "Partidas usadas"). */
   const cleaned = useMemo(() => cleanEntries(entries), [entries])
-  const profiles = useMemo(() => groupByProfile(cleaned.used), [cleaned])
+  const allProfiles = useMemo(() => groupByProfile(cleaned.used), [cleaned])
+  /** Contas com pouco dado (saíram cedo, quase sem ações) ou com um valor fora do comum. */
+  const flags = useMemo(() => dataFlags(allProfiles), [allProfiles])
+  const [hideWeak, setHideWeak] = useState(false)
+  const weakCount = allProfiles.filter((p) => flags.get(p.key)?.weak && !suspects.includes(p.key)).length
+  const profiles = useMemo(
+    () => (hideWeak ? allProfiles.filter((p) => !flags.get(p.key)?.weak || suspects.includes(p.key)) : allProfiles),
+    [allProfiles, flags, hideWeak, suspects],
+  )
   const byKey = useMemo(() => new Map(profiles.map((p) => [p.key, p])), [profiles])
   const targets = (suspects.length ? suspects : profiles.filter((p) => p.replays.length >= 1).map((p) => p.key))
     .map((k) => byKey.get(k))
@@ -441,7 +469,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     const next: Entry[] = []
     let uploaded = 0
     let alreadyIn = 0
+    let read = 0
     for (const file of Array.from(files)) {
+      setProgress({ text: 'Lendo replays', done: read++, total: files.length })
       try {
         const replay = await readReplayLite(new Uint8Array(await file.arrayBuffer()))
         const source = `file:${replay.seed ?? ''}:${replay.envelope.ticks}:${replay.map}`
@@ -456,6 +486,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         say({ kind: 'error', text: `${file.name}: ${describe(err)}` })
       }
     }
+    setProgress(null)
     addEntries(next)
     say({
       kind: 'info',
@@ -507,6 +538,31 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     return m
   }, [histories])
   const startOf = (r: ReplayFingerprint & { source?: string }) => (r.source ? (starts.get(r.source) ?? null) : null)
+  /** Quantos jogadores tinha cada partida (2 = 1v1), pelos jogadores lidos do mesmo replay. */
+  const playersBySource = useMemo(() => {
+    const m = new Map<string, Set<string>>()
+    for (const e of entries) {
+      const set = m.get(e.source) ?? new Set<string>()
+      set.add(entryKey(e))
+      m.set(e.source, set)
+    }
+    return new Map([...m].map(([k, v]) => [k, v.size]))
+  }, [entries])
+  const playersOf = (r: ReplayFingerprint & { source?: string }) => (r.source ? (playersBySource.get(r.source) ?? null) : null)
+  /** Anterior e próximo par na ordem da nota. */
+  const pairIndex = shownPair ? pairScores.findIndex((x) => (x.a.key === shownPair[0] && x.b.key === shownPair[1]) || (x.a.key === shownPair[1] && x.b.key === shownPair[0])) : -1
+  const pairLabel = (i: number) => (pairScores[i] ? `${pairScores[i].a.name} × ${pairScores[i].b.name}, ${pct(pairScores[i].score)}` : undefined)
+  const pairNav =
+    pairIndex >= 0 && pairScores.length > 1
+      ? {
+          index: pairIndex,
+          total: pairScores.length,
+          prev: pairIndex > 0 ? () => pick(pairScores[pairIndex - 1]!.a.key, pairScores[pairIndex - 1]!.b.key) : undefined,
+          next: pairIndex < pairScores.length - 1 ? () => pick(pairScores[pairIndex + 1]!.a.key, pairScores[pairIndex + 1]!.b.key) : undefined,
+          prevLabel: pairLabel(pairIndex - 1),
+          nextLabel: pairLabel(pairIndex + 1),
+        }
+      : undefined
   const reportId = linkState.status === 'saved' ? linkState.id : null
   const reportDate = fmtDate.format(savedAt ? new Date(savedAt * 1000) : new Date())
   const reportDay = fmtDay.format(savedAt ? new Date(savedAt * 1000) : new Date())
@@ -594,17 +650,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           : 'Bônus: envie replays (.mythrec / .mythrec.gz). Cada jogador vira um perfil, e as impressões digitais (não o arquivo) entram no banco para ajudar as próximas análises.'}
       </label>
 
-      {progress && (
-        <div className="smurf-progress">
-          <p className="muted">
-            {progress.text}
-            {progress.total > 0 ? `: ${progress.done} de ${progress.total}…` : ''}
-          </p>
-          <div className={`progress${progress.total ? '' : ' indeterminate'}`}>
-            <i style={progress.total ? { width: `${(progress.done / progress.total) * 100}%` } : undefined} />
-          </div>
-        </div>
-      )}
+      {busy && <AnalysisSteps progress={progress} fromProfiles={!!progress && /^Perfil/.test(progress.text)} />}
       {perProfile === ALL && !busy && !entries.length && (
         <p className="muted small">
           "Todos" lê todas as partidas da conta que tiverem replay (banco, aomstats e World's Edge). Pode levar vários minutos e
@@ -652,6 +698,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
 
   const resultsBlock = (
     <>
+      {busy && profiles.length === 0 && <ResultsSkeleton />}
       {profiles.length > 0 && !missing.length && !saved && <SavedReportLink state={linkState} />}
 
       {profiles.length > 0 && (
@@ -723,6 +770,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
 
           {pairA && pairB && (
             <PairDetail
+              key={`${pairA.key}|${pairB.key}`}
+              playersOf={playersOf}
+              nav={pairNav}
               a={pairA}
               b={pairB}
               profiles={profiles}
@@ -751,7 +801,26 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           </div>
 
           <h2>Contas analisadas</h2>
-          <ProfilesTable profiles={profiles} suspects={suspects} civName={civName} histories={histories} />
+          <ProfilesTable
+            profiles={hideWeak ? allProfiles : profiles}
+            suspects={suspects}
+            civName={civName}
+            histories={histories}
+            flags={flags}
+            hidden={hideWeak}
+          />
+          {weakCount > 0 && (
+            <p className="row weak-toggle">
+              <button type="button" className="button secondary small" onClick={() => setHideWeak((v) => !v)}>
+                {hideWeak ? `Voltar as contas com pouco dado para a base (${weakCount})` : `Tirar da base as contas com pouco dado (${weakCount})`}
+              </button>
+              <span className="muted small">
+                {hideWeak
+                  ? 'Essas contas não entram nas notas, nos rankings nem na matriz.'
+                  : 'Contas que saíram cedo ou quase não deram ordens puxam as médias e os percentis da base.'}
+              </span>
+            </p>
+          )}
         </>
       )}
 
@@ -850,11 +919,16 @@ function ProfilesTable({
   suspects,
   civName,
   histories,
+  flags,
+  hidden = false,
 }: {
   profiles: ProfileFingerprint[]
   suspects: string[]
   civName: (id: number) => string
   histories: Record<string, HistoryMatch[]>
+  flags?: Map<string, DataFlag>
+  /** As contas com pouco dado estão fora da base (a linha fica riscada). */
+  hidden?: boolean
 }) {
   const [showAll, setShowAll] = useState(false)
   const hasHistory = Object.keys(histories).length > 0
@@ -885,21 +959,35 @@ function ProfilesTable({
             </tr>
           </thead>
           <tbody>
-            {shown.map((p) => (
-              <tr key={p.key}>
+            {shown.map((p) => {
+              const f = flags?.get(p.key)
+              return (
+              <tr key={p.key} className={f?.weak ? `weak-row${hidden && !suspects.includes(p.key) ? ' out' : ''}` : undefined}>
                 <td>
                   {suspects.includes(p.key) && <span className="badge">suspeita</span>}{' '}
                   {p.profileId ? <a href={`https://aomstats.io/profile/${p.profileId}`}>{p.name}</a> : p.name}
+                  {f?.weak && (
+                    <span className="data-flag" title={f.weak}>
+                      pouco dado
+                    </span>
+                  )}
                 </td>
                 <td>{p.replays.length}</td>
                 <td>
                   <GodList civs={p.civs} civName={civName} />
                 </td>
-                <td>{Math.round(p.features.eapm)}</td>
-                <td>{p.features.cgAssignPerMin.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}</td>
+                <td className={f?.odd === 'eapm' ? 'odd-cell' : undefined}>
+                  {Math.round(p.features.eapm)}
+                  {f?.odd === 'eapm' && <span className="data-flag odd" title={f.oddText}>fora do comum</span>}
+                </td>
+                <td className={f?.odd === 'cg' ? 'odd-cell' : undefined}>
+                  {p.features.cgAssignPerMin.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}
+                  {f?.odd === 'cg' && <span className="data-flag odd" title={f.oddText}>fora do comum</span>}
+                </td>
                 {hasHistory && <td>{shortLosses(histories[p.key])}</td>}
               </tr>
-            ))}
+              )
+            })}
           </tbody>
         </table>
       </div>
@@ -910,6 +998,98 @@ function ProfilesTable({
       )}
     </>
   )
+}
+
+/** Etapas da análise, com a atual girando e as feitas com ✓. */
+function AnalysisSteps({ progress, fromProfiles }: { progress: { text: string; done: number; total: number } | null; fromProfiles: boolean }) {
+  const reading = !!progress && /lendo replays/i.test(progress.text)
+  const steps = [
+    ...(fromProfiles ? [{ label: 'Buscar partidas e replays', state: reading ? 'done' : 'now', note: !reading ? progress?.text.replace(/^Perfil \d+: /, '') : null }] : []),
+    {
+      label: 'Ler replays',
+      state: reading ? 'now' : fromProfiles ? 'todo' : progress ? 'now' : 'todo',
+      note: reading && progress && progress.total ? `${progress.done} de ${progress.total}` : null,
+    },
+    { label: 'Montar perfis e comparar as contas', state: 'todo', note: null },
+    { label: 'Salvar o relatório com link', state: 'todo', note: null },
+  ]
+  return (
+    <div className="smurf-progress analysis-steps" role="status" aria-live="polite">
+      <ol>
+        {steps.map((st) => (
+          <li key={st.label} className={`step-${st.state}`}>
+            <i aria-hidden="true">{st.state === 'done' ? '✓' : ''}</i>
+            <span>{st.label}</span>
+            {st.note && <small className="muted">{st.note}</small>}
+          </li>
+        ))}
+      </ol>
+      {progress && (
+        <div className={`progress${progress.total ? '' : ' indeterminate'}`}>
+          <i style={progress.total ? { width: `${(progress.done / progress.total) * 100}%` } : undefined} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Espaço do relatório reservado enquanto a análise roda, para a página não pular quando o resultado chega. */
+function ResultsSkeleton() {
+  return (
+    <div className="results-skeleton" aria-hidden="true">
+      <div className="sk-row">
+        <i />
+        <i />
+        <i />
+      </div>
+      <div className="sk-card">
+        <b style={{ width: '40%' }} />
+        <b style={{ width: '90%' }} />
+        <b style={{ width: '75%' }} />
+        <b style={{ width: '82%' }} />
+      </div>
+    </div>
+  )
+}
+
+export interface DataFlag {
+  /** Por que a conta tem pouco dado, ou undefined. */
+  weak?: string
+  /** Coluna com valor fora do comum. */
+  odd?: 'eapm' | 'cg'
+  oddText?: string
+}
+
+/**
+ * Marca contas com pouco dado (menos de 5 minutos somados ou menos de 20 ações por minuto: saíram cedo ou ficaram
+ * paradas) e valores fora do comum (mais que o 3º quartil + 3 vezes o intervalo entre quartis, e 3 vezes a mediana).
+ */
+export function dataFlags(profiles: ProfileFingerprint[]): Map<string, DataFlag> {
+  const out = new Map<string, DataFlag>()
+  const outlier = (get: (p: ProfileFingerprint) => number) => {
+    const v = profiles.map(get).sort((x, y) => x - y)
+    if (v.length < 6) return () => false
+    const q = (t: number) => v[Math.floor((v.length - 1) * t)]!
+    const lim = Math.max(q(0.75) + 3 * (q(0.75) - q(0.25)), 3 * q(0.5))
+    return (p: ProfileFingerprint) => get(p) > lim && get(p) > 0
+  }
+  const oddCg = outlier((p) => p.features.cgAssignPerMin)
+  const oddEapm = outlier((p) => p.features.eapm)
+  const cgMedian = [...profiles.map((p) => p.features.cgAssignPerMin)].sort((x, y) => x - y)[Math.floor(profiles.length / 2)] ?? 0
+  for (const p of profiles) {
+    const minutes = p.replays.reduce((t, r) => t + r.minutes, 0)
+    const f: DataFlag = {}
+    if (minutes < 5) f.weak = `Só ${Math.max(1, Math.round(minutes))} min de jogo somados: pouco para medir hábitos.`
+    else if (p.features.eapm < 20) f.weak = `Só ${Math.round(p.features.eapm)} ações por minuto: a conta quase não deu ordens (saiu cedo ou ficou parada).`
+    if (oddCg(p))
+      Object.assign(f, {
+        odd: 'cg',
+        oddText: `${p.features.cgAssignPerMin.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} grupos por minuto, contra uma mediana de ${cgMedian.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}. Pode ser um hábito real (refazer grupos sem parar) ou leitura errada do replay.`,
+      })
+    else if (oddEapm(p)) Object.assign(f, { odd: 'eapm', oddText: 'Ações por minuto muito acima dos outros jogadores carregados.' })
+    if (f.weak || f.odd) out.set(p.key, f)
+  }
+  return out
 }
 
 /** No máximo 10 contas e 10 deuses por conta na tabela; o resto abre num botão. */
@@ -1038,6 +1218,7 @@ function Matrix({
   profiles: ProfileFingerprint[]
 }) {
   const [all, setAll] = useState(false)
+  const [hover, setHover] = useState<[string, string] | null>(null)
   const scores = useMemo(() => {
     const m = new Map<string, number>()
     for (const x of targets) for (const y of targets) if (x.key < y.key) m.set(`${x.key}|${y.key}`, compareProfiles(x, y, civName).score)
@@ -1060,7 +1241,10 @@ function Matrix({
         <span>
           <i className="sw strong" /> {pct(STRONG)} ou mais
         </span>
-        <span>★ um é o mais parecido do outro</span>
+        <span>★ um é o mais parecido do outro (a partir de {pct(MODERATE)})</span>
+        <span>
+          <i className="sw hatch" /> conta com menos de 3 partidas
+        </span>
         <span className="muted">ordenada por grupos parecidos</span>
       </div>
       <div className="matrix-wrap">
@@ -1069,7 +1253,7 @@ function Matrix({
             <tr>
               <th />
               {shown.map((t) => (
-                <th key={t.key} className="mx-name" title={t.name}>
+                <th key={t.key} className={`mx-name${hover?.[1] === t.key ? ' hot' : ''}`} title={t.name}>
                   {profileLabel(t)}
                 </th>
               ))}
@@ -1078,20 +1262,27 @@ function Matrix({
           <tbody>
             {shown.map((a) => (
               <tr key={a.key}>
-                <th className="mx-name" title={a.name}>
+                <th className={`mx-name${hover?.[0] === a.key ? ' hot' : ''}`} title={a.name}>
                   {profileLabel(a)}
                 </th>
                 {shown.map((b) => {
                   if (a.key === b.key) return <td key={b.key} className="diag">·</td>
                   const s = score(a.key, b.key)
-                  const mutual = top.get(a.key) === b.key && top.get(b.key) === a.key
+                  // A estrela só vale como indício a partir dos indícios moderados: abaixo disso é nota de pessoas diferentes.
+                  const mutual = s >= MODERATE && top.get(a.key) === b.key && top.get(b.key) === a.key
+                  const few = a.replays.length < 3 || b.replays.length < 3
+                  const cross = hover && (hover[0] === a.key || hover[1] === b.key)
                   const isSel = selected && ((selected[0] === a.key && selected[1] === b.key) || (selected[0] === b.key && selected[1] === a.key))
                   return (
-                    <td key={b.key}>
+                    <td key={b.key} className={cross ? 'cross' : undefined}>
                       <button
-                        className={`cell ${scoreClass(s)}${isSel ? ' selected' : ''}`}
+                        className={`cell ${scoreClass(s)}${isSel ? ' selected' : ''}${few ? ' few' : ''}`}
                         onClick={() => onPick(a.key, b.key)}
-                        title={`${a.name} × ${b.name}: ${pct(s)}${mutual ? ' · um é o mais parecido do outro' : ''}`}
+                        onMouseEnter={() => setHover([a.key, b.key])}
+                        onMouseLeave={() => setHover(null)}
+                        onFocus={() => setHover([a.key, b.key])}
+                        onBlur={() => setHover(null)}
+                        title={`${a.name} (${plural(a.replays.length, 'partida')}) × ${b.name} (${plural(b.replays.length, 'partida')}): ${pct(s)}${mutual ? ' · um é o mais parecido do outro' : ''}${few ? ' · pouca partida, nota menos firme' : ''}`}
                       >
                         {pct(s)}
                         {mutual && ' ★'}
@@ -1189,22 +1380,80 @@ function historyResult(a: ProfileFingerprint, b: ProfileFingerprint, histories: 
   return { r, na: ha.length, nb: hb.length }
 }
 
-export function PairDetail({
-  a,
-  b,
-  profiles,
-  civName,
-  histories,
-  countries,
-  regions,
-  behaviorOnly = false,
-  ignored = [],
-  startOf,
-  reportId = null,
-  date,
-  day,
-  onFetchHistory,
-}: {
+export function PairDetail(props: PairDetailProps) {
+  const { a: a0, b: b0, profiles: p0, civName, startOf, playersOf, nav } = props
+  const [filter, setFilter] = useState<PairFilter>(NO_FILTER)
+  const filtered = useMemo(() => {
+    if (!filterActive(filter)) return { a: a0, b: b0, profiles: p0 }
+    const test = filterTest(filter, civName, startOf, playersOf)
+    const a = filterProfile(a0, test)
+    const b = filterProfile(b0, test)
+    const profiles = a && b ? p0.map((p) => (p.key === a.key ? a : p.key === b.key ? b : p)) : p0
+    return { a, b, profiles }
+  }, [a0, b0, p0, filter]) // eslint-disable-line react-hooks/exhaustive-deps
+  const all = [...a0.replays, ...b0.replays]
+  const hasDates = !!startOf && all.some((r) => startOf(r) != null)
+  const hasModes = !!playersOf && new Set(all.map((r) => playersOf(r))).size > 1
+  // Setas do teclado passam para o par anterior ou o próximo (fora de campos de texto).
+  useEffect(() => {
+    if (!nav) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+      const t = e.target as HTMLElement | null
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return
+      if (e.key === 'ArrowLeft' && nav.prev) nav.prev()
+      else if (e.key === 'ArrowRight' && nav.next) nav.next()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [nav])
+  return (
+    <section className="card pair" id="par">
+      <div className="pair-head">
+        {nav && (
+          <button type="button" className="button secondary small pair-step" disabled={!nav.prev} onClick={nav.prev} title={nav.prevLabel ? `Anterior: ${nav.prevLabel}` : undefined}>
+            ‹ anterior
+          </button>
+        )}
+        <div className="pair-title">
+          <h2>
+            <Who side={0}>{a0.name}</Who> × <Who side={1}>{b0.name}</Who>
+          </h2>
+          {nav && (
+            <small className="muted">
+              par {nav.index + 1} de {nav.total}, ordenado pela nota{nav.nextLabel ? ` · próximo: ${nav.nextLabel}` : ''}
+            </small>
+          )}
+        </div>
+        {nav && (
+          <button type="button" className="button secondary small pair-step" disabled={!nav.next} onClick={nav.next} title={nav.nextLabel ? `Próximo: ${nav.nextLabel}` : undefined}>
+            próximo ›
+          </button>
+        )}
+      </div>
+      <PairFilters
+        a={a0}
+        b={b0}
+        filter={filter}
+        onChange={setFilter}
+        civName={civName}
+        hasDates={hasDates}
+        hasModes={hasModes}
+        shown={[filtered.a?.replays.length ?? 0, filtered.b?.replays.length ?? 0]}
+        total={[a0.replays.length, b0.replays.length]}
+      />
+      {filtered.a && filtered.b ? (
+        <PairBody {...props} a={filtered.a} b={filtered.b} profiles={filtered.profiles} />
+      ) : (
+        <p className="error">
+          {[!filtered.a && a0.name, !filtered.b && b0.name].filter(Boolean).join(' e ')} não tem partidas com esse filtro. Escolha outro ou limpe os filtros.
+        </p>
+      )}
+    </section>
+  )
+}
+
+interface PairDetailProps {
   a: ProfileFingerprint
   b: ProfileFingerprint
   profiles: ProfileFingerprint[]
@@ -1225,7 +1474,29 @@ export function PairDetail({
   day?: string
   /** Busca o histórico das duas contas pelo número do perfil. */
   onFetchHistory?: (ids: number[]) => void
-}) {
+  /** Jogadores na partida de um replay (2 = 1v1), para o filtro de modo. */
+  playersOf?: (r: ReplayFingerprint) => number | null
+  /** Posição do par na lista ordenada pela nota, com anterior e próximo. */
+  nav?: { index: number; total: number; prev?: () => void; next?: () => void; prevLabel?: string; nextLabel?: string }
+}
+
+function PairBody({
+  a,
+  b,
+  profiles,
+  civName,
+  histories,
+  countries,
+  regions,
+  behaviorOnly = false,
+  ignored = [],
+  startOf,
+  reportId = null,
+  date,
+  day,
+  onFetchHistory,
+  nav,
+}: PairDetailProps) {
   const opts: CompareOptions = { behaviorOnly }
   const ins = pairInsights(a, b, profiles, civName, opts, ignored)
   const { c, verdict, confidence } = ins
@@ -1252,38 +1523,85 @@ export function PairDetail({
   const today = day ?? fmtDay.format(now)
   const link = reportId ? reportUrl(reportId) : null
   const summary = summaryText({ a: a.name, b: b.name, score: c.score, verdict, confidence, evidence, link, date: today })
+  const range = useMemo(() => scoreRange(a, b, civName, opts, c.score), [a, b, c.score]) // eslint-disable-line react-hooks/exhaustive-deps
   const sections = [
     { id: 'veredito', label: 'Veredito' },
     { id: 'a-favor-e-contra', label: 'A favor e contra' },
-    { id: 'nota', label: 'De onde veio a nota' },
+    { id: 'nota', label: 'Nota' },
     { id: 'habitos', label: 'Hábitos' },
     { id: 'teclas', label: 'Teclas' },
     { id: 'ritmo', label: 'Ritmo' },
+    { id: 'abertura', label: 'Abertura e eras' },
     ...(behaviorOnly ? [] : [{ id: 'conexao', label: 'Conexão' }]),
-    { id: 'partidas', label: 'Partidas usadas' },
+    { id: 'partidas', label: 'Partidas' },
     { id: 'metodo', label: 'Método' },
   ]
   const ids = [a.profileId, b.profileId].filter((x): x is number => x != null)
+  const setupSame = setup.filter((r) => r.match === true).length
+  const setupKnown = setup.filter((r) => r.match !== null).length
   return (
-    <section className="card pair" id="par">
-      <h2>
-        {a.name} × {b.name}
-      </h2>
-      <SectionNav sections={sections} />
-      <PairVerdict score={c.score} verdict={verdict} selfRef={ins.selfRef} />
-      <ConfidenceCard confidence={confidence} />
-      <EvidenceColumns evidence={evidence} />
+    <>
+      <SectionNav
+        sections={sections}
+        verdict={{ score: c.score, cls: verdict.cls, short: verdict.short, confidence: confidence.level, nameA: a.name, nameB: b.name, replays: [a.replays.length, b.replays.length] }}
+      />
+      <PairVerdict score={c.score} verdict={verdict} selfRef={ins.selfRef} range={range} />
+      <PairKpis
+        score={c.score}
+        cls={verdict.cls}
+        selfRef={ins.selfRef}
+        rank={nav ? { index: nav.index, total: nav.total } : null}
+        mutual={ins.topA && ins.topB}
+        range={range}
+        behaviorOnly={behaviorOnly}
+      />
+      <ConfidenceCard
+        confidence={confidence}
+        bars={{
+          a: { name: a.name, replays: a.replays.length },
+          b: { name: b.name, replays: b.replays.length },
+          commonGods: common.length,
+          base: behaviorOnly ? null : profiles.length,
+          selection: c.groups.find((g) => g.id === 'selecao')?.similarity != null,
+        }}
+      />
+      <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
       <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
       <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
+      {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
       <div id="teclas">
         <PairKeys a={a} b={b} civName={civName} />
       </div>
       <EapmStrip a={a} b={b} ignored={ignored} />
+      <ApmPhases a={a} b={b} />
+      <ApmCurve a={a} b={b} />
+      <Intervals a={a} b={b} />
       {common.length > 0 && <GodEapmChart a={a} b={b} civName={civName} />}
-      {!behaviorOnly && <SetupEvidence a={a} b={b} rows={setup} />}
-      {!behaviorOnly && <HistoryEvidence a={a} b={b} hist={hist} onFetch={onFetchHistory && ids.length === 2 ? () => onFetchHistory(ids) : undefined} />}
+      <OpeningRoutine a={a} b={b} />
+      <EraTimeline a={a} b={b} civName={civName} />
+      <Bigrams a={a} b={b} />
+      <MicroDetails a={a} b={b} />
+      {!behaviorOnly && (
+        <Fold id="conexao" title="Conexão e configuração" summary={setupKnown ? `${setupSame} de ${setupKnown} itens iguais · não entra na nota` : 'não entra na nota'}>
+          <SetupEvidence a={a} b={b} rows={setup} />
+        </Fold>
+      )}
+      {!behaviorOnly && (
+        <Fold
+          id="historico"
+          title="Histórico de partidas"
+          summary={
+            hist
+              ? `${hist.r.overlapping.length ? `${plural(hist.r.overlapping.length, 'partida')} ao mesmo tempo` : 'nenhuma partida ao mesmo tempo'} · não entra na nota`
+              : 'falta o histórico das duas contas: abra para buscar'
+          }
+        >
+          <HistoryEvidence a={a} b={b} hist={hist} onFetch={onFetchHistory && ids.length === 2 ? () => onFetchHistory(ids) : undefined} />
+        </Fold>
+      )}
       <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
       <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} />
+      <div id="compartilhar">
       <PairShare
         a={a}
         b={b}
@@ -1300,7 +1618,8 @@ export function PairDetail({
         day={today}
         noCommonGods={!common.length}
       />
-    </section>
+      </div>
+    </>
   )
 }
 
@@ -1416,8 +1735,7 @@ function SummaryShare({
 /** Conexão e configuração gravadas no replay (e país, se o aomstats mandar). Fora da nota. */
 function SetupEvidence({ a, b, rows }: { a: ProfileFingerprint; b: ProfileFingerprint; rows: ReturnType<typeof setupRows> }) {
   return (
-    <div className="pair-viz history" id="conexao">
-      <h3>Conexão e configuração</h3>
+    <div className="history setup-evidence">
       <p className="muted">
         Do cabeçalho do replay; não entra na nota. Não existe ping, IP nem hardware no replay. O servidor é escolhido para todos da partida, então só pesa em muitas partidas.
         A região estimada cruza o servidor de cada partida com o país dos outros jogadores (veja{' '}
@@ -1428,8 +1746,12 @@ function SetupEvidence({ a, b, rows }: { a: ProfileFingerprint; b: ProfileFinger
           <thead>
             <tr>
               <th />
-              <th style={{ color: '#e0b04a' }}>{a.name}</th>
-              <th style={{ color: '#2a9aa5' }}>{b.name}</th>
+              <th>
+                <Who side={0}>{a.name}</Who>
+              </th>
+              <th>
+                <Who side={1}>{b.name}</Who>
+              </th>
               <th />
             </tr>
           </thead>
@@ -1467,7 +1789,6 @@ function HistoryEvidence({
   if (!hist) {
     return (
       <div className="history">
-        <h3>Histórico de partidas</h3>
         <p className="row">
           <span className="nodata">Precisa do histórico das duas contas</span>
           {onFetch && (
@@ -1486,7 +1807,6 @@ function HistoryEvidence({
   const { r, na, nb } = hist
   return (
     <div className="history">
-      <h3>Histórico de partidas (aomstats)</h3>
       <p className="muted">Estes indícios não entram na nota acima; servem para confirmar ou descartar.</p>
       <ul>
         <li>

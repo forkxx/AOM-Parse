@@ -101,22 +101,82 @@ export function KeysCard({
   children?: ReactNode
 }) {
   const [perReplay, setPerReplay] = useState(false)
+  const [byRole, setByRole] = useState(false)
   if (!profiles.some((p) => p.features.cgAssignKeys)) return null
+  const hasRoles = profiles.some((p) => p.features.cgRoleKeys)
+  const mainKey = (k: number[] | null) => (k ? (k.indexOf(Math.max(...k)) + 1) % 10 : null)
+  const mains = profiles.map((p) => mainKey(p.features.cgAssignKeys))
+  const roleMax = Math.max(0.01, ...profiles.flatMap((p) => p.features.cgRoleKeys ?? []))
   const one = profiles.length === 1
   const max = Math.max(0.01, ...profiles.flatMap((p) => p.features.cgAssignKeys ?? []))
   const replayMax = Math.max(0.01, ...profiles.flatMap((p) => p.replays.flatMap((r) => r.features.cgAssignKeys ?? [])))
   const label = replayLabel ?? ((r, i) => `${i + 1}. ${prettyMap(r.map)} · ${Math.round(r.minutes)} min`)
   return (
     <div className="pair-viz">
-      <h3>Teclas de grupo de controle</h3>
+      {profiles.length === 2 && mains[0] != null && mains[1] != null ? (
+        <div className="block-title">
+          <h3>
+            <i className={`bt-dot ${mains[0] === mains[1] ? 'ok' : 'no'}`} />
+            {mains[0] === mains[1] ? `Os dois usam mais a tecla ${mains[0]}` : `Tecla principal diferente: ${mains[0]} × ${mains[1]}`}
+          </h3>
+          <p className="bt-sub">Teclas de grupo de controle · entra na nota (Grupos de controle, peso 3)</p>
+        </div>
+      ) : (
+        <h3>Teclas de grupo de controle</h3>
+      )}
       <p className="muted">
-        {perReplay
+        {byRole
+          ? 'Ctrl+N separado pelo que vai no grupo: várias unidades (exército, aldeões) ou uma entidade só (construção, herói).'
+          : perReplay
           ? `Parte dos Ctrl+N feita em cada tecla, em cada replay analisado${one ? '' : ' de cada conta'}.`
           : `Parte dos Ctrl+N feita em cada tecla, somando os replays${one ? ` analisados (${profiles[0]!.replays.length})` : ' de cada conta'}.`}{' '}
-        <button className="linklike" onClick={() => setPerReplay((v) => !v)}>
-          {perReplay ? 'Ver a soma' : `Ver em cada replay (${profiles.map((p) => p.replays.length).join(' + ')})`}
-        </button>
+        {!byRole && (
+          <button className="linklike" onClick={() => setPerReplay((v) => !v)}>
+            {perReplay ? 'Ver a soma' : `Ver em cada replay (${profiles.map((p) => p.replays.length).join(' + ')})`}
+          </button>
+        )}
       </p>
+      {hasRoles && (
+        <div className="view-toggle keys-toggle" role="group" aria-label="Como mostrar as teclas">
+          <button type="button" className={!byRole ? 'on' : ''} aria-pressed={!byRole} onClick={() => setByRole(false)}>
+            Todas as teclas
+          </button>
+          <button
+            type="button"
+            className={byRole ? 'on' : ''}
+            aria-pressed={byRole}
+            onClick={() => {
+              setByRole(true)
+              setPerReplay(false)
+            }}
+          >
+            Separar exército e construção
+          </button>
+        </div>
+      )}
+      {byRole && (
+        <div className={one ? 'keyboards one' : 'keyboards'}>
+          {profiles.map((p) => {
+            const r = p.features.cgRoleKeys
+            return (
+              <div key={p.key} className="keyboard">
+                {!one && <h4>{p.name}</h4>}
+                {r ? (
+                  <>
+                    <p className="muted small role-label">Exército e aldeões (várias unidades)</p>
+                    <KeyHeat values={r.slice(10, 20)} max={roleMax} format={pct} />
+                    <p className="muted small role-label">Construção ou herói (1 entidade)</p>
+                    <KeyHeat values={r.slice(0, 10)} max={roleMax} format={pct} />
+                  </>
+                ) : (
+                  <p className="muted">Sem Ctrl+N para separar.</p>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+      {!byRole && (
       <div className={one ? 'keyboards one' : 'keyboards'}>
         {profiles.map((p) => (
           <div key={p.key} className="keyboard">
@@ -144,6 +204,7 @@ export function KeysCard({
           </div>
         ))}
       </div>
+      )}
       <div className="heat-scale">
         Pouco uso
         <i />
