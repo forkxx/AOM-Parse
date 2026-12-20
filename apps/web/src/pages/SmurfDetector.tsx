@@ -48,6 +48,7 @@ import {
   HabitCompare,
   LevelTag,
   MethodFooter,
+  PrintHeader,
   PairVerdict,
   ReplaysUsed,
   printReport,
@@ -87,6 +88,7 @@ import {
   RareHabits,
   Who,
   filterActive,
+  filterText,
   filterProfile,
   filterTest,
   scoreRange,
@@ -604,6 +606,12 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const replayCount = new Set(cleaned.used.map((e) => e.source)).size
   const best = pairScores[0]
   const bestInsights = best ? pairInsights(best.a, best.b, profiles, civName, {}, cleaned.ignored) : null
+  /** O PDF sai com o que está aberto na tela: o par escolhido na matriz (ou o mais parecido) ou a conta analisada sozinha. */
+  const printShown = () => {
+    if (pairA && pairB) printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
+    else if (solo) printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)
+    else printReport()
+  }
 
   const formBlock = (
     <div className="smurf-form">
@@ -784,7 +792,18 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
 
           {solo && !busy && (
             <section className="card player-profile solo-profile">
-              <h2>Padrão de comportamento de {solo.name}</h2>
+              <PrintHeader
+                kind="Smurf Detector · análise de uma conta"
+                title={solo.name}
+                lines={[plural(solo.replays.length, 'replay analisado', 'replays analisados'), `gerado em ${reportDate}`]}
+                link={reportId ? reportUrl(reportId) : null}
+              />
+              <div className="row-between solo-head">
+                <h2>Padrão de comportamento de {solo.name}</h2>
+                <button type="button" className="button secondary small solo-pdf" onClick={() => printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)}>
+                  Baixar PDF
+                </button>
+              </div>
               <p className="muted">Só esta conta, sem comparar com ninguém: {plural(solo.replays.length, 'replay analisado', 'replays analisados')}.</p>
               <BehaviorReport
                 profile={solo}
@@ -892,7 +911,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               Copiar link
             </button>
           )}
-          <button type="button" className="button secondary" onClick={printReport}>
+          <button type="button" className="button secondary" onClick={printShown}>
             Baixar PDF
           </button>
         </div>
@@ -1581,6 +1600,22 @@ export function PairDetail(props: PairDetailProps) {
   }, [nav])
   return (
     <section className="card pair" id="par">
+      <PrintHeader
+        kind="Smurf Detector · comparação de duas contas"
+        title={
+          <>
+            <Who side={0}>{a0.name}</Who> × <Who side={1}>{b0.name}</Who>
+          </>
+        }
+        lines={[
+          filterActive(filter)
+            ? `${plural((filtered.a?.replays.length ?? 0) + (filtered.b?.replays.length ?? 0), 'partida')} de ${a0.replays.length + b0.replays.length} (${filterText(filter)})`
+            : `${plural(a0.replays.length + b0.replays.length, 'partida')} (${a0.replays.length} + ${b0.replays.length})`,
+          nav && `par ${nav.index + 1} de ${nav.total} pela nota`,
+          `gerado em ${props.date ?? fmtDate.format(new Date())}`,
+        ]}
+        link={props.reportId ? reportUrl(props.reportId) : null}
+      />
       <div className="pair-head">
         {nav && (
           <button type="button" className="button secondary small pair-step" disabled={!nav.prev} onClick={nav.prev} title={nav.prevLabel ? `Anterior: ${nav.prevLabel}` : undefined}>
@@ -1772,7 +1807,7 @@ function PairBody({
         </Fold>
       )}
       <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
-      <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} />
+      <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`AOM Parse · Smurf Detector · ${a.name} × ${b.name} (${today})`} />
       <div id="compartilhar">
       <PairShare
         a={a}
