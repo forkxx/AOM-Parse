@@ -5,7 +5,7 @@ cliques, seleção, abertura e deuses) numa média ponderada. Os **perfis de pes
 soma, cada uma valorizando um tipo de comportamento. As medidas, o desconto por poucos eventos, o alinhamento por modo de
 jogo e a regra de quem não usa grupos são os mesmos em todos.
 
-O perfil é escolhido no site ("Como calcular a %") e vale para a página inteira: matriz, par mais parecido, relatório do
+Os cinco primeiros mudam os pesos; o sexto, Combinado, tira a média deles (ciclo 11). O perfil é escolhido no site ("Como calcular a %") e vale para a página inteira: matriz, par mais parecido, relatório do
 par, "mais parecidos com cada conta", "jogadores com o padrão mais parecido" e a busca no banco. A escolha fica guardada
 no aparelho. O código está em `packages/parser/src/weightProfiles.ts` (`CompareOptions.profile`).
 
@@ -16,6 +16,7 @@ no aparelho. O código está em `packages/parser/src/weightProfiles.ts` (`Compar
 | **Mãos** | jeito de clicar: eAPM, intervalo entre ações, ordens repetidas, pontos de encontro | ritmo + ordens e cliques com 50% |
 | **Macro** | economia: Shift e filas, fila automática, eras, abertura, tipos de comando | filas 2,5, abertura 1,25, mix 1,25 (50%); Mítica e 1ª construção com meio peso |
 | **Conta nova** | smurfs: o que a pessoa não troca ao abrir outra conta | sem deuses, sem abertura, mix 0,5; os 10 primeiros minutos valem 70% da nota |
+| **Combinado** | não depender de um jeito só de pesar | média das notas dos 5 perfis acima; o relatório do par mostra a nota de cada um |
 
 Cada perfil tem um **ajuste de escala** (`scale`): a nota é levada para a escala do Padrão, de forma que a mediana e o
 99º percentil das notas de contas de pessoas diferentes fiquem iguais às do Padrão. Assim 60% e 70% querem dizer a mesma
@@ -71,3 +72,26 @@ do projeto em `auditoria-perfis-de-pesos/bancada`.
 O Padrão continua sendo o mais equilibrado e segue como escolha inicial. Teclado e Conta nova separam um pouco melhor
 nesta amostra, mas com só 4 pares reais a diferença não basta para trocar o padrão. Mãos e Macro separam menos: servem
 para ver quem se parece num tipo de hábito, não como prova sozinhos.
+
+## Ciclo 11: um perfil Combinado (20/12/2026)
+
+Pedido: juntar os 5 perfis num só. Mesma bancada (59 replays), com as notas já na escala do Padrão:
+
+| Jeito de juntar | Replay × replay | Contas da mesma pessoa | Metades em 1º | Par falso mais alto | Falsos 60%+ / 70%+ | Pares reais |
+| --- | --- | --- | --- | --- | --- | --- |
+| Padrão (referência) | 0,912 | 0,878 | 85% | 69% | 63 / 0 | 71, 83, 71, 68 (todos em 1º) |
+| **Média dos 5** | 0,913 | 0,880 | 91% | 67% | 63 / 0 | 71, 82, 70, 69 (todos em 1º) |
+| Mediana dos 5 | 0,915 | 0,881 | 85% | 69% | 62 / 0 | todos em 1º |
+| Média geométrica | 0,912 | 0,879 | 91% | 67% | 61 / 0 | todos em 1º |
+| Máximo dos 5 | 0,914 | 0,884 | 91% | 74% | 164 / 5 | todos em 1º |
+| Mínimo dos 5 | 0,898 | 0,863 | 91% | 64% | 22 / 0 | todos em 1º, notas mais baixas |
+| Média sem o pior | 0,915 | 0,883 | 88% | 69% | 75 / 0 | todos em 1º |
+| Padrão + Teclado + Conta nova | 0,919 | 0,890 | 88% | 69% | 68 / 0 | todos em 1º |
+| Teclado + Conta nova | 0,921 | 0,894 | 85% | 69% | 70 / 0 | todos em 1º |
+
+Juntar não traz informação nova: os 5 perfis somam os mesmos blocos, só com pesos diferentes, então a média é quase um
+sexto jeito de pesar. O ganho em AUC fica abaixo de 0,01, dentro do que 4 pares reais conseguem medir. O que a média
+dos 5 melhora é a estabilidade: a outra metade da conta fica em 1º em 91% das vezes (85% no Padrão) e o par falso mais
+alto cai de 69% para 67%. O máximo infla os falsos e o mínimo derruba os reais. Por isso o Combinado é a média dos 5, e o
+relatório do par mostra a nota de cada perfil e em quantos deles o par passa de 60%, que é o que mais ajuda a ler um par
+duvidoso.
