@@ -5,8 +5,9 @@ import { fetchBehaviorIndex, fetchHotkeyIndex, similarInDb } from './aomstats'
 import { KeysCard } from './SmurfVisuals'
 import { HabitBars } from './Habits'
 import { ShareReport } from './share/ShareReport'
-import { HABITS, drawProfileCard, profileCardData } from './share/profileCard'
-import { prettyMap } from './share/replayReport'
+import { HABITS } from './habits'
+import type { ReportDrawer } from './share/ShareReport'
+import { prettyMap } from './share/names'
 import { duration } from './pages/Analyze'
 import { GodPortrait } from './ui/gods'
 import { godImage } from './ui/gameArt'
@@ -17,6 +18,14 @@ const dayFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
  * Padrão de comportamento de uma conta, sem comparar com ninguém: números, teclas de grupo de controle (soma e por
  * replay), hábitos de comando e o cartão em PNG. Usado na página Perfil e no Smurf Detector com uma conta só.
  */
+/** Os 3 deuses mais jogados (as imagens são carregadas antes de desenhar o cartão). */
+function topGodNames(p: { civs: Map<number, number> }, godName: (civ: number) => string): string[] {
+  return [...p.civs]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([civ]) => godName(civ))
+}
+
 export function BehaviorReport({
   profile,
   profileId,
@@ -37,15 +46,16 @@ export function BehaviorReport({
   starts?: (number | null)[]
   showShare?: boolean
 }) {
-  const card = useMemo(
-    () => profileCardData(profile, { profileId, name, wins, losses, godName }),
+  // O cartão (dados e desenho) vem de um import() só quando a pessoa pede as imagens.
+  const load = useMemo(
+    () => () =>
+      import('./share/profileCard').then((m) => {
+        const card = m.profileCardData(profile, { profileId, name, wins, losses, godName })
+        return [{ label: '', draw: ((ctx, f, assets) => m.drawProfileCard(ctx, f, card, assets)) as ReportDrawer }]
+      }),
     [profile, profileId, name, wins, losses], // eslint-disable-line react-hooks/exhaustive-deps
   )
-  const draw = useMemo(
-    () => (ctx: CanvasRenderingContext2D, f: Parameters<typeof drawProfileCard>[1], assets: Parameters<typeof drawProfileCard>[3]) => drawProfileCard(ctx, f, card, assets),
-    [card],
-  )
-  const art = useMemo(() => card.gods.map((g) => godImage(g.name)), [card])
+  const art = useMemo(() => topGodNames(profile, godName).map((g) => godImage(g)), [profile]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
       <dl className="stats">
@@ -92,7 +102,7 @@ export function BehaviorReport({
         <p className="muted">A mesma impressão digital que o Smurf Detector compara, somando os replays analisados.</p>
         <HabitBars values={HABITS.map((h) => h.get(profile.features))} />
       </div>
-      {showShare && <ShareReport draw={draw} fileName={`perfil-${name}`} label="Gerar cartão do perfil (stories, 1:1 e 16:9)" art={art} />}
+      {showShare && <ShareReport load={load} fileName={`perfil-${name}`} label="Gerar cartão do perfil (stories, 1:1 e 16:9)" art={art} />}
     </>
   )
 }

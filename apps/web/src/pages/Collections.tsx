@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AOMSTATS, BASE } from '../aomstats'
 import { HealthPanel } from '../HealthPanel'
+import { SuspiciousPairs } from '../SuspiciousPairs'
 
 /**
  * Aba "Coletas": situação do coletor que guarda o histórico dos jogadores (docs/historico.md). Lê
@@ -42,6 +43,12 @@ interface CollectorStatus {
   errors: { match_id: number; start: number; map: string; error: string; collected_at: number }[]
   /** Linhas lidas e escritas hoje no D1 (medido pelo coletor no começo da última execução). */
   usage?: { rowsWritten: number; rowsRead: number; at: number } | null
+  /** Replays lidos e com erro por versão do jogo nos últimos 7 dias (cálculo diário; alarme de patch novo). */
+  builds?: {
+    computedAt: number
+    builds: { build: number; total: number; errors: number }[]
+    alarms: { build: number; total: number; errors: number; firstError: string | null; examples: number[] }[]
+  } | null
 }
 
 /** Cota diária do D1 grátis (zera à meia-noite UTC). */
@@ -166,6 +173,7 @@ export function Collections() {
       )}
 
       {status && <CollectionsBody status={status} />}
+      <SuspiciousPairs />
       <HealthPanel />
     </>
   )
@@ -317,6 +325,8 @@ function CollectionsBody({ status }: { status: CollectorStatus }) {
       )}
       {last?.country && <p className="muted">{last.country}.</p>}
 
+      {status.builds && status.builds.builds.length > 0 && <BuildsTable builds={status.builds} />}
+
       <h2>Erros recentes</h2>
       {errors.length === 0 && !runs.some((r) => r.error_log) ? (
         <p className="muted">Nenhum.</p>
@@ -338,6 +348,45 @@ function CollectionsBody({ status }: { status: CollectorStatus }) {
           ))}
         </ul>
       )}
+    </>
+  )
+}
+
+/**
+ * Leitura por versão do jogo: um patch que muda o formato dos comandos faz o parser falhar em quase todos os replays
+ * do build novo. Com mais de 20% de erros em 10 replays ou mais, o cálculo diário também abre uma issue.
+ */
+function BuildsTable({ builds }: { builds: NonNullable<CollectorStatus['builds']> }) {
+  const alarm = new Map(builds.alarms.map((a) => [a.build, a]))
+  return (
+    <>
+      <h2>Leitura por versão do jogo</h2>
+      <p className="muted">Últimos 7 dias, calculado em {dateTime(builds.computedAt)}.</p>
+      <div className="table-scroll">
+        <table className="players">
+          <thead>
+            <tr>
+              <th>Build</th>
+              <th>Replays</th>
+              <th>Lidos</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {builds.builds.map((b) => {
+              const a = alarm.get(b.build)
+              return (
+                <tr key={b.build}>
+                  <td>{b.build}</td>
+                  <td>{n(b.total)}</td>
+                  <td>{pct(b.total - b.errors, b.total)}%</td>
+                  <td className={a ? 'bad' : 'ok'}>{a ? `patch novo? ${a.firstError ?? ''}` : 'normal'}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
     </>
   )
 }

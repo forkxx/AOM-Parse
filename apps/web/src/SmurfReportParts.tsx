@@ -4,7 +4,7 @@
  * de método. Só mostram o que o algoritmo já calculou (veja smurfInsights.ts).
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import type { GroupResult, ProfileFingerprint, ReplayFingerprint } from '@aom-parse/parser'
+import { calibratedChance, type GroupResult, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 import {
   GOOD_REPLAYS,
   INCONCLUSIVE,
@@ -26,7 +26,7 @@ import {
 } from './smurfInsights'
 import { onlyGods, godEapmData } from './SmurfVisuals'
 import { Radar } from './ui/charts'
-import { prettyMap } from './share/replayReport'
+import { prettyMap } from './share/names'
 import { useToast } from './ui/Toast'
 import { BlockTitle, Fold, HabitTipBody, Painted, Tip, Who } from './SmurfPairStats'
 
@@ -96,6 +96,11 @@ export function PairVerdict({
         </div>
         <p className="verdict-title">{verdict.title}</p>
         {verdict.reason && <p className="verdict-reason">{verdict.reason}</p>}
+        {calibratedChance(v) !== null && (
+          <p className="muted small pair-chance" title="Curva da calibração semanal com o banco: metades da mesma conta × contas que jogaram na mesma partida">
+            Na calibração com o banco, pares com esta nota eram da mesma conta {pct(calibratedChance(v)!)} das vezes.
+          </p>
+        )}
       </div>
       {!compact && (
         <div className="score-ruler" aria-hidden="true">

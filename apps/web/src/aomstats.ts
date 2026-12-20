@@ -11,7 +11,7 @@
  * (Cloudflare Worker). `VITE_AOMSTATS_PROXY` no build troca a URL; vazio cai no aomstats direto.
  */
 
-import { KNOWN_CIVS } from '@aom-parse/parser'
+import { KNOWN_CIVS, decodeBehaviorIndex } from '@aom-parse/parser'
 import { gzipText } from './gzip'
 import { cached } from './localCache'
 import { DB_FULL_EVENT } from './events'
@@ -432,7 +432,7 @@ let behaviorIndex: Promise<{ accounts: BehaviorAccount[]; computedAt: number | n
 /** Impressão digital completa das contas do banco (baixada uma vez por visita; calculada uma vez por dia). */
 export function fetchBehaviorIndex() {
   behaviorIndex ??= cached('behavior', INDEX_MAX_AGE, () =>
-    historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>(INDEX_PATH('behavior')),
+    behaviorFromBinary().catch(() => historyGet<{ accounts: BehaviorAccount[]; computedAt: number | null }>(INDEX_PATH('behavior'))),
     hasAccounts,
   ).then(
     (i) => {
@@ -445,6 +445,20 @@ export function fetchBehaviorIndex() {
     },
   )
   return behaviorIndex
+}
+
+/**
+ * O índice de comportamento em binário (packages/parser/src/behaviorIndex.ts), gerado pelo cálculo diário: ~4x menor que
+ * o JSON antes do gzip, sem JSON.parse de vários MB e sem o Worker ler milhares de linhas do banco a cada pedido. Se
+ * ainda não existir (ou o navegador não tiver DecompressionStream), cai no JSON.
+ */
+async function behaviorFromBinary(): Promise<{ accounts: BehaviorAccount[]; computedAt: number | null }> {
+  if (BASE === AOMSTATS || typeof DecompressionStream === 'undefined') throw new Error('sem índice binário')
+  const res = await fetch(`${BASE}/history/behavior.bin`)
+  if (!res.ok || !res.body) throw new Error(`o servidor respondeu ${res.status}`)
+  const raw = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+  const { entries, computedAt } = decodeBehaviorIndex(raw)
+  return { accounts: entries.map((e) => [e.profileId, e.name, e.replays, e.features, e.country]), computedAt }
 }
 
 let dbFull = false

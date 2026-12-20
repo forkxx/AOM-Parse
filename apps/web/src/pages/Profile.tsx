@@ -29,7 +29,7 @@ import { MatchSkeletons } from '../ui/Skeleton'
 import { GodPortrait } from '../ui/gods'
 import { MapThumb } from '../ui/MapThumb'
 import { savePrints } from '../savePrints'
-import { readReplayLite } from '../readReplay'
+import { readReplayLite, readerCount, startReading } from '../readReplay'
 import { prefetchInOrder } from '../prefetch'
 import type { ReplayLite } from '../replayLite'
 
@@ -103,13 +103,17 @@ export function Profile() {
     const state: Build = { running: true, done: 0, total: todo.length, fromWe: 0, fromDb: have.size, failed: 0 }
     setBuild({ ...state })
     cancelRef.current = false
-    // Os próximos 2 replays já baixam enquanto o atual é lido no Web Worker.
-    for await (const { item: m, result, error } of prefetchInOrder(todo, (x) => downloadMatchReplay(x), { stop: () => cancelRef.current })) {
+    // Os próximos replays já baixam e são lidos (um Worker por leitor do aparelho) enquanto o atual é usado.
+    const fetchAndRead = async (x: Match) => {
+      const d = await downloadMatchReplay(x)
+      return { from: d.from, lite: startReading(d.bytes) }
+    }
+    for await (const { item: m, result, error } of prefetchInOrder(todo, fetchAndRead, { ahead: readerCount() + 1, stop: () => cancelRef.current })) {
       if (cancelRef.current) break
       try {
         if (error) throw error
-        const { bytes, from } = result!
-        const replay = await readReplayLite(bytes)
+        const { lite, from } = result!
+        const replay = await lite
         learnGods(replay, m)
         if (keepPrint(replay, m, profileId)) {
           state.done++

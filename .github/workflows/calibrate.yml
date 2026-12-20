@@ -1,0 +1,76 @@
+# Calibra o Smurf Detector com o próprio banco, uma vez por semana (collector/src/calibrate.ts): desconto do efeito do
+# deus, pesos dos grupos (só se separarem melhor que os fixos nos pares de teste) e curva nota → chance. Grava
+# packages/parser/src/calibration.ts e faz o commit na main; o deploy do site e o cálculo diário passam a usar.
+name: Calibrar comparação
+
+on:
+  schedule:
+    - cron: '30 7 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: calibrate
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
+  issues: write
+
+jobs:
+  calibrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Verificar secrets
+        id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "ok=false" >> "$GITHUB_OUTPUT"; else echo "ok=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.check.outputs.ok == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+      - if: steps.check.outputs.ok == 'true'
+        run: npm ci && npm run build -w @aom-parse/parser
+      # As impressões digitais já lidas pelo cálculo diário (só leitura: quem guarda o cache é ele).
+      - name: Restaurar o cache das impressões digitais
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/fingerprints.json.gz
+          key: fingerprints-calibrate-${{ github.run_id }}
+          restore-keys: fingerprints-
+      - name: Calibrar
+        if: steps.check.outputs.ok == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          FINGERPRINT_CACHE: ${{ github.workspace }}/.cache/fingerprints.json.gz
+          NODE_OPTIONS: --max-old-space-size=6000
+        run: mkdir -p .cache && npm run calibrate -w @aom-parse/collector
+      - name: Testar com a calibração nova
+        if: steps.check.outputs.ok == 'true'
+        run: npm test
+      - name: Commit da calibração
+        if: steps.check.outputs.ok == 'true'
+        run: |
+          if git diff --quiet packages/parser/src/calibration.ts; then echo "Calibração igual à da semana passada."; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add packages/parser/src/calibration.ts
+          git commit -m "Calibração semanal do Smurf Detector"
+          git push origin HEAD:main
+          # Push feito com o token do workflow não dispara outros workflows: publica o site com a calibração nova.
+          gh workflow run pages.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Avisar se a calibração falhar (issue)
+        if: always() && steps.check.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/alerta.sh calibrate.yml "Calibração semanal falhando" "${{ job.status == 'success' && 'success' || 'failure' }}" 1 || true

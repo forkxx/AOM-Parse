@@ -21,11 +21,52 @@ async function inflate(bytes: Uint8Array, format: 'gzip' | 'deflate'): Promise<U
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
 
+type NodeZlib = { inflateSync(buf: Uint8Array): Uint8Array }
+type NodeProcess = { versions?: { node?: string }; getBuiltinModule?: (id: string) => unknown }
+
+/** O zlib do Node (em C), sem import estático para o pacote continuar rodando no navegador. null fora do Node. */
+function nodeZlib(): NodeZlib | null {
+  const proc = (globalThis as { process?: NodeProcess }).process
+  try {
+    return (proc?.getBuiltinModule?.('zlib') as NodeZlib | undefined) ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * fflate com a saída já do tamanho declarado: sem isso ele começa com um buffer pequeno e vai copiando para maiores
+ * (11% da leitura no perfil de CPU). Se o tamanho declarado estiver errado, cai no fflate comum.
+ */
+function unzlibSized(stream: Uint8Array, declared: number): Uint8Array {
+  if (declared > 0 && declared < 512 * 1024 * 1024) {
+    try {
+      const out = unzlibSync(stream, { out: new Uint8Array(declared) })
+      if (out.length === declared) return out
+    } catch {
+      // tamanho declarado menor que o real: abaixo, sem tamanho.
+    }
+  }
+  return unzlibSync(stream)
+}
+
 /** Stream zlib cortado no tamanho exato, pelo descompressor nativo. null se falhar ou o tamanho não bater. */
 async function inflateExact(stream: Uint8Array, expected: number): Promise<Uint8Array | null> {
-  // No Node (coletor) os web streams são escritos em JavaScript e ficam mais lentos que o fflate: só no navegador.
-  const node = (globalThis as { process?: { versions?: { node?: string } } }).process?.versions?.node
-  if (typeof DecompressionStream === 'undefined' || node) return null
+  // No Node (coletor) o zlib em C é 2,9x mais rápido que o fflate (8 replays de dez/2026: 1.161 ms → 400 ms). Os web
+  // streams do Node são escritos em JavaScript e ficam mais lentos que o fflate, por isso não são usados lá.
+  const node = (globalThis as { process?: NodeProcess }).process?.versions?.node
+  if (node) {
+    const zlib = nodeZlib()
+    if (!zlib) return null
+    try {
+      const out = zlib.inflateSync(stream)
+      const bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength)
+      return bytes.length === expected ? bytes : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof DecompressionStream === 'undefined') return null
   try {
     const out = await inflate(stream, 'deflate')
     return out.length === expected ? out : null
@@ -80,7 +121,7 @@ export async function decompressReplay(input: Uint8Array): Promise<DecompressRes
   }
   layers.push('l33t')
   if (l33tAt === 0) {
-    const inner = unzlibSync(bytes.subarray(8))
+    const inner = unzlibSized(bytes.subarray(8), new BinaryReader(bytes).u32(4))
     if (inner[LEGACY_HEADER_OFFSET] === 0x42 && inner[LEGACY_HEADER_OFFSET + 1] === 0x47) {
       return {
         layers,
@@ -99,7 +140,7 @@ export async function decompressReplay(input: Uint8Array): Promise<DecompressRes
   // DecompressionStream nativo (2x mais rápido que o fflate) aceita o stream. Se não bater, o fflate para sozinho no fim.
   const block = l33tAt >= 4 ? reader.u32(l33tAt - 4) : 0
   const exact = block > 8 && l33tAt + block <= bytes.length ? bytes.subarray(l33tAt + 8, l33tAt + block) : null
-  const data = (exact && (await inflateExact(exact, l33tDeclaredSize))) ?? unzlibSync(bytes.subarray(l33tAt + 8))
+  const data = (exact && (await inflateExact(exact, l33tDeclaredSize))) ?? unzlibSized(bytes.subarray(l33tAt + 8), l33tDeclaredSize)
 
   return { layers, raw: bytes, l33tOffset: l33tAt, l33tDeclaredSize, data }
 }

@@ -19,7 +19,9 @@
 //                                               uma linha por jogador no formato das linhas do aomstats
 //   GET  /history/hotkeys               padrão de hotkeys de cada conta comparável (calculado uma vez por dia)
 //   GET  /history/behavior              impressão digital completa de comportamento de cada conta comparável (idem)
+//   GET  /history/behavior.bin?v=       o mesmo índice em binário (gzip), gerado pelo cálculo diário (tabela blobs)
 //   GET  /history/similar/{id}          as contas mais parecidas (calculadas uma vez por dia; docs/analise-pelo-banco.md)
+//   GET  /history/suspicious            os 50 pares de nota mais alta do banco inteiro (cálculo diário)
 //   POST /history/upload                impressões digitais de um replay enviado no site (o arquivo não vem)
 //   POST /history/track/{id}            pede ao coletor para acompanhar a conta (o Smurf Detector chama ao analisar)
 //
@@ -123,6 +125,44 @@ async function weMatchRows(profileId) {
   }
   return rows
 }
+
+/** JSON guardado em meta, ou null. */
+const parseMeta = (value) => {
+  try {
+    return value ? JSON.parse(value) : null
+  } catch {
+    return null
+  }
+}
+
+/*
+ * Formato compacto das impressões digitais (cópia de packages/parser/src/storage.ts): números com até 4 casas e listas
+ * longas quase vazias guardadas esparsas, {"$s": tamanho, "i": [...], "v": [...]}. O formato antigo é lido igual.
+ */
+const round4 = (x) => (Number.isInteger(x) || !Number.isFinite(x) ? x : Math.round(x * 1e4) / 1e4)
+const encodeFingerprint = (fp) =>
+  JSON.stringify(fp, (_k, v) => {
+    if (typeof v === 'number') return round4(v)
+    if (Array.isArray(v) && v.length >= 20 && v.every((x) => typeof x === 'number')) {
+      const i = []
+      const vals = []
+      v.forEach((x, k) => {
+        const r = round4(x)
+        if (r !== 0) (i.push(k), vals.push(r))
+      })
+      if (i.length * 2 < v.length) return { $s: v.length, i, v: vals }
+    }
+    return v
+  })
+const decodeFingerprint = (text) =>
+  JSON.parse(text, (_k, v) => {
+    if (v && typeof v === 'object' && !Array.isArray(v) && '$s' in v) {
+      const out = new Array(v.$s).fill(0)
+      v.i.forEach((k, j) => (out[k] = v.v[j]))
+      return out
+    }
+    return v
+  })
 
 const json = (body, status = 200, cache = 0) =>
   new Response(JSON.stringify(body), {
@@ -230,7 +270,7 @@ async function history(request, url, env) {
            WHERE f.profile_id = ? ORDER BY m.start DESC LIMIT ? OFFSET ?`,
         ).bind(id, Math.max(0, matches.length - ids.length), ids.length),
       ])
-      fingerprints = [...all.results, ...own.results].map((f) => ({ ...f, data: JSON.parse(f.data) }))
+      fingerprints = [...all.results, ...own.results].map((f) => ({ ...f, data: decodeFingerprint(f.data) }))
     }
     const tracked = await env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first()
     const region = await regionOf(env, id)
@@ -255,13 +295,14 @@ async function history(request, url, env) {
   if (url.pathname === '/history/collector' && request.method === 'GET') {
     const saved = await savedTotals(env)
     if (saved) {
-      const [runs, errors] = await env.DB.batch([
+      const [runs, errors, builds] = await env.DB.batch([
         env.DB.prepare(
           `SELECT id, started_at, finished_at, status, profiles, parsed, fingerprints, no_replay, errors, opponents_added,
                   pending, country, db_bytes, run_url, error_log
            FROM runs ORDER BY id DESC LIMIT 15`,
         ),
         env.DB.prepare(`SELECT match_id, start, map, error, collected_at FROM matches WHERE status = 'error' ORDER BY collected_at DESC LIMIT 10`),
+        env.DB.prepare("SELECT value FROM meta WHERE key = 'builds_health'"),
       ])
       return json(
         {
@@ -270,6 +311,8 @@ async function history(request, url, env) {
           runs: runs.results,
           errors: errors.results,
           usage: saved.usage ?? null,
+          // Leitura dos replays por versão do jogo (alarme de patch novo), do cálculo diário.
+          builds: parseMeta(builds.results[0]?.value),
           totalsAt: saved.at,
           now: Math.floor(Date.now() / 1000),
         },
@@ -436,21 +479,63 @@ async function history(request, url, env) {
       headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': results.length ? 'public, max-age=3600' : 'no-store' },
     })
   }
+  if (url.pathname === '/history/behavior.bin' && request.method === 'GET') {
+    // Índice de comportamento em binário (packages/parser/src/behaviorIndex.ts), em pedaços base64 na tabela blobs. Com
+    // ?v=<data do cálculo> a resposta não muda nunca: fica em cache por um ano no navegador e na borda.
+    const [{ results }, at] = await env.DB.batch([
+      env.DB.prepare("SELECT data FROM blobs WHERE name = 'behavior' ORDER BY part"),
+      env.DB.prepare("SELECT value FROM meta WHERE key = 'behavior_blob_at'"),
+    ])
+    if (!results.length) return json({ error: 'índice binário ainda não calculado' }, 404)
+    const bin = atob(results.map((r) => r.data).join(''))
+    const bytes = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
+    const version = at.results[0]?.value ?? null
+    const immutable = version !== null && url.searchParams.get('v') === version
+    return new Response(bytes, {
+      headers: {
+        ...CORS,
+        'Content-Type': 'application/gzip',
+        'X-Behavior-Version': String(version ?? ''),
+        'Access-Control-Expose-Headers': 'X-Last-Good, X-Behavior-Version',
+        'Cache-Control': immutable ? 'public, max-age=31536000, immutable' : 'public, max-age=600',
+      },
+    })
+  }
+  if (url.pathname === '/history/suspicious' && request.method === 'GET') {
+    const row = await env.DB.prepare("SELECT key, value FROM meta WHERE key IN ('suspicious_pairs', 'behavior_blob_at')").all()
+    const byKey = Object.fromEntries(row.results.map((r) => [r.key, r.value]))
+    return json({ ...(parseMeta(byKey.suspicious_pairs) ?? { computedAt: null, pairs: [] }), behaviorVersion: byKey.behavior_blob_at ?? null }, 200, 600)
+  }
   const similar = url.pathname.match(/^\/history\/similar\/(\d{1,12})$/)
   if (similar && request.method === 'GET') {
     const id = Number(similar[1])
     const [profile, rows, stored, computed] = await env.DB.batch([
       env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match, civs, self_score FROM profiles WHERE profile_id = ?').bind(id),
+      // Lista por par (similar_pairs); a antiga por posição (similar) fica de reserva para as contas que o cálculo ainda
+      // não regravou na tabela nova (ela é preenchida aos poucos, conforme a cota de escrita do dia).
       env.DB.prepare(
-        `SELECT s.rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
-         FROM similar s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
-         WHERE s.profile_id = ? ORDER BY s.rank`,
+        `SELECT 0 AS rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
+         FROM similar_pairs s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
+         WHERE s.profile_id = ? ORDER BY s.score DESC, s.other_id LIMIT 20`,
       ).bind(id),
       env.DB.prepare('SELECT COUNT(*) AS n, MAX(name) AS name FROM fingerprints WHERE profile_id = ?').bind(id),
       env.DB.prepare("SELECT key, value FROM meta WHERE key IN ('similarity_computed_at', 'similarity_compared')"),
     ])
     const meta = Object.fromEntries(computed.results.map((r) => [r.key, Number(r.value)]))
     const p = profile.results[0] ?? null
+    let list = rows.results.map((r, rank) => ({ ...r, rank }))
+    if (!list.length) {
+      const old = await env.DB.prepare(
+        `SELECT s.rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
+         FROM similar s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
+         WHERE s.profile_id = ? ORDER BY s.rank`,
+      )
+        .bind(id)
+        .all()
+        .catch(() => ({ results: [] }))
+      list = old.results
+    }
     return json(
       {
         profileId: id,
@@ -459,11 +544,11 @@ async function history(request, url, env) {
         name: p?.name ?? stored.results[0]?.name ?? null,
         computedAt: meta.similarity_computed_at ?? null,
         compared: meta.similarity_compared ?? null,
-        similar: rows.results,
+        similar: list,
         region: await regionOf(env, id),
       },
       200,
-      rows.results.length ? 300 : 60,
+      list.length ? 300 : 60,
     )
   }
   if (url.pathname === '/history/upload' && request.method === 'POST') {
@@ -542,7 +627,7 @@ async function history(request, url, env) {
           Number.isInteger(f.data.civId) ? f.data.civId : null,
           Number.isFinite(f.data.minutes) ? f.data.minutes : null,
           body.version,
-          JSON.stringify(f.data),
+          encodeFingerprint(f.data),
         ),
       ),
     ]

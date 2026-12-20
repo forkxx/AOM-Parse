@@ -1,5 +1,6 @@
 import { TICKS_PER_SECOND, type CommandLog, type GameCommand } from './commands.js'
 import type { PlayerSetup } from './setup.js'
+import { CALIBRATION } from './calibration.js'
 
 /**
  * "Impressão digital" de comportamento de um jogador, extraída dos comandos de um replay, e comparação entre
@@ -155,7 +156,23 @@ export interface Features {
   formationPerMin?: number | null
   deletePerMin?: number | null
   stopPerMin?: number | null
+  /** Só no perfil agregado: total de eventos por trás das distribuições (para dar menos peso a poucos eventos). */
+  events?: { cgAssign?: number }
 }
+
+/** Medidas que dependem do deus e são descontadas pela calibração (veja civAdjusted). */
+export const CIV_ADJUSTED = [
+  'eapm',
+  'eapmEarly',
+  'eapmMid',
+  'eapmLate',
+  'firstResearchSec',
+  'firstBuildSec',
+  'classicalSec',
+  'heroicSec',
+  'mythicSec',
+  'firstMinuteActions',
+] as const satisfies readonly (keyof Features)[]
 
 export interface ReplayFingerprint {
   profileId: number | null
@@ -168,6 +185,31 @@ export interface ReplayFingerprint {
   features: Features
   /** Conexão e configuração do jogador nesta partida (cabeçalho). */
   setup?: PlayerSetup
+  /**
+   * Quantos eventos há por trás das distribuições (as proporções sozinhas não dizem se foram 2 ou 80 Ctrl+N). Opcional:
+   * as impressões digitais guardadas antes de dez/2026 não têm.
+   */
+  counts?: FingerprintCounts
+  /** Contexto da partida: tamanho do time, ranqueada e hora de início (UTC). Opcional, como `counts`. */
+  context?: FingerprintContext
+}
+
+export interface FingerprintCounts {
+  /** Ctrl+N (base de cgAssignKeys, cgRoleKeys). */
+  cgAssign: number
+  /** Ordens dadas a grupos salvos (base de cgUseKeys). */
+  cgUse: number
+  /** Ações efetivas (base de mix, intervalos, bigramas). */
+  actions: number
+}
+
+export interface FingerprintContext {
+  /** Jogadores no time do jogador (1 = 1x1). */
+  teamSize?: number
+  /** Partida ranqueada (pelo leaderboard da World's Edge). */
+  ranked?: boolean
+  /** Hora de início em UTC (0..23). */
+  hourUtc?: number
 }
 
 export interface ReplayContext {
@@ -417,6 +459,7 @@ export function fingerprintPlayer(
     map: ctx.map,
     minutes,
     commandCount: actions.length,
+    counts: { cgAssign: assignEvents, cgUse: sum(useKeys), actions: actions.length },
     features: {
       cgAssignKeys: normalize(assignKeys),
       cgRoleKeys: normalize(
@@ -581,9 +624,44 @@ const V3_SCALARS = [
   'stopPerMin',
 ] as const satisfies readonly (keyof Features)[]
 
+/** Ctrl+N de um replay: a contagem guardada ou, nas impressões antigas, Ctrl+N por minuto × minutos. */
+const assignCount = (r: ReplayFingerprint) => r.counts?.cgAssign ?? Math.round(r.features.cgAssignPerMin * Math.max(1, r.minutes))
+const useCount = (r: ReplayFingerprint) => r.counts?.cgUse ?? null
+
+/**
+ * Peso de cada replay numa distribuição de eventos: o número de eventos, limitado a 4x a média dos outros replays para
+ * uma partida longa não engolir o perfil. Sem contagem em algum replay, volta ao peso por minutos.
+ */
+function eventWeights(replays: ReplayFingerprint[], count: (r: ReplayFingerprint) => number | null, fallback: number[]): number[] {
+  const counts = replays.map(count)
+  if (counts.some((c) => c === null)) return fallback
+  const cs = counts as number[]
+  const avg = sum(cs) / Math.max(1, cs.filter((c) => c > 0).length)
+  return cs.map((c) => Math.min(c, 4 * avg))
+}
+
+/**
+ * Desconta o efeito do deus (CALIBRATION.civFactors): eAPM, eras e primeiras ações mudam com o deus escolhido. Cada
+ * valor é multiplicado pela razão "mediana da base ÷ mediana do deus", calculada pela calibração semanal. Sem
+ * calibração para o deus, o valor fica como está.
+ */
+function civAdjusted(r: ReplayFingerprint): Features {
+  const factors = CALIBRATION.civFactors?.[r.civId]
+  if (!factors) return r.features
+  const out: Features = { ...r.features }
+  for (const k of CIV_ADJUSTED) {
+    const v = out[k]
+    const m = factors[k]
+    if (typeof v === 'number' && typeof m === 'number') (out as unknown as Record<string, number>)[k] = v * m
+  }
+  return out
+}
+
 export function aggregateFingerprints(key: string, replays: ReplayFingerprint[]): ProfileFingerprint {
-  const f = replays.map((r) => r.features)
+  const f = replays.map(civAdjusted)
   const ws = replays.map((r) => replayWeight(r.minutes))
+  const wAssign = eventWeights(replays, assignCount, ws)
+  const wUse = eventWeights(replays, useCount, ws)
   const civs = new Map<number, number>()
   for (const r of replays) civs.set(r.civId, (civs.get(r.civId) ?? 0) + 1)
   const last = replays[replays.length - 1]
@@ -594,12 +672,12 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
     replays,
     civs,
     features: {
-      cgAssignKeys: avgDist(f.map((x) => x.cgAssignKeys), ws),
-      cgRoleKeys: avgDist(f.map((x) => x.cgRoleKeys), ws),
-      cgOpeningKeys: avgDist(f.map((x) => x.cgOpeningKeys), ws),
+      cgAssignKeys: avgDist(f.map((x) => x.cgAssignKeys), wAssign),
+      cgRoleKeys: avgDist(f.map((x) => x.cgRoleKeys), wAssign),
+      cgOpeningKeys: avgDist(f.map((x) => x.cgOpeningKeys), wAssign),
       cgFirstSec: avgScalar(f.map((x) => x.cgFirstSec), ws),
       cgAssignPerMin: avgScalar(f.map((x) => x.cgAssignPerMin), ws) ?? 0,
-      cgUseKeys: avgDist(f.map((x) => x.cgUseKeys), ws),
+      cgUseKeys: avgDist(f.map((x) => x.cgUseKeys), wUse),
       cgCommandFrac: avgScalar(f.map((x) => x.cgCommandFrac), ws),
       mix: avgDist(f.map((x) => x.mix), ws) ?? [],
       bigrams: avgDist(f.map((x) => x.bigrams), ws),
@@ -622,6 +700,7 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
       povRecallPerMin: avgScalar(f.map((x) => x.povRecallPerMin ?? null), ws),
       povRecallKeys: avgDist(f.map((x) => x.povRecallKeys ?? null), ws),
       ...Object.fromEntries(V3_SCALARS.map((k) => [k, avgScalar(f.map((x) => x[k] ?? null), ws)])),
+      events: { cgAssign: sum(replays.map(assignCount)) },
     },
   }
 }
@@ -723,7 +802,29 @@ function topKeys(dist: number[] | null, labels: readonly string[], n = 3): strin
 type Spec = {
   label: string
   weight?: number
-  compute: (a: Features, b: Features) => Omit<ComponentResult, 'weight'>
+  /** Parecença 0..1, ou null sem dado. É o que entra na nota (scoreProfiles usa só isto). */
+  sim: (a: Features, b: Features) => number | null
+  /** Textos de exibição dos dois lados (só no relatório: custa caro no cálculo de todos os pares). */
+  show: (a: Features, b: Features) => { a: string; b: string }
+  /**
+   * Eventos por trás da medida em cada lado. Com poucos eventos o peso da medida cai (n ÷ (n + RELIABILITY_EVENTS)),
+   * para 3 ou 4 Ctrl+N não decidirem a nota como se fossem um padrão firme.
+   */
+  events?: (f: Features) => number | undefined
+}
+
+/** Eventos com que uma medida chega à metade do peso (veja Spec.events). */
+export const RELIABILITY_EVENTS = 3
+
+function specWeight(s: Spec, a: Features, b: Features): number {
+  const w = s.weight ?? 1
+  if (!s.events || !w) return w
+  const na = s.events(a)
+  const nb = s.events(b)
+  // Um lado sem evento nenhum e o outro com eventos é uma diferença real (ex.: só um usa grupos): peso cheio.
+  if (na === undefined || nb === undefined || na === 0 || nb === 0) return w
+  const n = Math.min(na, nb)
+  return (w * n) / (n + RELIABILITY_EVENTS)
 }
 
 /** Mostra a métrica, mas com outro peso (0 = não entra na nota). */
@@ -735,21 +836,19 @@ function dist(
   labels: readonly string[],
   missingIsDifferent = true,
   metric: (p: number[], q: number[]) => number = distSimilarity,
+  events?: (f: Features) => number | undefined,
 ): Spec {
   return {
     label,
-    compute: (a, b) => {
+    events,
+    sim: (a, b) => {
       const da = get(a)
       const db = get(b)
-      return {
-        label,
-        a: topKeys(da, labels),
-        b: topKeys(db, labels),
-        // Um lado sem dado nenhum (ex.: nunca usa grupos) e o outro com dado é uma diferença real, não ausência de
-        // informação. Os dois sem dado não dizem nada.
-        similarity: da && db ? metric(da, db) : (da || db) && missingIsDifferent ? 0 : null,
-      }
+      // Um lado sem dado nenhum (ex.: nunca usa grupos) e o outro com dado é uma diferença real, não ausência de
+      // informação. Os dois sem dado não dizem nada.
+      return da && db ? metric(da, db) : (da || db) && missingIsDifferent ? 0 : null
     },
+    show: (a, b) => ({ a: topKeys(get(a), labels), b: topKeys(get(b), labels) }),
   }
 }
 
@@ -762,16 +861,12 @@ function scalar(
 ): Spec {
   return {
     label,
-    compute: (a, b) => {
+    sim: (a, b) => {
       const va = get(a)
       const vb = get(b)
-      return {
-        label,
-        a: fmt(va),
-        b: fmt(vb),
-        similarity: va === null || vb === null ? null : scalarSimilarity(transform(va), transform(vb), scale),
-      }
+      return va === null || vb === null ? null : scalarSimilarity(transform(va), transform(vb), scale)
     },
+    show: (a, b) => ({ a: fmt(get(a)), b: fmt(get(b)) }),
   }
 }
 
@@ -795,9 +890,9 @@ export const GROUP_SPECS: GroupSpec[] = [
     description:
       'Quais teclas o jogador usa para criar grupos (Ctrl+N), o que vai em cada uma, a rotina dos primeiros minutos e a frequência. O replay grava cada Ctrl+N, então isto é medido de verdade. Na pesquisa, é o sinal que mais identifica um jogador.',
     specs: [
-      dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity),
-      dist('Tecla × o que vai no grupo', (f) => f.cgRoleKeys, ROLE_KEY_LABELS, true, cosineSimilarity),
-      weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, cosineSimilarity)),
+      dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity, (f) => f.events?.cgAssign),
+      dist('Tecla × o que vai no grupo', (f) => f.cgRoleKeys, ROLE_KEY_LABELS, true, cosineSimilarity, (f) => f.events?.cgAssign),
+      weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, cosineSimilarity, (f) => f.events?.cgAssign)),
       weighted(0.5, scalar('Primeiro Ctrl+N (s)', (f) => f.cgFirstSec, 0.5, (x) => num(x, 0), log1p)),
       scalar('Ctrl+N por minuto', (f) => f.cgAssignPerMin, 0.5, (x) => num(x), log1p),
       // Calibração com 27 replays (dez/2026): AUC 0,69.
@@ -846,12 +941,8 @@ export const GROUP_SPECS: GroupSpec[] = [
         // Depende do andamento de cada partida (lutas, avanço de era). Ficou no acaso nas duas calibrações (AUC 0,52
         // com 3 replays e 0,50 com 21): só informativo.
         weight: 0,
-        compute: (a, b) => ({
-          label: 'Formato da curva de APM',
-          a: `${a.apmCurve.length} min`,
-          b: `${b.apmCurve.length} min`,
-          similarity: curveSimilarity(a.apmCurve, b.apmCurve),
-        }),
+        sim: (a, b) => curveSimilarity(a.apmCurve, b.apmCurve),
+        show: (a, b) => ({ a: `${a.apmCurve.length} min`, b: `${b.apmCurve.length} min` }),
       },
       // O ritmo fino entre ações é o mais próximo de "keystroke dynamics" que o replay permite.
       weighted(2, dist('Intervalo entre ações', (f) => f.intervals, INTERVAL_BINS)),
@@ -961,7 +1052,12 @@ export function compareProfiles(
   // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
   const neitherUsesGroups = a.features.cgAssignKeys === null && b.features.cgAssignKeys === null
   const groups: GroupResult[] = GROUP_SPECS.map((g) => {
-    const components = g.specs.map((s) => ({ ...s.compute(a.features, b.features), weight: s.weight ?? 1 }))
+    const components = g.specs.map((s) => ({
+      label: s.label,
+      ...s.show(a.features, b.features),
+      similarity: s.sim(a.features, b.features),
+      weight: specWeight(s, a.features, b.features),
+    }))
     if (neitherUsesGroups && (g.id === 'grupos' || g.id === 'uso-grupos'))
       for (const c of components) c.similarity = null
     let wsum = 0
@@ -975,7 +1071,7 @@ export function compareProfiles(
       id: g.id,
       label: g.label,
       level: g.level,
-      weight: g.weight,
+      weight: groupWeight(g),
       description: g.description,
       similarity: wsum ? total / wsum : null,
       components,
@@ -984,6 +1080,92 @@ export function compareProfiles(
 
   if (!opts.behaviorOnly) groups.push(civGroup(a, b, civName))
   return { score: weightedScore(groups), groups }
+}
+
+/** Peso do grupo: o aprendido pela calibração semanal (CALIBRATION.groupWeights) ou o fixo do GROUP_SPECS. */
+const groupWeight = (g: GroupSpec) => CALIBRATION.groupWeights?.[g.id] ?? g.weight
+
+/**
+ * Parecença de cada grupo, só os números (na ordem de GROUP_SPECS e com o grupo "deuses" no fim, se pedido). É o
+ * mesmo cálculo de compareProfiles sem montar os textos de exibição, que custavam ~70% do tempo no cálculo diário.
+ */
+export function groupSimilarities(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): (number | null)[] {
+  const fa = a.features
+  const fb = b.features
+  const neitherUsesGroups = fa.cgAssignKeys === null && fb.cgAssignKeys === null
+  const out: (number | null)[] = []
+  for (const g of GROUP_SPECS) {
+    if (neitherUsesGroups && (g.id === 'grupos' || g.id === 'uso-grupos')) {
+      out.push(null)
+      continue
+    }
+    let wsum = 0
+    let total = 0
+    for (const s of g.specs) {
+      if (s.weight === 0) continue
+      const sim = s.sim(fa, fb)
+      if (sim === null) continue
+      const w = specWeight(s, fa, fb)
+      if (!w) continue
+      wsum += w
+      total += w * sim
+    }
+    out.push(wsum ? total / wsum : null)
+  }
+  if (!opts.behaviorOnly) out.push(civSimilarity(a, b))
+  return out
+}
+
+/** Ids dos grupos na ordem de groupSimilarities (com "deuses" no fim). */
+export const GROUP_IDS = [...GROUP_SPECS.map((g) => g.id), 'deuses']
+
+/** A nota de compareProfiles(a, b, _, opts).score, sem os textos de exibição (3x mais rápida). */
+export function scoreProfiles(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): number {
+  const sims = groupSimilarities(a, b, opts)
+  let wsum = 0
+  let total = 0
+  for (let i = 0; i < sims.length; i++) {
+    const id = GROUP_IDS[i]!
+    const sim = sims[i] ?? (id === 'selecao' ? null : MISSING_GROUP_PRIOR)
+    if (sim === null) continue
+    const w = i < GROUP_SPECS.length ? groupWeight(GROUP_SPECS[i]!) : CIV_WEIGHT
+    wsum += w
+    total += w * sim
+  }
+  return wsum ? total / wsum : 0
+}
+
+/** Nota combinada a partir das parecenças por grupo (mesma regra de weightedScore), com pesos à escolha. */
+export function combineGroups(sims: (number | null)[], weights: number[]): number {
+  let wsum = 0
+  let total = 0
+  for (let i = 0; i < sims.length; i++) {
+    const sim = sims[i] ?? (GROUP_IDS[i] === 'selecao' ? null : MISSING_GROUP_PRIOR)
+    if (sim === null) continue
+    wsum += weights[i]!
+    total += weights[i]! * sim
+  }
+  return wsum ? total / wsum : 0
+}
+
+/** Pesos atuais dos grupos, na ordem de GROUP_IDS. */
+export const currentGroupWeights = () => [...GROUP_SPECS.map(groupWeight), CIV_WEIGHT]
+
+/**
+ * Chance de ser a mesma pessoa para uma nota, pela curva logística da calibração semanal (pares da mesma conta
+ * divididos em metades × contas que estiveram na mesma partida). null sem calibração.
+ */
+export function calibratedChance(score: number): number | null {
+  const l = CALIBRATION.logistic
+  if (!l) return null
+  return 1 / (1 + Math.exp(-(l.a * score + l.b)))
+}
+
+function civSimilarity(a: ProfileFingerprint, b: ProfileFingerprint): number {
+  const ids = [...new Set([...a.civs.keys(), ...b.civs.keys()])]
+  const da = normalize(ids.map((id) => a.civs.get(id) ?? 0)) ?? []
+  const db = normalize(ids.map((id) => b.civs.get(id) ?? 0)) ?? []
+  return distSimilarity(da, db)
 }
 
 function civGroup(a: ProfileFingerprint, b: ProfileFingerprint, civName: CivNamer): GroupResult {
@@ -1037,7 +1219,7 @@ export interface Ranking {
 export function rankAgainst(target: ProfileFingerprint, others: ProfileFingerprint[], civName?: CivNamer, opts?: CompareOptions): Ranking {
   const ranked = others
     .filter((o) => o.key !== target.key)
-    .map((profile) => ({ profile, score: compareProfiles(target, profile, civName, opts).score }))
+    .map((profile) => ({ profile, score: scoreProfiles(target, profile, opts) }))
     .sort((x, y) => y.score - x.score)
   return { ranked, selfScore: selfSimilarity(target, civName, opts) }
 }
@@ -1047,7 +1229,7 @@ export function selfSimilarity(p: ProfileFingerprint, civName?: CivNamer, opts?:
   const singles = p.replays.map((r, i) => aggregateFingerprints(`${p.key}#${i}`, [r]))
   const scores: number[] = []
   for (let i = 0; i < singles.length; i++)
-    for (let j = i + 1; j < singles.length; j++) scores.push(compareProfiles(singles[i]!, singles[j]!, civName, opts).score)
+    for (let j = i + 1; j < singles.length; j++) scores.push(scoreProfiles(singles[i]!, singles[j]!, opts))
   return mean(scores)
 }
 
