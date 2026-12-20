@@ -1,4 +1,4 @@
-import { type WeightGroupId, type WeightProfile } from './weightProfiles.js'
+import { WEIGHT_PROFILES, type WeightGroupId, type WeightProfile } from './weightProfiles.js'
 import { TICKS_PER_SECOND, type CommandLog, type GameCommand } from './commands.js'
 import type { PlayerSetup } from './setup.js'
 import { CALIBRATION } from './calibration.js'
@@ -852,6 +852,8 @@ export interface Comparison {
   /** Nota só dos primeiros EARLY_MINUTES minutos, ou null quando algum perfil não tem esse trecho. */
   earlyScore: number | null
   groups: GroupResult[]
+  /** Perfil Combinado: a nota de cada perfil que entrou na média (os grupos e as notas acima são os do Padrão). */
+  parts?: { id: string; label: string; score: number }[]
 }
 
 /** Junta a nota da partida inteira com a dos primeiros minutos (EARLY_SHARE), quando existe. */
@@ -1153,6 +1155,11 @@ const profileGroupWeight = (p: WeightProfile | undefined, gi: number) =>
     ? (p?.groupWeights?.[GROUP_SPECS[gi]!.id as WeightGroupId] ?? groupWeight(GROUP_SPECS[gi]!))
     : (p?.groupWeights?.deuses ?? CIV_WEIGHT)
 
+const meanOf = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / (xs.length || 1)
+
+/** Perfis que entram no Combinado (sem outro Combinado dentro). */
+const combinedParts = (p: WeightProfile) => (p.combine ?? []).map((id) => WEIGHT_PROFILES.find((x) => x.id === id)).filter((x): x is WeightProfile => !!x && !x.combine)
+
 const profileEarlyShare = (p: WeightProfile | undefined) => p?.earlyShare ?? EARLY_SHARE
 
 /** Leva a nota do perfil para a escala do Padrão (WeightProfile.scale), entre 0 e 1. */
@@ -1167,6 +1174,11 @@ export function compareProfiles(
   civName: CivNamer = (id) => `#${id}`,
   opts: CompareOptions = {},
 ): Comparison {
+  if (opts.profile?.combine) {
+    const parts = combinedParts(opts.profile).map((p) => ({ p, c: compareProfiles(a, b, civName, { ...opts, profile: p }) }))
+    const base = parts[0]!.c
+    return { ...base, score: meanOf(parts.map((x) => x.c.score)), parts: parts.map(({ p, c }) => ({ id: p.id, label: p.label, score: c.score })) }
+  }
   // Nenhum dos dois usa Ctrl+N: "0 por minuto" dos dois lados dava 100% nos grupos de controle, o sinal de maior peso.
   // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
   const neitherUsesGroups = a.features.cgAssignKeys === null && b.features.cgAssignKeys === null
@@ -1247,6 +1259,7 @@ export const GROUP_IDS = [...GROUP_SPECS.map((g) => g.id), 'deuses']
 
 /** A nota de compareProfiles(a, b, _, opts).score, sem os textos de exibição (3x mais rápida). */
 export function scoreProfiles(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): number {
+  if (opts.profile?.combine) return meanOf(combinedParts(opts.profile).map((p) => scoreProfiles(a, b, { ...opts, profile: p })))
   const p = opts.profile
   return mixEarly(
     profileScale(p, coreScore(a, b, opts)),

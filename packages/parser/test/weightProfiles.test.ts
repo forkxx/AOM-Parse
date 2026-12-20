@@ -25,9 +25,9 @@ async function zapata(): Promise<[ProfileFingerprint, ProfileFingerprint, Profil
 }
 
 describe('perfis de pesos da %', () => {
-  it('são 5, com ids únicos, e o Padrão é o primeiro', () => {
-    expect(WEIGHT_PROFILES).toHaveLength(5)
-    expect(new Set(WEIGHT_PROFILES.map((p) => p.id)).size).toBe(5)
+  it('são 6 (5 e o Combinado), com ids únicos, e o Padrão é o primeiro', () => {
+    expect(WEIGHT_PROFILES).toHaveLength(6)
+    expect(new Set(WEIGHT_PROFILES.map((p) => p.id)).size).toBe(6)
     expect(WEIGHT_PROFILES[0]!.id).toBe(DEFAULT_WEIGHT_PROFILE_ID)
     expect(weightProfile('não existe').id).toBe(DEFAULT_WEIGHT_PROFILE_ID)
   })
@@ -78,5 +78,16 @@ describe('perfis de pesos da %', () => {
     const otherGods = { ...gdm, civs: new Map([[999, 1]]) }
     expect(scoreProfiles(br, otherGods, { profile })).toBeCloseTo(scoreProfiles(br, gdm, { profile }), 10)
     expect(scoreProfiles(br, otherGods)).not.toBeCloseTo(scoreProfiles(br, gdm), 4)
+  })
+  it('o Combinado é a média dos outros 5, no cálculo rápido e no relatório', async () => {
+    const [br, gdm] = await zapata()
+    const comb = weightProfile('combinado')
+    const parts = WEIGHT_PROFILES.filter((p) => !p.combine)
+    expect(comb.combine).toEqual(parts.map((p) => p.id))
+    const mean = parts.reduce((s, p) => s + scoreProfiles(br, gdm, { profile: p }), 0) / parts.length
+    expect(scoreProfiles(br, gdm, { profile: comb })).toBeCloseTo(mean, 10)
+    const c = compareProfiles(br, gdm, undefined, { profile: comb })
+    expect(c.score).toBeCloseTo(mean, 10)
+    expect(c.parts?.map((x) => x.id)).toEqual(parts.map((p) => p.id))
   })
 })

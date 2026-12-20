@@ -26,6 +26,11 @@ export interface WeightProfile {
    * mesma coisa em todos os perfis (ciclo 10 do estudo).
    */
   scale?: { a: number; b: number }
+  /**
+   * Perfil que junta outros: a nota é a média das notas dos perfis listados (ids), cada um na sua escala ajustada.
+   * Os outros campos são ignorados.
+   */
+  combine?: readonly string[]
 }
 
 export const DEFAULT_WEIGHT_PROFILE_ID = 'padrao'
@@ -72,6 +77,15 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     groupWeights: { deuses: 0, abertura: 0, mix: 0.5 },
     earlyShare: 0.7,
     scale: { a: 0.898, b: 0.028 },
+  },
+  {
+    // Ciclo 11: a média dos 5 empatou com o Padrão em AUC (0,913 contra 0,912), mas pôs a outra metade da conta em 1º
+    // em 91% das vezes (85% no Padrão) e baixou o par falso mais alto de 69% para 67%. Mínimo, máximo, mediana e médias
+    // de 2 ou 3 perfis não foram melhores no conjunto (docs/perfis-de-pesos.md).
+    id: 'combinado',
+    label: 'Combinado',
+    summary: 'A média dos 5 perfis: não depende de um jeito só de pesar, e o relatório mostra a nota de cada um.',
+    combine: [DEFAULT_WEIGHT_PROFILE_ID, 'teclado', 'maos', 'macro', 'conta-nova'],
   },
 ]
 

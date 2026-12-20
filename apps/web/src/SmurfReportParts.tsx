@@ -346,6 +346,7 @@ export function ContributionChart({
   emptyNote,
   split,
   profileLabel,
+  parts,
 }: {
   rows: Contribution[]
   groups: GroupResult[]
@@ -354,6 +355,8 @@ export function ContributionChart({
   split?: { full: number; early: number | null; share?: number }
   /** Perfil de pesos em uso, quando não é o Padrão (o nome aparece na explicação). */
   profileLabel?: string
+  /** Perfil Combinado: a nota de cada perfil que entrou na média. */
+  parts?: { id: string; label: string; score: number }[]
   nameA: string
   nameB: string
   /** Frase para grupos sem semelhança (ex.: deuses sem nada em comum). */
@@ -372,7 +375,22 @@ export function ContributionChart({
         </p>
       )}
       <p className="muted">Cada bloco é quanto o hábito somou: semelhança × peso. Um hábito de peso 3 conta três vezes mais que um de peso 1. Toque numa linha para ver as métricas.</p>
-      {profileLabel && (
+      {parts && parts.length > 0 && (
+        <>
+          <p className="muted">
+            No perfil <strong>Combinado</strong> a nota é a média dos {parts.length} perfis
+            {' '}({parts.filter((x) => x.score >= MODERATE).length} de {parts.length} dão 60% ou mais). Os blocos abaixo são os do Padrão.
+          </p>
+          <ul className="chips combined-parts">
+            {parts.map((x) => (
+              <li key={x.id}>
+                {x.label} <b>{pct(x.score)}</b>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {profileLabel && !parts && (
         <p className="muted">
           Pesos do perfil <strong>{profileLabel}</strong>. A soma dos blocos é levada para a escala do Padrão, para 60% e 70% quererem dizer a mesma coisa em
           todos os perfis.

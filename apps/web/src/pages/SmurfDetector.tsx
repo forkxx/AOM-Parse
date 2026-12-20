@@ -1802,7 +1802,7 @@ function PairBody({
         }}
       />
       <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
-      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={{ full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
+      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={c.parts ? undefined : { full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} parts={c.parts} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
       <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
       {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
       <div id="teclas">
