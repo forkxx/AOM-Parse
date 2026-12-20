@@ -810,6 +810,33 @@ export function cosineSimilarity(p: number[], q: number[]): number {
   return na && nb ? dot / Math.sqrt(na * nb) : 0
 }
 
+/**
+ * Parte de cada tecla (1..9, 0) nos Ctrl+N das 92 contas da bancada de 20/12/2026. Coincidir em Ctrl+1 e Ctrl+2, que
+ * quase todo mundo usa, diz pouco; coincidir em Ctrl+7 ou Ctrl+9 diz muito.
+ */
+export const CONTROL_GROUP_KEY_SHARE = [0.469, 0.233, 0.135, 0.05, 0.057, 0.023, 0.01, 0.017, 0.004, 0.001] as const
+/** Peso de cada tecla pela raridade (−log da parte). */
+const KEY_RARITY = CONTROL_GROUP_KEY_SHARE.map((x) => -Math.log(x + 0.01))
+
+/**
+ * Cosseno com cada tecla pesada pela raridade (KEY_RARITY). Na bancada (ciclo 14 de docs/perfis-de-pesos.md), os pares
+ * de pessoas diferentes com 60% ou mais caíram de 80 para 57, sem mexer na posição dos pares reais.
+ */
+export function rarityCosineSimilarity(p: number[], q: number[]): number {
+  let dot = 0
+  let na = 0
+  let nb = 0
+  for (let i = 0; i < Math.max(p.length, q.length); i++) {
+    const w = KEY_RARITY[i] ?? 1
+    const a = (p[i] ?? 0) * w
+    const b = (q[i] ?? 0) * w
+    dot += a * b
+    na += a * a
+    nb += b * b
+  }
+  return na && nb ? dot / Math.sqrt(na * nb) : 0
+}
+
 /** Similaridade do formato de duas curvas, só nos minutos que as duas têm. */
 function curveSimilarity(a: number[], b: number[]): number | null {
   const len = Math.min(a.length, b.length)
@@ -988,9 +1015,9 @@ export const GROUP_SPECS: GroupSpec[] = [
     description:
       'Quais teclas o jogador usa para criar grupos (Ctrl+N), o que vai em cada uma, a rotina dos primeiros minutos e a frequência. O replay grava cada Ctrl+N, então isto é medido de verdade. Na pesquisa, é o sinal que mais identifica um jogador.',
     specs: [
-      dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity, (f) => f.events?.cgAssign),
+      dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS, true, rarityCosineSimilarity, (f) => f.events?.cgAssign),
       dist('Tecla × o que vai no grupo', (f) => f.cgRoleKeys, ROLE_KEY_LABELS, true, cosineSimilarity, (f) => f.events?.cgAssign),
-      weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, cosineSimilarity, (f) => f.events?.cgAssign)),
+      weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, rarityCosineSimilarity, (f) => f.events?.cgAssign)),
       // Peso cheio desde 20/12/2026: com 83 replays e o par SoniC/Excalibur, a outra metade da conta foi de 81% para 86%
       // em 1º e os pares falsos com 60% ou mais de 93 para 80 (docs/perfis-de-pesos.md, ciclo 12).
       scalar('Primeiro Ctrl+N (s)', (f) => f.cgFirstSec, 0.5, (x) => num(x, 0), log1p),
@@ -1007,7 +1034,7 @@ export const GROUP_SPECS: GroupSpec[] = [
     description:
       'Ordens dadas às unidades ou construções de um grupo salvo (pelo menos 60% em comum), como se o jogador tivesse apertado a tecla do grupo antes. A tecla em si não fica no replay; é deduzida.',
     specs: [
-      dist('Grupo que recebe as ordens', (f) => f.cgUseKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity),
+      dist('Grupo que recebe as ordens', (f) => f.cgUseKeys, CONTROL_GROUP_KEYS, true, rarityCosineSimilarity),
       scalar('Ordens dadas via grupo', (f) => f.cgCommandFrac, 0.15, pct),
     ],
   },
