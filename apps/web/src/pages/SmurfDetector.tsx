@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
 import {
   FINGERPRINT_VERSION,
   GROUP_SPECS,
@@ -171,6 +171,10 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const [pair, setPair] = useState<[string, string] | null>(null)
   /** Andamento da análise ao vivo (some no fim). */
   const [progress, setProgress] = useState<{ text: string; done: number; total: number } | null>(null)
+  /** Andamento de cada conta pedida (para o resumo com os círculos e a % geral). */
+  const [accounts, setAccounts] = useState<AccountProgress[]>([])
+  const setAccount = (id: number, patch: Partial<AccountProgress>) =>
+    setAccounts((list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a)))
   const cancelRef = useRef(false)
   const toast = useToast()
 
@@ -262,6 +266,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     if (!ids.length) return
     setBusy(true)
     setLog([])
+    setAccounts(ids.map((id) => ({ id, phase: 'todo', done: 0, total: 0 })))
     setSuspects((s) => [...new Set([...s, ...ids.map(String)])])
     const seenMatches = new Set(entries.map((e) => e.source))
     cancelRef.current = false
@@ -270,6 +275,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       if (cancelRef.current) break
       try {
         say({ kind: 'info', text: `Perfil ${id}: buscando partidas…` })
+        setAccount(id, { phase: 'search' })
         setProgress({ text: `Perfil ${id}: buscando partidas…`, done: 0, total: 0 })
         trackProfile(id)
         // O histórico guardado pelo coletor tem as partidas cujo replay o aomstats já apagou (depois de um patch). A
@@ -369,22 +375,33 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         }
         if (!chosen.length) {
           say({ kind: 'error', text: `Perfil ${id}: nenhuma partida com replay no aomstats, na World's Edge nem no histórico guardado.` })
+          setAccount(id, { phase: 'failed' })
           continue
         }
         let ok = 0
         let fromDb = 0
         let fromWe = 0
+        /** Partidas cujo arquivo na fonte está vazio (envio do jogo que falhou): resumidas numa linha só. */
+        let empty = 0
+        setAccount(id, { phase: 'read', done: 0, total: chosen.length })
         /** Baixa o replay (nada para as partidas que já vieram do banco ou de outra conta). */
         const download = async (m: Candidate): Promise<{ bytes: Uint8Array; we: boolean } | null> => {
           if (m.stored || seenMatches.has(`match:${m.id}`)) return null
           if (!m.replay) return { bytes: await downloadWorldsEdgeReplay(m.id), we: true }
+          let bytes: Uint8Array
           try {
-            return { bytes: await downloadReplay(m.replay), we: false }
+            bytes = await downloadReplay(m.replay)
           } catch (err) {
             // O aomstats pode ter apagado o arquivo: tenta a World's Edge.
             if (err instanceof BlockedError) throw err
             return { bytes: await downloadWorldsEdgeReplay(m.id), we: true }
           }
+          // Arquivo de poucos bytes no aomstats (envio que falhou): a World's Edge pode ter o replay inteiro.
+          if (bytes.length < 1024) {
+            const we = await downloadWorldsEdgeReplay(m.id).catch(() => null)
+            if (we && we.length >= 1024) return { bytes: we, we: true }
+          }
+          return { bytes, we: false }
         }
         let i = 0
         // Os próximos 2 replays já baixam enquanto o atual é lido no Web Worker.
@@ -393,7 +410,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             say({ kind: 'info', text: `Perfil ${id}: parado a pedido, com ${ok} de ${chosen.length} replays.` })
             break
           }
-          setProgress({ text: `Perfil ${id}: lendo replays`, done: i++, total: chosen.length })
+          setProgress({ text: `Perfil ${id}: lendo replays`, done: i, total: chosen.length })
+          setAccount(id, { done: i })
+          i++
           const source = `match:${m.id}`
           if (seenMatches.has(source)) {
             ok++
@@ -424,10 +443,18 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             if (replay.commandsError) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commandsError}).` })
             ok++
           } catch (err) {
-            say({ kind: 'error', text: `Partida ${m.id}: ${describe(err)}` })
+            // O erro volta do Web Worker só como texto.
+            if (err instanceof Error && /^Arquivo vazio/.test(err.message)) empty++
+            else say({ kind: 'error', text: `Partida ${m.id}: ${describe(err)}` })
             if (err instanceof BlockedError) break
           }
         }
+        if (empty)
+          say({
+            kind: 'info',
+            text: `Perfil ${id}: ${empty} partida${empty === 1 ? '' : 's'} sem replay de verdade na fonte (o jogo enviou um arquivo vazio); ficaram de fora.`,
+          })
+        setAccount(id, { phase: ok ? 'done' : 'failed', done: chosen.length })
         say({
           kind: 'info',
           text: `Perfil ${id}: ${ok} de ${chosen.length} replays analisados${
@@ -436,6 +463,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         })
       } catch (err) {
         say({ kind: 'error', text: `Perfil ${id}: ${describe(err)}` })
+        setAccount(id, { phase: 'failed' })
       }
     }
     setProgress(null)
@@ -466,6 +494,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     if (!files?.length) return
     setBusy(true)
     setLog([])
+    setAccounts([])
     const next: Entry[] = []
     let uploaded = 0
     let alreadyIn = 0
@@ -512,6 +541,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     setRegions({})
     setSuspects([])
     setLog([])
+    setAccounts([])
     setPair(null)
     setToSave(null)
   }
@@ -650,7 +680,16 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           : 'Bônus: envie replays (.mythrec / .mythrec.gz). Cada jogador vira um perfil, e as impressões digitais (não o arquivo) entram no banco para ajudar as próximas análises.'}
       </label>
 
-      {busy && <AnalysisSteps progress={progress} fromProfiles={!!progress && /^Perfil/.test(progress.text)} />}
+      {(busy || log.length > 0) && (
+        <AnalysisPanel
+          busy={busy}
+          progress={progress}
+          fromProfiles={accounts.length > 0}
+          accounts={accounts}
+          log={log}
+          saveStatus={linkState.status}
+        />
+      )}
       {perProfile === ALL && !busy && !entries.length && (
         <p className="muted small">
           "Todos" lê todas as partidas da conta que tiverem replay (banco, aomstats e World's Edge). Pode levar vários minutos e
@@ -658,15 +697,6 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         </p>
       )}
 
-      {log.length > 0 && (
-        <ul className="smurf-log">
-          {log.map((s, i) => (
-            <li key={i} className={s.kind === 'error' ? 'error' : 'muted'}>
-              {s.text}
-            </li>
-          ))}
-        </ul>
-      )}
 
       {missing.length > 0 && !busy && (
         <section className="notice warning no-replays">
@@ -1000,36 +1030,172 @@ function ProfilesTable({
   )
 }
 
-/** Etapas da análise, com a atual girando e as feitas com ✓. */
-function AnalysisSteps({ progress, fromProfiles }: { progress: { text: string; done: number; total: number } | null; fromProfiles: boolean }) {
+/** Andamento de uma conta pedida na análise por perfil. */
+type AccountProgress = { id: number; phase: 'todo' | 'search' | 'read' | 'done' | 'failed'; done: number; total: number }
+
+/** Quanto da conta já foi feito, de 0 a 1 (buscar as partidas conta 5%, ler os replays o resto). */
+function accountFraction(a: AccountProgress): number {
+  if (a.phase === 'done' || a.phase === 'failed') return 1
+  if (a.phase === 'search') return 0.05
+  if (a.phase === 'read') return 0.05 + 0.95 * (a.total ? Math.min(a.done / a.total, 1) : 0)
+  return 0
+}
+
+/** % geral da análise: a média das contas, ou os arquivos lidos quando os replays foram enviados. */
+function overallPercent(busy: boolean, accounts: AccountProgress[], progress: { done: number; total: number } | null): number {
+  if (accounts.length) return Math.round((accounts.reduce((sum, a) => sum + accountFraction(a), 0) / accounts.length) * 100)
+  if (!busy) return 100
+  return progress?.total ? Math.round((progress.done / progress.total) * 100) : 0
+}
+
+type Step = { label: string; state: 'done' | 'now' | 'todo'; note: string | null }
+
+function analysisSteps(busy: boolean, progress: { text: string; done: number; total: number } | null, fromProfiles: boolean, saveStatus: SaveState['status']): Step[] {
+  const save: Step = {
+    label: 'Salvar o relatório com link',
+    state: busy ? 'todo' : saveStatus === 'saved' ? 'done' : saveStatus === 'saving' ? 'now' : 'todo',
+    note: null,
+  }
+  if (!busy)
+    return [
+      ...(fromProfiles ? [{ label: 'Buscar partidas e replays', state: 'done' as const, note: null }] : []),
+      { label: 'Ler replays', state: 'done', note: null },
+      { label: 'Montar perfis e comparar as contas', state: 'done', note: null },
+      save,
+    ]
   const reading = !!progress && /lendo replays/i.test(progress.text)
-  const steps = [
-    ...(fromProfiles ? [{ label: 'Buscar partidas e replays', state: reading ? 'done' : 'now', note: !reading ? progress?.text.replace(/^Perfil \d+: /, '') : null }] : []),
+  return [
+    ...(fromProfiles
+      ? [{ label: 'Buscar partidas e replays', state: reading ? ('done' as const) : ('now' as const), note: !reading ? (progress?.text.replace(/^Perfil \d+: /, '') ?? null) : null }]
+      : []),
     {
       label: 'Ler replays',
       state: reading ? 'now' : fromProfiles ? 'todo' : progress ? 'now' : 'todo',
       note: reading && progress && progress.total ? `${progress.done} de ${progress.total}` : null,
     },
     { label: 'Montar perfis e comparar as contas', state: 'todo', note: null },
-    { label: 'Salvar o relatório com link', state: 'todo', note: null },
+    save,
   ]
+}
+
+const PANEL_OPEN_KEY = 'smurf-analysis-open'
+
+/**
+ * Andamento da análise, recolhível: o resumo (etapas em círculos, um círculo por conta enchendo e a % geral) fica
+ * sempre à vista; aberto, mostra também as etapas por extenso e o registro de cada conta e partida.
+ */
+function AnalysisPanel({
+  busy,
+  progress,
+  fromProfiles,
+  accounts,
+  log,
+  saveStatus,
+}: {
+  busy: boolean
+  progress: { text: string; done: number; total: number } | null
+  fromProfiles: boolean
+  accounts: AccountProgress[]
+  log: Status[]
+  saveStatus: SaveState['status']
+}) {
+  const [open, setOpen] = useState(() => {
+    try {
+      return localStorage.getItem(PANEL_OPEN_KEY) !== '0'
+    } catch {
+      return true
+    }
+  })
+  const toggle = () =>
+    setOpen((o) => {
+      try {
+        localStorage.setItem(PANEL_OPEN_KEY, o ? '0' : '1')
+      } catch {
+        /* sem localStorage (modo privado): só não lembra */
+      }
+      return !o
+    })
+  const steps = analysisSteps(busy, progress, fromProfiles, saveStatus)
+  const pct = overallPercent(busy, accounts, progress)
+  const errors = log.filter((s) => s.kind === 'error').length
+  const finished = accounts.filter((a) => a.phase === 'done' || a.phase === 'failed').length
+  const current = steps.find((st) => st.state === 'now')
   return (
-    <div className="smurf-progress analysis-steps" role="status" aria-live="polite">
-      <ol>
-        {steps.map((st) => (
-          <li key={st.label} className={`step-${st.state}`}>
-            <i aria-hidden="true">{st.state === 'done' ? '✓' : ''}</i>
-            <span>{st.label}</span>
-            {st.note && <small className="muted">{st.note}</small>}
-          </li>
-        ))}
-      </ol>
-      {progress && (
-        <div className={`progress${progress.total ? '' : ' indeterminate'}`}>
-          <i style={progress.total ? { width: `${(progress.done / progress.total) * 100}%` } : undefined} />
+    <section className={`analysis-panel${open ? ' open' : ''}`} role="status" aria-live="polite">
+      <button type="button" className="ap-head" aria-expanded={open} onClick={toggle}>
+        <span className="ap-chevron" aria-hidden="true">
+          ▸
+        </span>
+        <strong>{busy ? 'Analisando' : 'Análise concluída'}</strong>
+        <ol className="ap-dots analysis-steps" aria-label="Etapas">
+          {steps.map((st) => (
+            <li key={st.label} className={`step-${st.state}`} title={st.label}>
+              <i aria-hidden="true">{st.state === 'done' ? '✓' : ''}</i>
+            </li>
+          ))}
+        </ol>
+        <span className="ap-pct">{pct}%</span>
+        {errors > 0 && (
+          <span className="ap-errors">
+            {errors} aviso{errors === 1 ? '' : 's'}
+          </span>
+        )}
+        <span className="ap-toggle muted small">{open ? 'recolher' : 'detalhes'}</span>
+      </button>
+      <div className="ap-summary">
+        {accounts.length > 0 && (
+          <div className="ap-accounts">
+            <span className="muted small">
+              {finished} de {accounts.length} conta{accounts.length === 1 ? '' : 's'}
+            </span>
+            <ol>
+              {accounts.map((a, i) => {
+                const f = accountFraction(a)
+                const label =
+                  a.phase === 'read' ? `lendo ${a.done} de ${a.total}` : a.phase === 'search' ? 'buscando partidas' : a.phase === 'done' ? 'pronta' : a.phase === 'failed' ? 'sem replays lidos' : 'na fila'
+                return (
+                  <li
+                    key={a.id}
+                    className={`ap-acct ap-${a.phase}`}
+                    style={{ '--p': `${f * 100}%` } as CSSProperties}
+                    title={`Perfil ${a.id}: ${label}`}
+                    aria-label={`Perfil ${a.id}: ${label}`}
+                  >
+                    <b>{a.phase === 'done' ? '✓' : a.phase === 'failed' ? '×' : a.phase === 'todo' ? i + 1 : `${Math.round(f * 100)}%`}</b>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
+        )}
+        <div className={`progress${busy && !accounts.length && !progress?.total ? ' indeterminate' : ''}`}>
+          <i className={busy ? undefined : accounts.length && accounts.every((a) => a.phase === 'failed') ? 'failed' : 'done'} style={busy && !accounts.length && !progress?.total ? undefined : { width: `${pct}%` }} />
+        </div>
+        {!open && busy && (progress || current) && <p className="ap-now muted small">{progress?.text ?? current?.label}</p>}
+      </div>
+      {open && (
+        <div className="ap-body">
+          <ol className="analysis-steps ap-list">
+            {steps.map((st) => (
+              <li key={st.label} className={`step-${st.state}`}>
+                <i aria-hidden="true">{st.state === 'done' ? '✓' : ''}</i>
+                <span>{st.label}</span>
+                {st.note && <small className="muted">{st.note}</small>}
+              </li>
+            ))}
+          </ol>
+          {log.length > 0 && (
+            <ul className="smurf-log">
+              {log.map((s, i) => (
+                <li key={i} className={s.kind === 'error' ? 'error' : 'muted'}>
+                  {s.text}
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
-    </div>
+    </section>
   )
 }
 
