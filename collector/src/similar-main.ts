@@ -11,6 +11,7 @@ import { loadRows, saveCache } from './load-rows.js'
 import { computeSimilarityParallel } from './similarity-parallel.js'
 import { buildHealth, suspiciousPairs } from './daily-extras.js'
 import { computeRegions, diffSql, regionTable, similarityTables, type TableRows } from './similarity.js'
+import { cachedState, readTablesCache, saveTablesCache, stateOf, TABLES_STATE_KEY } from './tables-cache.js'
 
 const env = process.env
 const token = env.CLOUDFLARE_API_TOKEN
@@ -85,7 +86,22 @@ const diffs: { table: string; sql: string[]; written: number; deleted: number; r
 const chosen: typeof diffs = []
 const skipped: string[] = []
 const states = new Map<string, Record<string, unknown>[]>()
-for (const tb of tables) states.set(tb.table, await readAll(tb))
+// Estado atual das tabelas: do cache do workflow quando a marca do banco confere; senão, lido do banco.
+const tablesCache = readTablesCache(env.TABLES_CACHE)
+const [mark] = await db.query('SELECT value FROM meta WHERE key = ?', [TABLES_STATE_KEY])
+let stateReads = 0
+const fromCache: string[] = []
+for (const tb of tables) {
+  const hit = cachedState(tablesCache, mark?.value, tb.table)
+  if (hit) {
+    states.set(tb.table, hit)
+    fromCache.push(tb.table)
+  } else {
+    const rows = await readAll(tb)
+    stateReads += rows.length
+    states.set(tb.table, rows)
+  }
+}
 for (const name of PRIORITY) {
   const tb = tables.find((x) => x.table === name)
   if (!tb) continue
@@ -133,7 +149,20 @@ statements.push(meta('builds_health', JSON.stringify(health)))
 
 // A data do cálculo só muda quando as listas que o site baixa foram gravadas.
 if (chosen.some((d) => d.table === 'behavior')) statements.push(meta('similarity_computed_at', String(now)), meta('similarity_compared', String(result.compared)))
+// Marca do estado gravado: antes de tudo uma marca provisória (uma gravação que falhe no meio não pode bater com nenhum
+// cache) e a definitiva por último, que só fica no banco se todos os comandos deram certo.
+const stateAt = `${now}-${process.env.GITHUB_RUN_ID ?? 'local'}`
+statements.unshift(meta(TABLES_STATE_KEY, `gravando-${stateAt}`))
+statements.push(meta(TABLES_STATE_KEY, stateAt))
 for (const sql of statements) await db.query(sql)
+// Estado de cada tabela depois da gravação. A lista por par gravada só em parte fica fora (é relida no próximo cálculo).
+const nextStates: Record<string, Record<string, unknown>[]> = {}
+for (const d of diffs) {
+  const tb = tables.find((x) => x.table === d.table)!
+  if (!chosen.includes(d)) nextStates[d.table] = states.get(d.table)!
+  else if (!d.partial) nextStates[d.table] = stateOf(tb)
+}
+saveTablesCache(env.TABLES_CACHE, stateAt, nextStates)
 
 const diffLines = diffs.map(
   (d) => `${d.table}: ${chosen.includes(d) ? `${d.written} gravadas, ${d.deleted} apagadas${d.partial ? ' (parcial: o resto amanhã)' : ''}` : 'adiada'} (de ${d.rows})`,
@@ -143,6 +172,7 @@ const lines = [
   `Contas: ${result.profiles.length} (${result.compared} com partidas suficientes para comparar)`,
   `Pares guardados: ${result.similar.length}`,
   regionLine,
+  `Estado das tabelas: ${fromCache.length ? `do cache (${fromCache.join(', ')})` : 'sem cache'}${stateReads ? `; ${stateReads} linhas lidas do banco` : ''}`,
   `Linhas alteradas: ${diffLines.join('; ')}`,
   `Índice de comportamento: ${(behaviorJsonBytes / 1e6).toFixed(2)} MB em JSON → ${((blob.length * 3) / 4 / 1e6).toFixed(2)} MB em binário (gzip), ${parts} pedaços`,
   `Pares suspeitos: ${pairs.length}; builds com alarme: ${health.alarms.map((a) => a.build).join(', ') || 'nenhum'}`,

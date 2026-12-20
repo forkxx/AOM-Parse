@@ -51,9 +51,11 @@ export const BUILD_WINDOW_SECS = 7 * 86400
 export async function buildHealth(db: Db, now: number, minTotal = 10, maxErrorFrac = 0.2): Promise<BuildHealth> {
   const since = now - BUILD_WINDOW_SECS
   const counts = await db.query(
+    // Pelo índice de start (partidas jogadas nas últimas 2 semanas), sem varrer a tabela inteira: um patch novo só
+    // aparece em partidas recentes, e as antigas que o coletor ainda reprocessa não dizem nada sobre ele.
     `SELECT build, status, COUNT(*) AS n FROM matches
-     WHERE collected_at > ? AND build IS NOT NULL AND status IN ('parsed', 'error') GROUP BY build, status`,
-    [since],
+     WHERE start > ? AND collected_at > ? AND build IS NOT NULL AND status IN ('parsed', 'error') GROUP BY build, status`,
+    [since - BUILD_WINDOW_SECS, since],
   )
   const by = new Map<number, { total: number; errors: number }>()
   for (const r of counts) {

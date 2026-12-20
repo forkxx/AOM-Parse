@@ -62,11 +62,21 @@ jobs:
           path: .cache/fingerprints.json.gz
           key: fingerprints-${{ github.run_id }}
           restore-keys: fingerprints-
+      # Estado das tabelas calculadas como ficou na última gravação (collector/src/tables-cache.ts): sem ele, o cálculo relê
+      # as tabelas inteiras do banco para saber o que mudou.
+      - name: Restaurar o cache das tabelas calculadas
+        if: steps.check.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .cache/tables.json.gz
+          key: tables-${{ github.run_id }}
+          restore-keys: tables-
       - name: Calcular
         id: calc
         if: steps.check.outputs.ok == 'true'
         env:
           FINGERPRINT_CACHE: ${{ github.workspace }}/.cache/fingerprints.json.gz
+          TABLES_CACHE: ${{ github.workspace }}/.cache/tables.json.gz
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           NODE_OPTIONS: --max-old-space-size=6000
@@ -78,6 +88,12 @@ jobs:
         with:
           path: .cache/fingerprints.json.gz
           key: fingerprints-${{ github.run_id }}
+      - name: Guardar o cache das tabelas calculadas
+        if: always() && steps.check.outputs.ok == 'true' && hashFiles('.cache/tables.json.gz') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/tables.json.gz
+          key: tables-${{ github.run_id }}
       # Alarme de patch novo: um build com mais de 20% dos replays sem ler nos últimos 7 dias abre (ou comenta) uma issue.
       - name: Avisar build novo que o parser não lê (issue)
         if: steps.calc.outputs.patch_alarm != ''

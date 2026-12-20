@@ -73,3 +73,20 @@ describe('leitura incremental das impressões digitais', () => {
     expect(db.reads).toBe(6)
   })
 })
+
+describe('cache das tabelas calculadas', () => {
+  it('só confia no cache quando a marca do banco é a mesma', async () => {
+    const { cachedState, readTablesCache, saveTablesCache, stateOf } = await import('../src/tables-cache.js')
+    const { diffSql } = await import('../src/similarity.js')
+    const path = join(mkdtempSync(join(tmpdir(), 'tables-')), 'tables.json.gz')
+    const t = { table: 'hotkeys', cols: ['profile_id', 'name', 'replays', 'data'], pk: 1, rows: [[1, 'a', 3, '{"x":0.5}'], [2, "o'b", 4, '{}']] }
+    saveTablesCache(path, '100-1', { hotkeys: stateOf(t) })
+    const cache = readTablesCache(path)
+    expect(cachedState(cache, '100-1', 'hotkeys')).toHaveLength(2)
+    expect(cachedState(cache, 'gravando-100-1', 'hotkeys')).toBeNull()
+    expect(cachedState(cache, '100-1', 'profiles')).toBeNull()
+    expect(cachedState(cache, undefined, 'hotkeys')).toBeNull()
+    // O estado do cache se compara igual ao que foi gravado: nada a regravar no dia seguinte.
+    expect(diffSql(t, cachedState(cache, '100-1', 'hotkeys')!).written).toBe(0)
+  })
+})
