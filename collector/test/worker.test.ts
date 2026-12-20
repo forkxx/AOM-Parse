@@ -353,6 +353,60 @@ describe('Worker /history', () => {
     }
   })
 
+  it('serve a última situação das coletas quando a cota de leitura acaba', async () => {
+    const store = new Map<string, Response>()
+    vi.stubGlobal('caches', {
+      default: {
+        match: async (r: Request) => store.get(r.url)?.clone(),
+        put: async (r: Request, res: Response) => void store.set(r.url, res),
+      },
+    })
+    try {
+      const raw = new DatabaseSync(':memory:')
+      raw.exec(schema)
+      raw.exec(`INSERT INTO meta (key, value) VALUES ('collector_totals', '{"totals":{"replays":7},"sources":[],"at":1}')`)
+      const binding = d1Binding(raw)
+      let fail = false
+      const env = {
+        DB: {
+          ...binding,
+          prepare: (sql: string) => {
+            if (fail) throw new Error("D1_ERROR: 7500 Your account has exceeded D1's free tier daily row read limit.")
+            return binding.prepare(sql)
+          },
+        },
+      }
+      const good = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
+      expect(good.totals.replays).toBe(7)
+      store.delete('https://x/history/collector')
+      fail = true
+      const stale = await worker.fetch(new Request('https://x/history/collector'), env)
+      expect(stale.status).toBe(200)
+      expect(stale.headers.get('X-Last-Good')).toBeTruthy()
+      expect(stale.headers.get('Access-Control-Expose-Headers')).toContain('X-Last-Good')
+      expect((await stale.json()).totals.replays).toBe(7)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('conta os envios do site pela chave primária, sem varrer as partidas', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const binding = d1Binding(raw)
+    const sqls: string[] = []
+    const env = { DB: { ...binding, prepare: (sql: string) => (sqls.push(sql), binding.prepare(sql)) } }
+    const print = { slot: 1, data: { profileId: 5, name: 'a', features: { mix: [] } } }
+    const res = await worker.fetch(
+      new Request('https://x/history/upload', { method: 'POST', body: JSON.stringify({ guid: 'abcdefgh-1', version: 1, fingerprints: [print] }) }),
+      env,
+    )
+    expect(res.status).toBe(200)
+    const count = sqls.find((q) => /COUNT\(\*\) AS n FROM matches/.test(q))!
+    expect(count).toContain('match_id < 0')
+    expect(raw.prepare('EXPLAIN QUERY PLAN ' + count).all().map((r) => String(r.detail)).join()).toMatch(/PRIMARY KEY/)
+  })
+
   it('recebe Web Vitals e erros do site e devolve o p75 no painel de saúde', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)

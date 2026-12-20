@@ -111,6 +111,8 @@ function Meter({ value, max, label }: { value: number; max: number; label: strin
 export function Collections() {
   const [status, setStatus] = useState<CollectorStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** Quando o Worker serve a última situação boa (banco fora do ar ou sem cota): a data dessa cópia (unix). */
+  const [staleAt, setStaleAt] = useState<number | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -121,10 +123,14 @@ export function Collections() {
       }
       try {
         const res = await fetch(`${BASE}/history/collector`)
-        if (!res.ok) throw new Error(`O servidor respondeu ${res.status}.`)
+        if (!res.ok) {
+          const body = (await res.json().catch(() => ({}))) as { error?: string }
+          throw new Error(body.error ? `${body.error} (erro ${res.status}).` : `O servidor respondeu ${res.status}.`)
+        }
         const data = (await res.json()) as CollectorStatus
         if (alive) {
           setStatus(data)
+          setStaleAt(Number(res.headers.get('X-Last-Good')) || null)
           setError(null)
         }
       } catch (err) {
@@ -152,6 +158,12 @@ export function Collections() {
 
       {error && <p className="notice error">Não deu para ler a situação das coletas: {error}</p>}
       {!status && !error && <p className="muted">Carregando…</p>}
+      {status && staleAt && (
+        <p className="notice">
+          O banco não respondeu agora (provavelmente a cota de leituras do dia acabou; ela volta às 21h de Brasília). Mostrando a
+          última situação salva, de {dateTime(staleAt)}.
+        </p>
+      )}
 
       {status && <CollectionsBody status={status} />}
       <HealthPanel />

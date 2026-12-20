@@ -54,6 +54,9 @@ jobs:
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - name: Criar as tabelas do histórico
         if: steps.d1.outputs.ok == 'true'
+        # Com a cota de leitura do dia estourada o schema falha; o Worker é publicado mesmo assim (o schema roda de novo no
+        # próximo deploy).
+        continue-on-error: true
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}

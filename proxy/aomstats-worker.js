@@ -32,6 +32,8 @@ const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST',
   'Access-Control-Allow-Headers': 'Content-Type',
+  // O site lê X-Last-Good para avisar que está vendo a última cópia boa (banco fora do ar ou sem cota).
+  'Access-Control-Expose-Headers': 'X-Last-Good',
 }
 /** O D1 aceita até 2 MB por linha. */
 const MAX_REPORT_BYTES = 1_800_000
@@ -353,12 +355,14 @@ async function history(request, url, env) {
             .map((f) => ({ profile_id: f.profile_id, name: f.name, replays: n.get(f.profile_id), uploads: 0, last_match: null }))
             .sort((a, b) => b.replays - a.replays)
         }
-        // Último recurso (conta que só aparece em replays enviados pelo site): varre as impressões digitais.
+        // Último recurso (conta que só aparece em replays enviados pelo site): só as impressões digitais dos envios (id
+        // negativo, pela chave primária), sem varrer a tabela inteira. O + em profile_id impede o SQLite de trocar a chave
+        // primária pelo índice de profile_id, que percorreria todas as linhas.
         if (!results.length) {
           results = (
             await env.DB.prepare(
               `SELECT profile_id, name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
-               WHERE name LIKE ? ESCAPE '\\' AND profile_id IS NOT NULL GROUP BY profile_id ORDER BY replays DESC LIMIT 20`,
+               WHERE match_id < 0 AND name LIKE ? ESCAPE '\\' AND +profile_id IS NOT NULL GROUP BY +profile_id ORDER BY replays DESC LIMIT 20`,
             )
               .bind(`%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
               .all()
@@ -498,7 +502,9 @@ async function history(request, url, env) {
       return json({ status: 'exists', matchId: known.match_id })
     }
     if (!replace) {
-      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM matches WHERE replay_file = 'upload'").first()
+      // Envios do site têm id negativo: a contagem pela chave primária lê só os envios. A versão antiga (replay_file =
+      // 'upload') varria a tabela de partidas inteira a cada envio e gastou 8 dos 10 milhões de linhas lidas em 20/12.
+      const count = await env.DB.prepare('SELECT COUNT(*) AS n FROM matches WHERE match_id < 0').first()
       if (count.n >= MAX_UPLOADS) return json({ error: 'limite de envios atingido' }, 507)
     }
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(guid)))
@@ -756,15 +762,16 @@ export default {
  * à parte do cache normal. Se o D1 falhar (cota de leitura do dia estourada, erro 5xx) ou devolver a lista vazia
  * (cálculo diário no meio), o Worker serve essa cópia, marcada com X-Last-Good (a data em que foi guardada).
  */
-const LAST_GOOD = /^\/history\/(behavior|hotkeys|similar\/\d+)$/
+const LAST_GOOD = /^\/history\/(behavior|hotkeys|collector|similar\/\d+)$/
 const LAST_GOOD_SECS = 30 * 86400
 /** Uma resposta é "boa" quando é 200 e o Worker a deixou em cache por 5 minutos ou mais (as vazias ficam menos). */
-const isGood = (res) => res.status === 200 && Number((res.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] ?? 0) >= 300
+const isGood = (res, url) =>
+  res.status === 200 && (url.pathname === '/history/collector' || Number((res.headers.get('Cache-Control') || '').match(/max-age=(\d+)/)?.[1] ?? 0) >= 300)
 
 async function lastGood(url, res, ctx) {
   // A chave ignora o ?v= do site: qualquer versão do endereço usa a mesma cópia.
   const key = new Request(`${url.origin}/__last-good${url.pathname}`)
-  if (isGood(res)) {
+  if (isGood(res, url)) {
     const headers = new Headers(res.headers)
     headers.set('Cache-Control', `public, max-age=${LAST_GOOD_SECS}`)
     headers.set('X-Last-Good', String(Math.floor(Date.now() / 1000)))
@@ -780,6 +787,7 @@ async function lastGood(url, res, ctx) {
   const saved = await caches.default.match(key).catch(() => null)
   if (!saved) return res
   const headers = new Headers(saved.headers)
+  for (const [k, v] of Object.entries(CORS)) headers.set(k, v)
   // Na borda por 5 minutos: durante a falha, o D1 não é consultado a cada visita.
   headers.set('Cache-Control', 'public, max-age=300')
   return new Response(saved.body, { status: 200, headers })
