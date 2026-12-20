@@ -814,18 +814,44 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
   .setup-table td:last-child { grid-column: 1 / -1; }
 }
 
-/* PDF (imprimir): fundo branco, só o relatório, todas as seções abertas. */
+/* PDF (imprimir): o mesmo visual escuro do site, só o relatório, todas as seções abertas.
+   Com html.print-scoped, sai só o bloco escolhido (o par aberto ou a conta sozinha); printReport marca o caminho até ele. */
+.print-header { display: none; }
+.solo-head h2 { margin: 0; }
+@page { size: A4; margin: 0; }
 @media print {
-  :root { --bg: #fff; --bg-deep: #fff; --panel: #fff; --panel-2: #e8e8e8; --border: #ccc; --text: #111; --muted: #555; --accent-2: #8a6410; color-scheme: light; }
-  body, main { background: #fff !important; color: #111; }
-  .topbar, .bottom-nav, footer, .site-footer, .section-nav, .continue-form, .share-toggle, .share-previews, .method-actions, .report-actions, .measured, .smurf-rankings, .matrix-wrap, .matrix-legend, #quem-com-quem, #quem-com-quem + p, .accounts-table, .saved-link { display: none !important; }
-  .card { background: #fff !important; box-shadow: none !important; border-color: #ccc !important; }
-  .smurf-intro, .smurf-form, .solo-profile .share { display: none !important; }
-  .score-ring > div { background: #fff; }
-  .nodata, .setup-table td.same, .ev-col.unknown li { color: #333 !important; }
-  .history .button, .share { display: none !important; }
-  .pair-viz, .evidence, .verdict-block { break-inside: avoid; }
-  a { color: #111; }
+  * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  html, body { background: var(--bg) !important; }
+  main { max-width: none; margin: 0; padding: 12mm 13mm; -webkit-box-decoration-break: clone; box-decoration-break: clone; animation: none !important; }
+  main * { animation: none !important; transition: none !important; }
+  .topbar, .bottom-nav, footer, .site-footer, .section-nav, .continue-form, .share-toggle, .share-previews, .method-actions, .method-note, .report-actions, .measured, .smurf-rankings, .matrix-wrap, .matrix-legend, #quem-com-quem, #quem-com-quem + p, .accounts-table, .saved-link, #compartilhar { display: none !important; }
+  .smurf-intro, .smurf-form, .solo-profile .share, .solo-pdf, .history .button, .share, .toasts { display: none !important; }
+
+  /* Só o bloco escolhido. */
+  html.print-scoped .print-path > :not(.print-path):not(.print-target) { display: none !important; }
+  html.print-scoped .print-path { display: block !important; margin: 0 !important; padding: 0 !important; max-width: none !important; border: 0 !important; background: transparent !important; }
+  html.print-scoped main { padding: 0 !important; }
+  .print-target { margin: 0 !important; border: 0 !important; border-radius: 0 !important; background: transparent !important; box-shadow: none !important; padding: 12mm 13mm !important; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .print-target .pair-head, .pair-filters, .pair-step, .sticky-verdict, .sn-progress, .keys-toggle, .weak-toggle, .view-toggle { display: none !important; }
+  .print-target button.button { display: none !important; }
+
+  /* Capa */
+  .print-header { display: block; position: relative; padding: 0 0 5mm; margin: 0 0 6mm; break-inside: avoid; }
+  .print-header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--accent), var(--teal) 55%, transparent); }
+  .ph-brand { display: flex; align-items: center; gap: 0.6rem; }
+  .ph-brand img { width: 30px; height: 30px; }
+  .ph-name { font-family: var(--font-title); font-weight: 700; font-size: 1.15rem; color: var(--accent-2); letter-spacing: 0.02em; }
+  .ph-kind { margin-left: auto; font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.12em; color: var(--muted); }
+  .print-header .ph-title { font-family: var(--font-title); font-size: 2rem; line-height: 1.15; margin: 1.1rem 0 0.35rem; color: var(--text); }
+  .ph-meta { margin: 0; color: var(--text); font-size: 0.9rem; }
+  .ph-link { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.78rem; word-break: break-all; }
+  .ph-caveat { margin: 0.8rem 0 0; padding: 0.5rem 0.8rem; border-left: 3px solid var(--accent); background: rgba(224, 176, 74, 0.08); border-radius: 0 8px 8px 0; color: var(--muted); font-size: 0.8rem; }
+  .ph-caveat strong { color: var(--text); }
+
+  .card { box-shadow: none !important; }
+  .evidence, .method-grid, .contrib-bar, .fold-box > summary { break-inside: avoid; }
+  h2, h3, .fold-box > summary { break-after: avoid; }
+  tr, figure, svg { break-inside: avoid; }
 }
 
 /* Hábitos: troca entre pontos e radar */
@@ -1037,7 +1063,6 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
   .results-skeleton .sk-row { grid-template-columns: minmax(0, 1fr); }
 }
 @media print {
-  .sticky-verdict, .sn-progress, .pair-step, .keys-toggle, .weak-toggle, .pair-filters:not([open]) { display: none !important; }
   .fold-box > summary h3::before { content: none; }
 }
 .dumbbells.values-only { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 2.5rem; }

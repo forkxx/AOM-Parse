@@ -189,6 +189,18 @@ export interface PairFilter {
 export const NO_FILTER: PairFilter = { gods: new Set(), maps: new Set(), days: 0, mode: 'todos' }
 export const filterActive = (f: PairFilter) => f.gods.size > 0 || f.maps.size > 0 || f.days > 0 || f.mode !== 'todos'
 
+/** O filtro em uma linha, para o PDF (null sem filtro). */
+export function filterText(f: PairFilter): string | null {
+  if (!filterActive(f)) return null
+  const parts = [
+    f.gods.size ? `deus: ${[...f.gods].join(', ')}` : null,
+    f.maps.size ? `mapa: ${[...f.maps].join(', ')}` : null,
+    f.days ? `últimos ${f.days} dias` : null,
+    f.mode !== 'todos' ? (f.mode === '1v1' ? 'só 1v1' : 'só times') : null,
+  ]
+  return `filtro: ${parts.filter(Boolean).join(', ')}`
+}
+
 /** A conta só com as partidas que passam no teste, ou null se não sobrar nenhuma. */
 export function filterProfile(p: ProfileFingerprint, keep: (r: ReplayFingerprint) => boolean): ProfileFingerprint | null {
   const replays = p.replays.filter(keep)

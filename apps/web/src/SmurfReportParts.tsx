@@ -33,16 +33,57 @@ import { BlockTitle, Fold, HabitTipBody, Painted, Tip, Who } from './SmurfPairSt
 export const COLOR_A = '#e0b04a'
 export const COLOR_B = '#2a9aa5'
 
-/** Imprime (ou salva em PDF) com todas as seções abertas e devolve cada uma ao estado de antes. */
-export function printReport() {
-  const closed = [...document.querySelectorAll('main details:not([open])')]
+/**
+ * Imprime (ou salva em PDF) com todas as seções abertas e devolve cada uma ao estado de antes.
+ * Com `scope` (um seletor), o PDF sai só com aquele bloco: o par aberto (#par) ou a conta analisada sozinha.
+ * `title` vira o nome sugerido do arquivo.
+ */
+export function printReport(scope?: string, title?: string) {
+  const root = document.documentElement
+  const target = scope ? document.querySelector<HTMLElement>(scope) : null
+  const closed = [...(target ?? document.querySelector('main') ?? document).querySelectorAll('details:not([open])')]
   closed.forEach((d) => d.setAttribute('open', ''))
+  const path: Element[] = []
+  if (target) {
+    root.classList.add('print-scoped')
+    target.classList.add('print-target')
+    for (let el = target.parentElement; el && el !== root; el = el.parentElement) {
+      el.classList.add('print-path')
+      path.push(el)
+    }
+  }
+  const oldTitle = document.title
+  if (title) document.title = title
   const restore = () => {
     closed.forEach((d) => d.removeAttribute('open'))
+    root.classList.remove('print-scoped')
+    target?.classList.remove('print-target')
+    path.forEach((el) => el.classList.remove('print-path'))
+    document.title = oldTitle
     window.removeEventListener('afterprint', restore)
   }
   window.addEventListener('afterprint', restore)
   window.print()
+}
+
+/** Capa do PDF: só aparece na impressão, com a marca do site, o título do relatório e de onde ele veio. */
+export function PrintHeader({ kind, title, lines, link }: { kind: string; title: ReactNode; lines: (string | null | undefined | false)[]; link?: string | null }) {
+  const base = import.meta.env.BASE_URL
+  return (
+    <header className="print-header" aria-hidden="true">
+      <div className="ph-brand">
+        <img src={`${base}logo.svg`} alt="" width="34" height="34" />
+        <span className="ph-name">AOM Parse</span>
+        <span className="ph-kind">{kind}</span>
+      </div>
+      <h1 className="ph-title">{title}</h1>
+      <p className="ph-meta">{lines.filter(Boolean).join(' · ')}</p>
+      <p className="ph-link">{link ?? `${location.origin}${location.pathname}#/smurf-detector`}</p>
+      <p className="ph-caveat">
+        <strong>Uma semelhança é um indício, não uma prova.</strong> Use o resultado para investigar, nunca para acusar sozinho.
+      </p>
+    </header>
+  )
 }
 
 /** Termo com explicação curta ao passar o mouse ou tocar. */
@@ -871,7 +912,7 @@ export function SectionNav({ sections, verdict, rootId = 'par' }: { sections: { 
 }
 
 /** Rodapé com o método, a calibração e os dados usados, mais PDF e resumo em texto. */
-export function MethodFooter({ replays, base, date, summary }: { replays: [number, number]; base: number; date: string; summary: string }) {
+export function MethodFooter({ replays, base, date, summary, pdfTitle }: { replays: [number, number]; base: number; date: string; summary: string; pdfTitle?: string }) {
   const toast = useToast()
   return (
     <>
@@ -897,7 +938,7 @@ export function MethodFooter({ replays, base, date, summary }: { replays: [numbe
       </p>
     </Fold>
     <div className="row method-actions">
-        <button type="button" className="button" onClick={printReport}>
+        <button type="button" className="button" onClick={() => printReport('#par', pdfTitle)}>
           Baixar PDF
         </button>
         <button
@@ -913,7 +954,7 @@ export function MethodFooter({ replays, base, date, summary }: { replays: [numbe
           Copiar resumo em texto
         </button>
       </div>
-      <p className="muted small method-note">O PDF sai com fundo branco e todas as seções abertas. O resumo em texto serve para colar numa denúncia ou no Discord.</p>
+      <p className="muted small method-note">O PDF sai só com este par, com todas as seções abertas e o visual do site. O resumo em texto serve para colar numa denúncia ou no Discord.</p>
     </>
   )
 }
