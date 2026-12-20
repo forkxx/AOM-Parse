@@ -9,6 +9,8 @@ export type Row = Record<string, unknown>
 export interface Db {
   /** Roda um comando SQL com parâmetros `?` e devolve as linhas. */
   query(sql: string, params?: Param[]): Promise<Row[]>
+  /** Linhas lidas e escritas por esta conexão até agora (o D1 informa em cada resposta), quando se sabe. */
+  spent?(): { rowsRead: number; rowsWritten: number }
 }
 
 /** O D1 aceita no máximo 100 parâmetros por comando. */
@@ -52,14 +54,41 @@ export async function d1Size(token: string, accountId: string, databaseId: strin
 }
 
 export function d1(token: string, accountId: string, databaseId: string): Db {
+  const spent = { rowsRead: 0, rowsWritten: 0 }
   return {
     async query(sql, params = []) {
-      const result = await cf<{ results: Row[] }[]>(token, `/accounts/${accountId}/d1/database/${databaseId}/query`, {
-        method: 'POST',
-        body: JSON.stringify({ sql, params }),
-      })
+      const result = await cf<{ results: Row[]; meta?: { rows_read?: number; rows_written?: number } }[]>(
+        token,
+        `/accounts/${accountId}/d1/database/${databaseId}/query`,
+        { method: 'POST', body: JSON.stringify({ sql, params }) },
+      )
+      // Cada resposta diz quantas linhas o comando leu e escreveu: a soma mostra o custo da execução no log.
+      for (const r of result) {
+        spent.rowsRead += r.meta?.rows_read ?? 0
+        spent.rowsWritten += r.meta?.rows_written ?? 0
+      }
       return result[0]?.results ?? []
     },
+    spent: () => ({ ...spent }),
+  }
+}
+
+/** "12.345 lidas e 678 escritas" (para o log). */
+export function spentLine(db: Db): string | null {
+  const s = db.spent?.()
+  return s ? `${s.rowsRead.toLocaleString('pt-BR')} linhas lidas e ${s.rowsWritten.toLocaleString('pt-BR')} escritas` : null
+}
+
+/**
+ * Teto de linhas que uma execução pode ler e escrever: o que falta para o freio do dia (80% da leitura, que o resto é do
+ * site, e 95% da escrita). O freio no começo da execução não basta: uma coleta que começa logo abaixo dele ainda gravava
+ * milhares de linhas. Sem a medição do dia, não há teto.
+ */
+export function runBudget(usage: D1Usage | null): { rowsRead: number; rowsWritten: number } {
+  if (!usage) return { rowsRead: Infinity, rowsWritten: Infinity }
+  return {
+    rowsRead: Math.max(0, D1_FREE.rowsRead * READ_RESERVE - usage.rowsRead),
+    rowsWritten: Math.max(0, D1_FREE.rowsWritten * 0.95 - usage.rowsWritten),
   }
 }
 

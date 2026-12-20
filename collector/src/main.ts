@@ -12,7 +12,7 @@ import { aomstatsClient } from './aomstats.js'
 import { worldsEdgeClient } from './worldsedge.js'
 import { collect, DEFAULTS, LATE_INDEXES } from './collect.js'
 import { syncCountry } from './country.js'
-import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, topQueriesLog } from './db.js'
+import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, runBudget, spentLine, topQueriesLog } from './db.js'
 import { saveTotals } from './totals.js'
 
 const env = process.env
@@ -95,6 +95,7 @@ try {
     maxReplays: budget,
     deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
     worldsEdge: worldsEdgeClient(1000),
+    ioBudget: runBudget(usage),
     log: (line) => console.log(line),
   })
 } catch (err) {
@@ -149,6 +150,7 @@ const lines = [
   `Replays para a próxima execução: ${report.pending}`,
   `Erros: ${report.errors}`,
   `Tempo: ${Math.round((Date.now() - started) / 1000)}s`,
+  `Custo no D1 desta execução: ${spentLine(db) ?? 'indisponível'}${report.overBudget ? ' (parou no teto do dia)' : ''}`,
 ]
 console.log(lines.join('\n'))
 if (env.GITHUB_STEP_SUMMARY) {

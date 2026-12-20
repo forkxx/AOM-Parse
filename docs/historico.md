@@ -151,6 +151,24 @@ O D1 grátis aceita **100 mil linhas escritas** e 5 milhões de linhas lidas por
 - os totais da aba Coletas ficam guardados em `meta` (`collector_totals`), em vez de contados a cada visita;
 - quando a cota acaba, o Worker responde 503 com `full: true` e o site avisa que as análises não ficam guardadas até as 21h (Brasília).
 
+Em 20/12/2026 a leitura estourou (10,8 milhões de linhas) e vieram mais cinco ciclos de economia:
+
+1. **Nenhuma consulta de hora em hora varre a tabela de partidas.** O reprocessamento anda por um cursor em `meta`
+   (`reparse_cursor`) pelo índice de `start` e marca quando acaba para a versão do parser; o backlog "sem replay" antigo
+   tem o índice parcial `matches_no_replay_old`. Antes, ~32 mil linhas lidas por execução.
+2. **Reprocessar não regrava índices.** `matches`, `fingerprints`, `match_parser` e `match_guids` usam UPSERT (`ON
+   CONFLICT DO UPDATE`) em vez de `INSERT OR REPLACE`, que apagava e inseria de novo (a linha e cada índice contados duas
+   vezes): ~36 escritas por partida reprocessada caíram para ~6. O índice de `tracked` ficou só com `source`, então a
+   verificação de cada conta escreve 1 linha em vez de 2. Como a impressão digital reprocessada mantém o rowid, o cálculo
+   diário acha essas partidas por `match_parser.checked_at` (`collector/src/load-rows.ts`).
+3. **O cálculo diário não relê as tabelas calculadas.** O estado gravado fica no cache do workflow, com a marca
+   `meta.tables_state_at`; só quando a marca não bate as tabelas são lidas do banco (~95 mil linhas por dia antes).
+4. **Contas a verificar pelo índice de origem.** Semente e site primeiro, e as outras só se sobrar vaga; o Worker não conta
+   as contas do site quando a conta analisada já é acompanhada.
+5. **Medição e teto por execução.** O coletor e o cálculo somam as linhas lidas e escritas que o D1 informa em cada
+   resposta e mostram no log ("Custo no D1"). O coletor para de baixar replays quando chega ao que falta para o freio do
+   dia (80% da leitura, 95% da escrita), em vez de só olhar o uso no começo.
+
 ## Coleta de hora em hora pelo Cron Trigger do Worker
 
 O Worker tem um Cron Trigger (`proxy/wrangler.toml`) que dispara o workflow "Coletar histórico" de hora em hora, sem deixar uma máquina do GitHub parada em `sleep`. Para ligar:

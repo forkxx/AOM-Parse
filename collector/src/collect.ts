@@ -42,6 +42,8 @@ export interface CollectOptions {
   backlog?: number
   /** Partidas processadas por uma versão antiga do parser (com erro corrigido depois) baixadas de novo por execução. */
   reparse?: number
+  /** Teto de linhas lidas e escritas nesta execução (db.spent): ao passar, para de baixar replays como no fim do tempo. */
+  ioBudget?: { rowsRead: number; rowsWritten: number }
   now?: () => number
   log?: (line: string) => void
 }
@@ -63,6 +65,17 @@ export interface CollectReport {
   errorLines: string[]
   /** Contas que a World's Edge mostrou sem partida nova (não listadas no aomstats). */
   quiet?: number
+  /** A execução parou de baixar replays por ter chegado ao teto de leitura/escrita (ioBudget). */
+  overBudget?: boolean
+}
+
+/** Margem por replay (~20 linhas escritas, ~60 lidas): para antes do teto, não depois. */
+const REPLAY_IO = { rowsRead: 200, rowsWritten: 40 }
+
+function overBudget(db: Db, budget: CollectOptions['ioBudget']): boolean {
+  const s = budget && db.spent?.()
+  if (!s) return false
+  return s.rowsRead + REPLAY_IO.rowsRead > budget!.rowsRead || s.rowsWritten + REPLAY_IO.rowsWritten > budget!.rowsWritten
 }
 
 /** Contas por pedido de partidas recentes à World's Edge. */
@@ -482,7 +495,11 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   let downloads = 0
   const attempted = new Set<number>()
   for (const [i, m] of queue.entries()) {
-    if (downloads >= opts.maxReplays || Date.now() > opts.deadline) {
+    if (downloads >= opts.maxReplays || Date.now() > opts.deadline || overBudget(db, opts.ioBudget)) {
+      if (overBudget(db, opts.ioBudget)) {
+        report.overBudget = true
+        log('Teto de leitura/escrita do D1 desta execução atingido: o resto fica para a próxima.')
+      }
       report.pending = queue.slice(i).filter((q) => q.replays.length).length
       break
     }

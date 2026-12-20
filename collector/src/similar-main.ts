@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { countryMap } from './country.js'
 import { encodeBehaviorIndex } from '@aom-parse/parser'
-import { d1, d1Usage, D1_FREE, findD1, READ_RESERVE, type Db } from './db.js'
+import { d1, d1Usage, D1_FREE, findD1, READ_RESERVE, spentLine, type Db } from './db.js'
 import { loadRows, saveCache } from './load-rows.js'
 import { computeSimilarityParallel } from './similarity-parallel.js'
 import { buildHealth, suspiciousPairs } from './daily-extras.js'
@@ -177,6 +177,7 @@ const lines = [
   `Índice de comportamento: ${(behaviorJsonBytes / 1e6).toFixed(2)} MB em JSON → ${((blob.length * 3) / 4 / 1e6).toFixed(2)} MB em binário (gzip), ${parts} pedaços`,
   `Pares suspeitos: ${pairs.length}; builds com alarme: ${health.alarms.map((a) => a.build).join(', ') || 'nenhum'}`,
   `Tempo da comparação: ${compareSecs}s em ${result.threads} threads; ${statements.length} comandos gravados`,
+  `Custo no D1 deste cálculo: ${spentLine(db) ?? 'indisponível'}`,
 ]
 console.log(lines.join('\n'))
 if (env.GITHUB_STEP_SUMMARY) writeFileSync(env.GITHUB_STEP_SUMMARY, `### Semelhanças\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`, { flag: 'a' })

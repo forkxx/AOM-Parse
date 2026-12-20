@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { FINGERPRINT_VERSION, PARSER_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from '../src/aomstats.js'
 import { advanceCursor, collect, DEFAULTS, NO_REPLAY_ERROR, parseCursor, track } from '../src/collect.js'
-import { insertMany, MAX_PARAMS, replayBudget, type Db } from '../src/db.js'
+import { insertMany, MAX_PARAMS, replayBudget, runBudget, type Db } from '../src/db.js'
 import { latestStarts, pickReplays, type WorldsEdgeClient } from '../src/worldsedge.js'
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
@@ -328,6 +328,27 @@ describe('coletor', () => {
     seen.length = 0
     await collect(spy, fakeClient({}), opts([1, 2], { maxProfiles: 3 }))
     expect(seen.some((q) => q.includes("source NOT IN ('seed', 'site')"))).toBe(true)
+  })
+
+  it('para de baixar replays ao chegar no teto de leitura/escrita da execução', async () => {
+    const db = memoryDb()
+    const a = await fakeMatch(80, 'oasis-odi-vs-fux.mythrec', NOW - 3600)
+    const b = await fakeMatch(81, 'oasis-odi-vs-fux.mythrec', NOW - 7200)
+    let written = 0
+    const metered: Db = {
+      async query(sql, params) {
+        if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) written += 10
+        return db.query(sql, params)
+      },
+      spent: () => ({ rowsRead: 0, rowsWritten: written }),
+    }
+    const client = fakeClient({ 1: [a, b] })
+    const r = await collect(metered, client, { ...opts([1]), ioBudget: { rowsRead: Infinity, rowsWritten: 100 } })
+    expect(r.overBudget).toBe(true)
+    expect(r.parsed).toBe(1)
+    expect(r.pending).toBe(1)
+    expect(runBudget(null).rowsWritten).toBe(Infinity)
+    expect(runBudget({ rowsRead: 4_100_000, rowsWritten: 96_000, at: 0 })).toEqual({ rowsRead: 0, rowsWritten: 0 })
   })
 
   it('o cursor do reprocessamento não passa de uma partida que ficou para a próxima execução', () => {
