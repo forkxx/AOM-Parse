@@ -48,7 +48,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     label: 'Teclado',
     summary: 'Valoriza os atalhos: teclas do Ctrl+N, o que vai em cada grupo, uso dos grupos e seleção.',
     groupWeights: { grupos: 3, 'uso-grupos': 2, selecao: 2, ritmo: 0.75, micro: 0.75, mix: 0.4, filas: 0.4, abertura: 0.4, deuses: 0.4 },
-    scale: { a: 0.829, b: 0.092 },
+    scale: { a: 0.811, b: 0.1 },
   },
   {
     // Ciclo 4: ritmo + ordens e cliques com metade do peso. Mais que isso, as duas metades da mesma conta deixavam de
@@ -57,7 +57,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     label: 'Mãos',
     summary: 'Valoriza o jeito de clicar: eAPM, intervalo entre ações, ordens repetidas e pontos de encontro.',
     groupWeights: { ritmo: 2.5, micro: 2.5, grupos: 1.4, 'uso-grupos': 0.9, selecao: 0.9, mix: 0.45, filas: 0.45, abertura: 0.45, deuses: 0.45 },
-    scale: { a: 1.035, b: -0.043 },
+    scale: { a: 1.003, b: -0.029 },
   },
   {
     // Ciclo 5: filas + abertura + mix com metade do peso; a passagem para a Mítica e a 1ª construção voltam com meio peso.
@@ -66,7 +66,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     summary: 'Valoriza a economia: Shift e filas, fila automática, passagens de era, abertura e tipos de comando.',
     groupWeights: { filas: 2.5, abertura: 1.25, mix: 1.25, grupos: 1.25, 'uso-grupos': 0.8, ritmo: 0.8, micro: 0.8, selecao: 0.8, deuses: 0.4 },
     specWeights: { 'abertura/Passagem para a Mítica (s)': 0.5, 'abertura/1ª construção (s)': 0.5 },
-    scale: { a: 1.37, b: -0.241 },
+    scale: { a: 1.341, b: -0.23 },
   },
   {
     // Ciclos 6 e 9: sem deuses e sem abertura (o que a pessoa troca ou que muda com o deus e o mapa), com os primeiros
@@ -76,7 +76,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     summary: 'Para smurfs: ignora os deuses e a abertura e dá 70% da nota aos hábitos dos primeiros 10 minutos.',
     groupWeights: { deuses: 0, abertura: 0, mix: 0.5 },
     earlyShare: 0.7,
-    scale: { a: 0.898, b: 0.028 },
+    scale: { a: 0.872, b: 0.038 },
   },
   {
     // Ciclo 11: a média dos 5 empatou com o Padrão em AUC (0,913 contra 0,912), mas pôs a outra metade da conta em 1º

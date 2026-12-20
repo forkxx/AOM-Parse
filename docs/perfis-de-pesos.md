@@ -95,3 +95,37 @@ dos 5 melhora é a estabilidade: a outra metade da conta fica em 1º em 91% das 
 alto cai de 69% para 67%. O máximo infla os falsos e o mínimo derruba os reais. Por isso o Combinado é a média dos 5, e o
 relatório do par mostra a nota de cada perfil e em quantos deles o par passa de 60%, que é o que mais ajuda a ler um par
 duvidoso.
+
+## Ciclo 12: o par SoniC / Excalibur e o peso do 1º Ctrl+N (20/12/2026)
+
+Entraram mais duas contas da mesma pessoa, **G3N SoniC** (1073751562, também jogou como IamBack) e **Excalibur**
+(1076841679), com 12 replays de cada uma baixados pelo proxy do aomstats e da World's Edge (sem ler o banco). A bancada
+foi para 83 replays e 5 pares reais (`smurf-labels.json`). O par novo ficou em 1º lugar em todos os perfis.
+
+A análise de 97 contas (`docs/parametros-entre-contas.md`) apontou o segundo do primeiro Ctrl+N como uma das medidas
+que mais separam pessoas, e Shift e filas perto do acaso. Na bancada:
+
+| Mudança no Padrão | Replay × replay | Metades em 1º | Falsos 60%+ / 70%+ |
+| --- | --- | --- | --- |
+| nenhuma | 0,944 | 81% | 93 / 1 |
+| **1º Ctrl+N com peso cheio (era 0,5)** | 0,946 | 86% | 80 / 0 |
+| Ctrl+N nos 5 primeiros minutos com peso cheio | 0,944 | 81% | 96 / 1 |
+| Shift com meio peso | 0,944 | 81% | 96 / 1 |
+| Shift fora | 0,943 | 81% | 108 / 1 |
+
+Só o 1º Ctrl+N ajudou, e ele passou a ter peso cheio em todos os perfis. Tirar peso do Shift não melhorou nada (com peso
+zero, os falsos com 60% ou mais subiram), então o Shift ficou como estava. As escalas dos perfis foram recalculadas.
+
+### Resultado com 83 replays e 5 pares reais
+
+| Perfil | Replay × replay | Contas da mesma pessoa | Metades em 1º | Falsos 60%+ / 70%+ | Pares reais |
+| --- | --- | --- | --- | --- | --- |
+| Padrão | 0,946 | 0,942 | 86% | 80 / 0 | todos em 1º |
+| Teclado | 0,952 | 0,948 | 88% | 83 / 1 | todos em 1º |
+| Mãos | 0,929 | 0,933 | 83% | 82 / 1 | todos em 1º |
+| Macro | 0,933 | 0,930 | 86% | 89 / 2 | todos em 1º |
+| Conta nova | 0,947 | 0,950 | 90% | 85 / 1 | todos em 1º |
+| Combinado | 0,947 | 0,944 | 88% | 67 / 0 | todos em 1º |
+
+Com o par novo, o Combinado ficou com menos pares falsos acima de 60% que qualquer outro perfil (67) e nenhum acima de
+70%, com a mesma separação do Padrão.
