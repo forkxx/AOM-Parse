@@ -3,9 +3,10 @@
  * veio a nota, hábitos lado a lado, ações por minuto em cada partida, partidas usadas, índice de seções e o rodapé
  * de método. Só mostram o que o algoritmo já calculou (veja smurfInsights.ts).
  */
-import { useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { GroupResult, ProfileFingerprint, ReplayFingerprint } from '@aom-parse/parser'
 import {
+  GOOD_REPLAYS,
   INCONCLUSIVE,
   LEVEL_PLAIN,
   MODERATE,
@@ -27,6 +28,7 @@ import { onlyGods, godEapmData } from './SmurfVisuals'
 import { Radar } from './ui/charts'
 import { prettyMap } from './share/replayReport'
 import { useToast } from './ui/Toast'
+import { BlockTitle, Fold, HabitTipBody, Painted, Tip, Who } from './SmurfPairStats'
 
 export const COLOR_A = '#e0b04a'
 export const COLOR_B = '#2a9aa5'
@@ -67,8 +69,21 @@ export function LevelTag({ level }: { level: keyof typeof LEVEL_PLAIN }) {
 
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Veredito em frase direta, com o anel da nota e a régua com as faixas e as referências. */
-export function PairVerdict({ score, verdict, selfRef, compact = false }: { score: number; verdict: Verdict; selfRef: number | null; compact?: boolean }) {
+/** Veredito em frase direta, com o anel da nota e a régua com as faixas, as referências e a faixa provável. */
+export function PairVerdict({
+  score,
+  verdict,
+  selfRef,
+  compact = false,
+  range = null,
+}: {
+  score: number
+  verdict: Verdict
+  selfRef: number | null
+  compact?: boolean
+  /** Faixa provável da nota (tirando uma partida de cada vez). */
+  range?: { lo: number; hi: number } | null
+}) {
   const v = Math.max(0, Math.min(1, score))
   return (
     <div className={`verdict-block ${verdict.cls}`} id="veredito">
@@ -79,10 +94,8 @@ export function PairVerdict({ score, verdict, selfRef, compact = false }: { scor
             <span>semelhança</span>
           </div>
         </div>
-        <div>
-          <p className="verdict-title">{verdict.title}</p>
-          {verdict.reason && <p className="verdict-reason">{verdict.reason}</p>}
-        </div>
+        <p className="verdict-title">{verdict.title}</p>
+        {verdict.reason && <p className="verdict-reason">{verdict.reason}</p>}
       </div>
       {!compact && (
         <div className="score-ruler" aria-hidden="true">
@@ -91,6 +104,7 @@ export function PairVerdict({ score, verdict, selfRef, compact = false }: { scor
             <span className="seg inconclusive" style={{ width: `${(MODERATE - INCONCLUSIVE) * 100}%` }} />
             <span className="seg moderate" style={{ width: `${(STRONG - MODERATE) * 100}%` }} />
             <span className="seg strong" style={{ width: `${(1 - STRONG) * 100}%` }} />
+            {range && range.hi - range.lo >= 0.005 && <i className="range-band" style={{ left: `${range.lo * 100}%`, width: `${(range.hi - range.lo) * 100}%` }} />}
             <i className="mark score" style={{ left: `${v * 100}%` }} />
             <i className="mark ref" style={{ left: `${UNRELATED_MEAN * 100}%` }} />
             {selfRef !== null && <i className="mark self" style={{ left: `${selfRef * 100}%` }} />}
@@ -105,6 +119,11 @@ export function PairVerdict({ score, verdict, selfRef, compact = false }: { scor
             <span>
               <i className="mark-dot score" /> este par: {pct(v)}
             </span>
+            {range && (
+              <span>
+                <i className="mark-dot band" /> faixa provável: {pct(range.lo)} a {pct(range.hi)}
+              </span>
+            )}
             <span>
               <i className="mark-dot ref" /> pessoas diferentes, em média: {pct(UNRELATED_MEAN)}
             </span>
@@ -116,7 +135,11 @@ export function PairVerdict({ score, verdict, selfRef, compact = false }: { scor
           </div>
         </div>
       )}
-      <p className="muted small verdict-caveat">É um indício, não uma prova. Veja abaixo o que apontou para isso e o que não bateu.</p>
+      <p className="muted small verdict-caveat">
+        É um indício, não uma prova.
+        {range ? ` Tirando uma partida de cada vez, a nota fica entre ${pct(range.lo)} e ${pct(range.hi)}${range.hi - range.lo > 0.1 ? ': faixa larga, mais replays deixam a nota mais firme' : ''}.` : ''} Veja abaixo o que apontou
+        para isso e o que não bateu.
+      </p>
     </div>
   )
 }
@@ -127,8 +150,27 @@ export function ConfidencePill({ level }: { level: Confidence['level'] }) {
   return <span className={`conf-pill ${CONF_CLASS[level]}`}>Confiança {level}</span>
 }
 
+/** Dados para desenhar a confiança em barras (cada item cheio quando chega ao ideal). */
+export interface ConfidenceBars {
+  a: { name: string; replays: number }
+  b: { name: string; replays: number }
+  commonGods: number
+  base: number | null
+  selection: boolean
+}
+
+function SegBar({ n, of, cls }: { n: number; of: number; cls: string }) {
+  return (
+    <span className="seg-bar" aria-hidden="true">
+      {Array.from({ length: of }, (_, i) => (
+        <i key={i} className={i < n ? cls : undefined} />
+      ))}
+    </span>
+  )
+}
+
 /** Quanto dá para confiar na nota: o que ajudou, o que faltou e como melhorar. */
-export function ConfidenceCard({ confidence }: { confidence: Confidence }) {
+export function ConfidenceCard({ confidence, bars }: { confidence: Confidence; bars?: ConfidenceBars }) {
   const n = confidence.level === 'alta' ? 3 : confidence.level === 'média' ? 2 : 1
   return (
     <div className="pair-viz confidence" id="confianca">
@@ -141,22 +183,56 @@ export function ConfidenceCard({ confidence }: { confidence: Confidence }) {
           <i key={i} className={i <= n ? 'on' : undefined} />
         ))}
       </div>
-      <ul className="checks">
-        {confidence.checks.map((c) => (
-          <li key={c.text} className={c.ok ? 'ok' : 'no'}>
-            <span className="check-mark" aria-label={c.ok ? 'ok' : 'falta'}>
-              {c.ok ? '✓' : '✗'}
-            </span>
-            <span>
-              <strong>{c.text}</strong>
-              {c.detail && <span className="muted"> ({c.detail})</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
+      {bars ? (
+        <div className="conf-bars">
+          {[
+            { p: bars.a, cls: 'a' },
+            { p: bars.b, cls: 'b' },
+          ].map(({ p, cls }) => (
+            <div key={cls} className="conf-bar" title={confidence.checks.find((c) => c.text.startsWith(p.name))?.detail}>
+              <span className={`who-${cls}`}>{p.name}</span>
+              <SegBar n={Math.min(p.replays, GOOD_REPLAYS)} of={GOOD_REPLAYS} cls={cls} />
+              <span className={p.replays >= GOOD_REPLAYS ? 'ok-text' : p.replays < 3 ? 'error' : 'warn-text'}>
+                {p.replays >= GOOD_REPLAYS ? `${p.replays} ✓` : `${p.replays} de ${GOOD_REPLAYS}`}
+              </span>
+            </div>
+          ))}
+          <div className="conf-bar">
+            <span>Deuses em comum</span>
+            <SegBar n={Math.min(bars.commonGods, 3)} of={3} cls="g" />
+            <span className={bars.commonGods ? 'ok-text' : 'error'}>{bars.commonGods ? `${bars.commonGods} ✓` : 'nenhum'}</span>
+          </div>
+          {bars.base != null && (
+            <div className="conf-bar">
+              <span>Base de comparação</span>
+              <SegBar n={Math.min(bars.base, 6)} of={6} cls="g" />
+              <span className={bars.base >= 6 ? 'ok-text' : 'warn-text'}>{bars.base >= 6 ? `${bars.base} ✓` : `${bars.base} de 6`}</span>
+            </div>
+          )}
+          <div className="conf-bar">
+            <span>Seleção comparada</span>
+            <SegBar n={bars.selection ? 1 : 0} of={1} cls="g" />
+            <span className={bars.selection ? 'ok-text' : 'muted'}>{bars.selection ? 'sim ✓' : 'não (só quem gravou)'}</span>
+          </div>
+        </div>
+      ) : (
+        <ul className="checks">
+          {confidence.checks.map((c) => (
+            <li key={c.text} className={c.ok ? 'ok' : 'no'}>
+              <span className="check-mark" aria-label={c.ok ? 'ok' : 'falta'}>
+                {c.ok ? '✓' : '✗'}
+              </span>
+              <span>
+                <strong>{c.text}</strong>
+                {c.detail && <span className="muted"> ({c.detail})</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       {confidence.tip && (
         <p className="conf-tip">
-          <strong>Para subir a confiança:</strong> <span className="muted">{confidence.tip}</span>
+          <strong>Para subir a confiança:</strong> <span>{confidence.tip}</span>
         </p>
       )}
     </div>
@@ -164,7 +240,8 @@ export function ConfidenceCard({ confidence }: { confidence: Confidence }) {
 }
 
 /** O que pesa a favor, contra e o que não deu para medir. */
-export function EvidenceColumns({ evidence }: { evidence: Evidence }) {
+export function EvidenceColumns({ evidence, nameA = '', nameB = '' }: { evidence: Evidence; nameA?: string; nameB?: string }) {
+  const paint = (x: string) => <Painted text={x} a={nameA} b={nameB} />
   const con = [...evidence.conStrong, ...evidence.con]
   return (
     <div className="evidence" id="a-favor-e-contra">
@@ -173,7 +250,7 @@ export function EvidenceColumns({ evidence }: { evidence: Evidence }) {
         {evidence.pro.length ? (
           <ul>
             {evidence.pro.map((x) => (
-              <li key={x}>{x}</li>
+              <li key={x}>{paint(x)}</li>
             ))}
           </ul>
         ) : (
@@ -186,7 +263,7 @@ export function EvidenceColumns({ evidence }: { evidence: Evidence }) {
           <ul>
             {con.map((x) => (
               <li key={x} className={evidence.conStrong.includes(x) ? 'error' : undefined}>
-                {x}
+                {paint(x)}
               </li>
             ))}
           </ul>
@@ -199,7 +276,7 @@ export function EvidenceColumns({ evidence }: { evidence: Evidence }) {
         {evidence.unknown.length ? (
           <ul>
             {evidence.unknown.map((x) => (
-              <li key={x}>{x}</li>
+              <li key={x}>{paint(x)}</li>
             ))}
           </ul>
         ) : (
@@ -398,7 +475,22 @@ export function HabitCompare({ a, b, profiles, civName }: { a: ProfileFingerprin
   return (
     <div className="pair-viz" id="habitos">
       <div className="habit-head">
-        <h3>Hábitos lado a lado</h3>
+        {rows.length ? (
+          <BlockTitle
+            ok={rows.filter((r) => r.far).length <= 1}
+            title={
+              rows.filter((r) => r.far).length === 0
+                ? `Os ${rows.length} hábitos lado a lado ficam perto`
+                : `${plural(rows.filter((r) => r.far).length, 'hábito bem diferente', 'hábitos bem diferentes')}: ${rows
+                    .filter((r) => r.far)
+                    .map((r) => r.label.toLowerCase())
+                    .join(', ')}`
+            }
+            sub="Hábitos lado a lado"
+          />
+        ) : (
+          <h3>Hábitos lado a lado</h3>
+        )}
         <div className="view-toggle" role="group" aria-label="Visual dos hábitos">
           <button type="button" className={view === 'pontos' ? 'on' : ''} aria-pressed={view === 'pontos'} onClick={() => changeView('pontos')}>
             Pontos
@@ -452,32 +544,93 @@ export function HabitCompare({ a, b, profiles, civName }: { a: ProfileFingerprin
             </span>
           </div>
           {view === 'radar' && <HabitRadar rows={rows} />}
-          {view === 'pontos' && (
-          <div className="dumbbells">
+          <div className={`dumbbells${view === 'radar' ? ' values-only' : ''}`}>
             {rows.map((r) => {
               const xa = r.a == null ? null : (r.a / r.max) * 100
               const xb = r.b == null ? null : (r.b / r.max) * 100
               const lo = xa != null && xb != null ? Math.min(xa, xb) : null
+              const xm = r.median == null ? null : (r.median / r.max) * 100
+              const d = r.a != null && r.b != null ? Math.abs(r.a - r.b) : null
+              const tip = (
+                <HabitTipBody
+                  label={r.label}
+                  help={r.help}
+                  a={{ name: a.name, value: fmtHabit(r.a, r.unit), replays: fa!.replays.length }}
+                  b={{ name: b.name, value: fmtHabit(r.b, r.unit), replays: fb!.replays.length }}
+                  median={r.median == null ? null : fmtHabit(r.median, r.unit)}
+                  rankA={r.rankA}
+                  rankB={r.rankB}
+                  base={r.base}
+                />
+              )
               return (
                 <div key={r.label} className={`dumbbell${r.far ? ' far' : ''}`}>
                   <span className="db-label">
-                    <Term help={r.help}>{r.label}</Term>
+                    <Tip label={`Detalhe de ${r.label}`} content={tip}>
+                      <span className="term">
+                        {r.label}
+                        <span className="term-q" aria-hidden="true">
+                          ?
+                        </span>
+                      </span>
+                    </Tip>
                   </span>
-                  <span className="db-track">
-                    {lo != null && <i className="db-gap" style={{ left: `${lo}%`, width: `${Math.abs(xa! - xb!)}%` }} />}
-                    {xa != null && <i className="db-dot a" style={{ left: `${xa}%` }} title={`${a.name}: ${fmtHabit(r.a, r.unit)}${r.rankA != null ? ` (mais que ${r.rankA}% dos jogadores carregados)` : ''}`} />}
-                    {xb != null && <i className="db-dot b" style={{ left: `${xb}%` }} title={`${b.name}: ${fmtHabit(r.b, r.unit)}${r.rankB != null ? ` (mais que ${r.rankB}% dos jogadores carregados)` : ''}`} />}
-                  </span>
+                  {view === 'pontos' && (
+                    <Tip label={`Valores de ${r.label}`} content={tip}>
+                      <span className="db-track">
+                        {xm != null && <i className="db-median" style={{ left: `${xm}%` }} />}
+                        {lo != null && <i className="db-gap" style={{ left: `${lo}%`, width: `${Math.abs(xa! - xb!)}%` }} />}
+                        {xa != null && <i className="db-dot a" style={{ left: `${xa}%` }} />}
+                        {xb != null && <i className="db-dot b" style={{ left: `${xb}%` }} />}
+                      </span>
+                    </Tip>
+                  )}
                   <span className="db-values">
-                    <span style={{ color: COLOR_A }}>{fmtHabit(r.a, r.unit)}</span> · <span style={{ color: COLOR_B }}>{fmtHabit(r.b, r.unit)}</span>
+                    <b className="vchip a">{fmtHabit(r.a, r.unit)}</b>
+                    <b className="vchip b">{fmtHabit(r.b, r.unit)}</b>
+                    <span className={`vdelta${r.far ? ' far' : ''}`}>{d == null ? '' : `Δ ${r.unit === '%' ? `${d.toLocaleString('pt-BR', { maximumFractionDigits: d < 10 ? 1 : 0 })} pp` : Math.round(d)}`}</span>
                   </span>
                 </div>
               )
             })}
           </div>
-          )}
+          {view === 'pontos' && <p className="muted small db-note">Traço cinza: o jogador mediano entre os carregados. Toque num hábito para ver os detalhes.</p>}
+          <HabitPercentiles rows={rows} a={a} b={b} />
         </>
       )}
+    </div>
+  )
+}
+
+/** Onde cada conta fica entre os jogadores carregados, hábito a hábito (percentil). */
+function HabitPercentiles({ rows, a, b }: { rows: HabitRow[]; a: ProfileFingerprint; b: ProfileFingerprint }) {
+  const shown = rows.filter((r) => r.rankA != null && r.rankB != null)
+  if (shown.length < 3 || (shown[0]?.base ?? 0) < 5) return null
+  const sameEnd = shown.filter((r) => (r.rankA! >= 75 && r.rankB! >= 75) || (r.rankA! <= 25 && r.rankB! <= 25))
+  return (
+    <div className="habit-pct">
+      <h4>
+        Comparado com a base{' '}
+        <span className="muted small">
+          · percentil entre {shown[0]!.base} jogadores
+          {sameEnd.length ? ` · na mesma ponta em ${plural(sameEnd.length, 'hábito', 'hábitos')}: ${sameEnd.map((r) => r.label.toLowerCase()).join(', ')}` : ''}
+        </span>
+      </h4>
+      <div className="pct-rows">
+        {shown.map((r) => (
+          <div key={r.label} className="pct-row">
+            <span>{r.label}</span>
+            <span className="pct-track">
+              <u style={{ left: '50%' }} />
+              <i style={{ left: `${r.rankA}%`, background: COLOR_A }} title={`${a.name}: percentil ${r.rankA}`} />
+              <i style={{ left: `${r.rankB}%`, background: COLOR_B }} title={`${b.name}: percentil ${r.rankB}`} />
+            </span>
+            <span className="num small">
+              <Who side={0}>{r.rankA}</Who> · <Who side={1}>{r.rankB}</Who>
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   )
 }
@@ -497,12 +650,26 @@ export function EapmStrip({ a, b, ignored }: { a: ProfileFingerprint; b: Profile
   const outCount = lanes.reduce((s, l) => s + l.out.length, 0)
   return (
     <div className="pair-viz" id="ritmo">
-      <h3>Ações por minuto em cada partida</h3>
-      <p className="muted">Um ponto por replay; o traço branco é a média. Mostra se o ritmo de cada conta é constante e se alguma partida foge do padrão.</p>
+      {(() => {
+        const ea = Math.round(a.features.eapm)
+        const eb = Math.round(b.features.eapm)
+        const ok = Math.abs(ea - eb) / Math.max(1, ea, eb) <= 0.12
+        return (
+          <BlockTitle
+            ok={ok}
+            title={
+              <>
+                {ok ? 'Ritmo parecido' : 'Ritmo diferente'}: <Who side={0}>{ea}</Who> × <Who side={1}>{eb}</Who> ações por minuto
+              </>
+            }
+            sub="Ações por minuto em cada partida · um ponto por replay; o traço branco é a média"
+          />
+        )
+      })()}
       <div className="strip">
         {lanes.map((l) => (
           <div key={l.p.key} className="strip-lane">
-            <span className="strip-name">{l.p.name}</span>
+            <span className="strip-name" style={{ color: l.color }}>{l.p.name}</span>
             <span className="strip-track">
               {l.p.replays.map((r, i) => (
                 <i key={i} className="strip-dot" style={{ left: `${(r.features.eapm / max) * 100}%`, background: l.color }} title={`${prettyMap(r.map)} · ${Math.round(r.minutes)} min · ${Math.round(r.features.eapm)} ações/min`} />
@@ -578,7 +745,7 @@ export function ReplaysUsed({
             {rows.map(({ r, side, reason }, i) => {
               const s = start?.(r) ?? null
               return (
-                <tr key={i} className={reason ? 'ignored' : undefined}>
+                <tr key={i} className={`${reason ? 'ignored ' : ''}side-${side === 0 ? 'a' : 'b'}`}>
                   <td style={{ color: side === 0 ? COLOR_A : COLOR_B }}>{side === 0 ? a.name : b.name}</td>
                   <td>{s ? dayFmt.format(new Date(s * 1000)) : '—'}</td>
                   <td>{prettyMap(r.map)}</td>
@@ -596,26 +763,104 @@ export function ReplaysUsed({
   )
 }
 
-/** Índice das seções do par, fixo no topo ao rolar. */
-export function SectionNav({ sections }: { sections: { id: string; label: string }[] }) {
+/** Resumo do veredito que aparece no índice quando o anel da nota sai da tela. */
+export interface StickyVerdict {
+  score: number
+  cls: string
+  short: string
+  confidence: Confidence['level']
+  nameA: string
+  nameB: string
+  replays: [number, number]
+}
+
+/**
+ * Índice das seções do par, fixo no topo ao rolar: destaca a seção visível, mostra quanto do relatório já foi lido e,
+ * depois que o veredito sai da tela, uma faixa com nota, veredito, confiança e o botão de compartilhar.
+ */
+export function SectionNav({ sections, verdict, rootId = 'par' }: { sections: { id: string; label: string }[]; verdict?: StickyVerdict; rootId?: string }) {
+  const [active, setActive] = useState<string | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [pastVerdict, setPastVerdict] = useState(false)
+  const ids = sections.map((s) => s.id).join()
+  useEffect(() => {
+    let raf = 0
+    const update = () => {
+      raf = 0
+      const top = 140
+      let current: string | null = null
+      for (const s of sections) {
+        const el = document.getElementById(s.id)
+        if (el && el.getBoundingClientRect().top <= top) current = s.id
+      }
+      setActive(current ?? sections[0]?.id ?? null)
+      const root = document.getElementById(rootId)
+      if (root) {
+        const r = root.getBoundingClientRect()
+        const total = r.height - window.innerHeight * 0.6
+        setProgress(Math.max(0, Math.min(1, total > 0 ? -r.top / total : 0)))
+      }
+      const v = document.getElementById('veredito')
+      setPastVerdict(!!v && v.getBoundingClientRect().bottom < 90)
+    }
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(update)
+    }
+    update()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+      if (raf) cancelAnimationFrame(raf)
+    }
+  }, [ids, rootId]) // eslint-disable-line react-hooks/exhaustive-deps
+  const go = (id: string) => {
+    const el = document.getElementById(id)
+    // Seção recolhida (como "Partidas usadas"): abre antes de rolar até ela.
+    if (el instanceof HTMLDetailsElement) el.open = true
+    el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
   return (
     <nav className="section-nav" aria-label="Seções do relatório">
-      {sections.map((s) => (
-        <a
-          key={s.id}
-          href={`#${s.id}`}
-          onClick={(e) => {
-            // As rotas usam o hash: rola até a seção sem trocar de página.
-            e.preventDefault()
-            const el = document.getElementById(s.id)
-            // Seção recolhida (como "Partidas usadas"): abre antes de rolar até ela.
-            if (el instanceof HTMLDetailsElement) el.open = true
-            el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }}
-        >
-          {s.label}
-        </a>
-      ))}
+      {verdict && pastVerdict && (
+        <div className="sticky-verdict">
+          <strong className={`sv-score score-text ${verdict.cls}`}>{pct(verdict.score)}</strong>
+          <span className="sv-names">
+            <span>
+              <Who side={0}>{verdict.nameA}</Who> × <Who side={1}>{verdict.nameB}</Who>
+            </span>
+            <small className={`score-text ${verdict.cls}`}>{verdict.short}</small>
+          </span>
+          <ConfidencePill level={verdict.confidence} />
+          <small className="muted sv-n">
+            {verdict.replays[0]} + {verdict.replays[1]} partidas
+          </small>
+          <button type="button" className="button small sv-share" onClick={() => go('compartilhar')}>
+            Compartilhar
+          </button>
+        </div>
+      )}
+      <div className="sn-links">
+        {sections.map((s) => (
+          <a
+            key={s.id}
+            href={`#${s.id}`}
+            className={active === s.id ? 'on' : undefined}
+            aria-current={active === s.id ? 'location' : undefined}
+            onClick={(e) => {
+              // As rotas usam o hash: rola até a seção sem trocar de página.
+              e.preventDefault()
+              go(s.id)
+            }}
+          >
+            {s.label}
+          </a>
+        ))}
+      </div>
+      <div className="sn-progress" aria-hidden="true">
+        <i style={{ width: `${progress * 100}%` }} />
+      </div>
     </nav>
   )
 }
@@ -624,8 +869,8 @@ export function SectionNav({ sections }: { sections: { id: string; label: string
 export function MethodFooter({ replays, base, date, summary }: { replays: [number, number]; base: number; date: string; summary: string }) {
   const toast = useToast()
   return (
-    <div className="pair-viz method" id="metodo">
-      <h3>Como esta nota foi calculada</h3>
+    <>
+    <Fold id="metodo" title="Como esta nota foi calculada" summary={`9 hábitos com pesos · calibração dez/2026 · ${plural(replays[0] + replays[1], 'partida válida', 'partidas válidas')}`}>
       <dl className="method-grid">
         <dt>Algoritmo</dt>
         <dd>impressão digital de hábitos, 9 grupos com pesos (média ponderada)</dd>
@@ -642,7 +887,11 @@ export function MethodFooter({ replays, base, date, summary }: { replays: [numbe
         <dt>Gerado em</dt>
         <dd>{date}</dd>
       </dl>
-      <div className="row method-actions">
+      <p className="muted small">
+        Detalhes do método em <a href="https://github.com/forkxx/aom-parse/blob/main/docs/smurf-detector.md">docs/smurf-detector.md</a>.
+      </p>
+    </Fold>
+    <div className="row method-actions">
         <button type="button" className="button" onClick={printReport}>
           Baixar PDF
         </button>
@@ -659,10 +908,7 @@ export function MethodFooter({ replays, base, date, summary }: { replays: [numbe
           Copiar resumo em texto
         </button>
       </div>
-      <p className="muted small">
-        O PDF sai com fundo branco e todas as seções abertas. O resumo em texto serve para colar numa denúncia ou no Discord. Detalhes do método em{' '}
-        <a href="https://github.com/forkxx/aom-parse/blob/main/docs/smurf-detector.md">docs/smurf-detector.md</a>.
-      </p>
-    </div>
+      <p className="muted small method-note">O PDF sai com fundo branco e todas as seções abertas. O resumo em texto serve para colar numa denúncia ou no Discord.</p>
+    </>
   )
 }

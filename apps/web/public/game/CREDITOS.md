@@ -11,3 +11,5 @@ O site é gratuito e sem anúncios, como essas regras pedem.
   (repositório rupprath/aom-counters), convertidos para WebP 128×128.
 
 Mapa ou deus sem imagem aqui usa o desenho próprio do site.
+- `ages/`: ícones das eras (Arcaica, Clássica, Heroica e Mítica), do RTS Overlay
+  (repositório CraftySalamander/RTS_Overlay, pasta docs/assets/aom/age), WebP 80×80.
