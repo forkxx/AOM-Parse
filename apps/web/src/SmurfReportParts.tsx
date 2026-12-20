@@ -329,12 +329,13 @@ export function ContributionChart({
 
 /** Hábitos lado a lado com os valores reais (barras espelhadas), com filtro por deus. */
 type HabitView = 'pontos' | 'radar'
-const HABIT_VIEW_KEY = 'smurf-habit-view'
+// Chave nova (v2): o radar virou o padrão para todo mundo; depois disso a escolha de cada um é lembrada.
+const HABIT_VIEW_KEY = 'smurf-habit-view-v2'
 function readHabitView(): HabitView {
   try {
-    return localStorage.getItem(HABIT_VIEW_KEY) === 'radar' ? 'radar' : 'pontos'
+    return localStorage.getItem(HABIT_VIEW_KEY) === 'pontos' ? 'pontos' : 'radar'
   } catch {
-    return 'pontos'
+    return 'radar'
   }
 }
 
@@ -552,8 +553,14 @@ export function ReplaysUsed({
       .map((x) => ({ r: x.entry, side: entryKey(x.entry) === a.key ? 0 : 1, reason: x.reason as IgnoreReason | null })),
   ]
   return (
-    <div className="pair-viz" id="partidas">
-      <h3>Partidas usadas nesta comparação</h3>
+    <details className="pair-viz replays-used-box" id="partidas">
+      <summary>
+        <h3>Partidas usadas nesta comparação</h3>
+        <span className="muted small">
+          {plural(a.replays.length, 'partida')} de {a.name} · {plural(b.replays.length, 'partida')} de {b.name}
+          {rows.length > a.replays.length + b.replays.length ? ` · ${rows.length - a.replays.length - b.replays.length} ignorada(s)` : ''}
+        </span>
+      </summary>
       <div className="table-scroll">
         <table className="players compact replays-used">
           <thead>
@@ -585,7 +592,7 @@ export function ReplaysUsed({
           </tbody>
         </table>
       </div>
-    </div>
+    </details>
   )
 }
 
@@ -600,7 +607,10 @@ export function SectionNav({ sections }: { sections: { id: string; label: string
           onClick={(e) => {
             // As rotas usam o hash: rola até a seção sem trocar de página.
             e.preventDefault()
-            document.getElementById(s.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            const el = document.getElementById(s.id)
+            // Seção recolhida (como "Partidas usadas"): abre antes de rolar até ela.
+            if (el instanceof HTMLDetailsElement) el.open = true
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }}
         >
           {s.label}
