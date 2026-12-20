@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { scoreProfiles, type ProfileFingerprint, type WeightProfile } from '@aom-parse/parser'
 import { parseProfileId } from './profileId'
-import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
+import { fetchBehaviorIndex, searchDb, similarInDb, type BehaviorAccount, type DbAccount, type DbSimilar } from './aomstats'
+import { useWeightProfile, WeightProfilePicker } from './weightProfile'
 import { RegionLine } from './RegionEvidence'
 import { MODERATE, STRONG } from './smurfInsights'
 import { isWatched, MAX_WATCHED, unwatch, watch } from './watchlist'
@@ -110,6 +112,46 @@ export function SmurfDbSearch({
   )
 }
 
+type SimilarRow = DbSimilar['similar'][number]
+
+const asProfile = ([id, name, , features]: BehaviorAccount): ProfileFingerprint => ({ key: String(id), profileId: id, name, replays: [], civs: new Map(), features })
+
+/**
+ * A lista do banco é calculada uma vez por dia com o perfil Padrão. Com outro perfil, as contas são comparadas de novo
+ * aqui no navegador, com o índice de comportamento que o site já baixa (sem os deuses e sem o trecho dos 10 primeiros
+ * minutos, que o índice não guarda).
+ */
+function useRerank(t: DbSimilar, weights: WeightProfile | undefined) {
+  const [state, setState] = useState<{ key: string; list: SimilarRow[] | null; error: string | null } | null>(null)
+  const key = `${t.profileId}|${weights?.id ?? ''}`
+  useEffect(() => {
+    if (!weights || !t.profile || !t.similar.length) return
+    let alive = true
+    fetchBehaviorIndex()
+      .then(({ accounts }) => {
+        const me = accounts.find((a) => a[0] === t.profileId)
+        if (!me) throw new Error('a conta ainda não está no índice de comportamento')
+        const mine = asProfile(me)
+        const known = new Map(t.similar.map((s) => [s.other_id, s]))
+        const scored: { acc: BehaviorAccount; score: number }[] = []
+        for (const acc of accounts) if (acc[0] !== t.profileId) scored.push({ acc, score: scoreProfiles(mine, asProfile(acc), { behaviorOnly: true, profile: weights }) })
+        scored.sort((x, y) => y.score - x.score)
+        const list = scored.slice(0, 20).map(({ acc, score }, rank): SimilarRow => {
+          const k = known.get(acc[0])
+          return { rank, other_id: acc[0], score, together: k?.together ?? 0, name: acc[1], replays: acc[2], uploads: k?.uploads ?? null, last_match: k?.last_match ?? null, self_score: k?.self_score ?? null }
+        })
+        if (alive) setState({ key, list, error: null })
+      })
+      .catch((err: unknown) => alive && setState({ key, list: null, error: err instanceof Error ? err.message : String(err) }))
+    return () => {
+      alive = false
+    }
+  }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
+  if (!weights) return { list: t.similar, loading: false, error: null }
+  if (state?.key !== key) return { list: [], loading: true, error: null }
+  return { list: state.list ?? t.similar, loading: false, error: state.error }
+}
+
 function DbResult({
   t,
   onCompare,
@@ -126,6 +168,8 @@ function DbResult({
   const name = t.name ?? String(t.profileId)
   const few = t.storedReplays < MIN_REPLAYS
   const notComputed = !few && (!t.profile || t.similar.length === 0)
+  const weights = useWeightProfile()
+  const rr = useRerank(t, weights)
   return (
     <article className="card db-result">
       <h3>
@@ -160,12 +204,21 @@ function DbResult({
 
       {t.similar.length > 0 && (
         <>
+          <WeightProfilePicker />
           <p className="muted">
             Mais parecidas entre {t.compared?.toLocaleString('pt-BR') ?? '?'} contas do banco (cálculo de{' '}
-            {t.computedAt ? day(t.computedAt) : '?'}). Clique em uma para comparar em detalhe.
+            {t.computedAt ? day(t.computedAt) : '?'}
+            {weights && !rr.error ? `, refeito aqui com o perfil ${weights.label}, sem os deuses e sem o trecho dos 10 primeiros minutos` : ''}). Clique em uma
+            para comparar em detalhe.
           </p>
+          {rr.error && (
+            <p className="notice warning">
+              Não deu para refazer a lista com o perfil {weights?.label} ({rr.error}). Abaixo está a lista do Padrão.
+            </p>
+          )}
+          {rr.loading && <p className="muted">Comparando de novo com o perfil {weights?.label}…</p>}
           <ul className="bars db-bars">
-            {t.similar.slice(0, 15).map((s) => (
+            {rr.list.slice(0, 15).map((s) => (
               <li key={s.other_id}>
                 <button className="linklike bar-label" disabled={busy} onClick={() => onCompare([t.profileId, s.other_id])}>
                   {s.name ?? s.other_id} <span className="muted">({s.replays ?? '?'})</span>

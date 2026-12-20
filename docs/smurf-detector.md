@@ -298,3 +298,8 @@ O que mudou:
 | Conta × conta: par de pessoas diferentes mais alto | 75% | 69% |
 | Pares de pessoas diferentes com 70% ou mais | 2 | 0 |
 | Pares reais (Cafeína, Zapata, Klaus, Phantom/Oyarzabal) | 65%, 73%, 71%, 83% | 68%, 71%, 71%, 83%, todos em 1º |
+
+## Perfis de pesos (20/12/2026)
+
+A % pode ser calculada com 5 perfis de pesos (Padrão, Teclado, Mãos, Macro e Conta nova), escolhidos no site. O estudo
+de 10 ciclos que definiu os pesos está em [perfis-de-pesos.md](perfis-de-pesos.md).

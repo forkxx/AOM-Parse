@@ -1,0 +1,73 @@
+# Perfis de pesos da % (20/12/2026)
+
+O Smurf Detector soma blocos de comparação (grupos de controle, uso dos grupos, mix de comandos, ritmo, filas, ordens e
+cliques, seleção, abertura e deuses) numa média ponderada. Os **perfis de pesos** são cinco maneiras de fazer essa
+soma, cada uma valorizando um tipo de comportamento. As medidas, o desconto por poucos eventos, o alinhamento por modo de
+jogo e a regra de quem não usa grupos são os mesmos em todos.
+
+O perfil é escolhido no site ("Como calcular a %") e vale para a página inteira: matriz, par mais parecido, relatório do
+par, "mais parecidos com cada conta", "jogadores com o padrão mais parecido" e a busca no banco. A escolha fica guardada
+no aparelho. O código está em `packages/parser/src/weightProfiles.ts` (`CompareOptions.profile`).
+
+| Perfil | Valoriza | Pesos principais |
+| --- | --- | --- |
+| **Padrão** | todos os blocos (a nota de sempre) | grupos 3, uso dos grupos 2, ritmo 2, micro 2, seleção 2, o resto 1 |
+| **Teclado** | atalhos: teclas do Ctrl+N, o que vai em cada grupo, uso dos grupos, seleção | grupos + uso + seleção com 70% do peso |
+| **Mãos** | jeito de clicar: eAPM, intervalo entre ações, ordens repetidas, pontos de encontro | ritmo + ordens e cliques com 50% |
+| **Macro** | economia: Shift e filas, fila automática, eras, abertura, tipos de comando | filas 2,5, abertura 1,25, mix 1,25 (50%); Mítica e 1ª construção com meio peso |
+| **Conta nova** | smurfs: o que a pessoa não troca ao abrir outra conta | sem deuses, sem abertura, mix 0,5; os 10 primeiros minutos valem 70% da nota |
+
+Cada perfil tem um **ajuste de escala** (`scale`): a nota é levada para a escala do Padrão, de forma que a mediana e o
+99º percentil das notas de contas de pessoas diferentes fiquem iguais às do Padrão. Assim 60% e 70% querem dizer a mesma
+coisa em todos os perfis.
+
+Na busca no banco, a lista do Padrão continua vindo do cálculo diário. Com outro perfil, o site refaz a lista no
+navegador a partir do índice de comportamento que ele já baixa (`behavior.bin`), sem ler nada a mais do banco. Esse
+índice não guarda os deuses nem o trecho dos 10 primeiros minutos, então ali a comparação é só da partida inteira.
+
+## O estudo: 10 ciclos com 59 replays
+
+Bancada: os 59 replays do projeto (240 jogadores, 4 pares reais de contas da mesma pessoa: Cafeína, Zapata, Klaus e
+Phantom/Oyarzabal), com a nota real do parser (`scoreProfiles` com `opts.profile`). Os testes são os da auditoria dos
+20 ciclos: replay × replay (AUC), contas diferentes da mesma pessoa (AUC "cross"), metades da mesma conta (a outra
+metade em 1º) e conta × conta (posição dos pares reais e pares falsos com 60% e 70% ou mais). Os scripts ficaram na pasta
+do projeto em `auditoria-perfis-de-pesos/bancada`.
+
+1. **Cada bloco sozinho.** Grupos de controle (AUC 0,908) e uso dos grupos (0,888) são de longe os mais fortes; ritmo
+   (0,770), mix (0,764), filas (0,720) e micro (0,713) vêm depois; abertura, seleção e deuses ficam em 0,62 a 0,66.
+   Nenhum bloco sozinho chega perto da nota completa (0,912), então nenhum perfil pode zerar os outros.
+2. **Quais blocos andam juntos** (correlação de Spearman entre as parecenças). Saem três famílias: teclado (grupos, uso
+   dos grupos e seleção, 0,65 a 0,73 entre si), mãos (ritmo, micro e mix, 0,17 a 0,33) e macro (filas, abertura e mix).
+   Os deuses não andam com nada (até 0,11). Daí os perfis Teclado, Mãos e Macro, mais um que tira o que a pessoa troca.
+3. **Teclado.** Família com 50% a 90% do peso: o ganho para em 70% (AUC 0,923, cross 0,890, metades 88% em 1º, os 4
+   pares reais em 1º). Com 80% ou mais um dos pares reais cai para 3º e os pares falsos com 70% chegam a 18.
+4. **Mãos.** Ritmo + micro com 40% a 70%: a partir de 60% a outra metade da conta deixa de ficar em 1º com frequência
+   (79%). Ficou em 50% (AUC 0,888, os 4 pares reais em 1º). Dar mais peso ao intervalo entre ações ou religar as medidas
+   de clique zeradas não ajudou.
+5. **Macro.** Filas + abertura + mix com 30% a 60%: ficou em 50% com filas valendo o dobro (metades 0,998, os 4 pares
+   reais em 1º). A passagem para a Mítica e a 1ª construção voltam com meio peso só aqui.
+6. **Sem o que a pessoa troca.** Tirar os deuses sobe a nota de todos os pares reais (o mais baixo, de 68% para até 74%), mas
+   também sobe os falsos. Tirar a abertura e dar mais peso aos 10 primeiros minutos melhora as contas diferentes da
+   mesma pessoa (cross 0,878 para 0,891).
+7. **Quem não usa Ctrl+N.** Em 161 pares em que nenhum dos dois usa grupos, o Teclado espreme as notas (desvio de 0,037
+   contra 0,061 do Padrão): diz pouco. O site avisa no relatório do par quando isso acontece no perfil Teclado.
+8. **Os perfis são diferentes mesmo?** Entre os 1.830 pares de contas, a correlação com o Padrão fica entre 0,90 e 0,95,
+   e só 67% a 78% das 5 contas mais parecidas de cada conta se repetem. Entre Teclado e Mãos ficam 55%.
+9. **Conta nova mais distinta.** Com os 10 primeiros minutos em 70% da nota: cross 0,894 (o melhor dos cinco), metades
+   91% em 1º e 68% das 5 mais parecidas em comum com o Padrão (eram 74% com 50%).
+10. **Mesma escala.** Sem ajuste, cada perfil espalha as notas de um jeito (os pares falsos com 60% ou mais iam de 63 no
+    Padrão a 224 no Conta nova). Com o ajuste linear, ficam entre 63 e 83, e os pares com 70% ou mais entre 0 e 3.
+
+### Resultado final (59 replays, com o ajuste de escala)
+
+| Perfil | Replay × replay | Contas da mesma pessoa | Metades em 1º | Falsos com 60%+ / 70%+ | Pares reais (posição) |
+| --- | --- | --- | --- | --- | --- |
+| Padrão | 0,912 | 0,878 | 85% | 63 / 0 | 71%, 83%, 71%, 68% (todos em 1º) |
+| Teclado | 0,923 | 0,890 | 88% | 83 / 2 | 72%, 79%, 70%, 66% (todos em 1º) |
+| Mãos | 0,889 | 0,863 | 85% | 70 / 0 | 67%, 82%, 70%, 67% (todos em 1º) |
+| Macro | 0,894 | 0,852 | 88% | 82 / 3 | 71%, 88%, 70%, 71% (todos em 1º) |
+| Conta nova | 0,913 | 0,894 | 91% | 82 / 0 | 71%, 80%, 68%, 71% (todos em 1º) |
+
+O Padrão continua sendo o mais equilibrado e segue como escolha inicial. Teclado e Conta nova separam um pouco melhor
+nesta amostra, mas com só 4 pares reais a diferença não basta para trocar o padrão. Mãos e Macro separam menos: servem
+para ver quem se parece num tipo de hábito, não como prova sozinhos.

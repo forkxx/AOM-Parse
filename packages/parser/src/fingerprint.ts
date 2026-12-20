@@ -1,3 +1,4 @@
+import { type WeightGroupId, type WeightProfile } from './weightProfiles.js'
 import { TICKS_PER_SECOND, type CommandLog, type GameCommand } from './commands.js'
 import type { PlayerSetup } from './setup.js'
 import { CALIBRATION } from './calibration.js'
@@ -854,7 +855,7 @@ export interface Comparison {
 }
 
 /** Junta a nota da partida inteira com a dos primeiros minutos (EARLY_SHARE), quando existe. */
-export const mixEarly = (full: number, early: number | null) => (early === null ? full : (1 - EARLY_SHARE) * full + EARLY_SHARE * early)
+export const mixEarly = (full: number, early: number | null, share = EARLY_SHARE) => (early === null ? full : (1 - share) * full + share * early)
 
 /**
  * Troca as medidas de MODE_SENSITIVE pelas do modo (1x1 ou equipe) em comum com mais partidas dos dois lados. Sem modo
@@ -912,8 +913,7 @@ type Spec = {
 /** Eventos com que uma medida chega à metade do peso (veja Spec.events). */
 export const RELIABILITY_EVENTS = 3
 
-function specWeight(s: Spec, a: Features, b: Features): number {
-  const w = s.weight ?? 1
+function specWeight(s: Spec, a: Features, b: Features, w = s.weight ?? 1): number {
   if (!s.events || !w) return w
   const na = s.events(a)
   const nb = s.events(b)
@@ -1136,6 +1136,29 @@ export interface CompareOptions {
    * Usado para comparar o jogador de um replay com uma conta, onde o deus daquela partida não diz nada.
    */
   behaviorOnly?: boolean
+  /** Perfil de pesos (weightProfiles.ts). Sem perfil, ou com o Padrão, é a nota de sempre. */
+  profile?: WeightProfile
+}
+
+/** Chave `grupo/rótulo` de cada medida, na ordem de GROUP_SPECS (para WeightProfile.specWeights). */
+const SPEC_KEYS = GROUP_SPECS.map((g) => g.specs.map((s) => `${g.id}/${s.label}`))
+
+/** Peso da medida no perfil (ou o do GROUP_SPECS). */
+const profileSpecWeight = (p: WeightProfile | undefined, gi: number, si: number) =>
+  p?.specWeights?.[SPEC_KEYS[gi]![si]!] ?? GROUP_SPECS[gi]!.specs[si]!.weight ?? 1
+
+/** Peso do grupo no perfil (ou o do Padrão). */
+const profileGroupWeight = (p: WeightProfile | undefined, gi: number) =>
+  gi < GROUP_SPECS.length
+    ? (p?.groupWeights?.[GROUP_SPECS[gi]!.id as WeightGroupId] ?? groupWeight(GROUP_SPECS[gi]!))
+    : (p?.groupWeights?.deuses ?? CIV_WEIGHT)
+
+const profileEarlyShare = (p: WeightProfile | undefined) => p?.earlyShare ?? EARLY_SHARE
+
+/** Leva a nota do perfil para a escala do Padrão (WeightProfile.scale), entre 0 e 1. */
+export function profileScale(p: WeightProfile | undefined, score: number): number {
+  if (!p?.scale) return score
+  return Math.min(1, Math.max(0, p.scale.a * score + p.scale.b))
 }
 
 export function compareProfiles(
@@ -1148,12 +1171,13 @@ export function compareProfiles(
   // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
   const neitherUsesGroups = a.features.cgAssignKeys === null && b.features.cgAssignKeys === null
   const [fa, fb] = alignModes(a, b)
-  const groups: GroupResult[] = GROUP_SPECS.map((g) => {
-    const components = g.specs.map((s) => ({
+  const profile = opts.profile
+  const groups: GroupResult[] = GROUP_SPECS.map((g, gi) => {
+    const components = g.specs.map((s, si) => ({
       label: s.label,
       ...s.show(fa, fb),
       similarity: s.sim(fa, fb),
-      weight: specWeight(s, fa, fb),
+      weight: specWeight(s, fa, fb, profileSpecWeight(profile, gi, si)),
     }))
     if (neitherUsesGroups && (g.id === 'grupos' || g.id === 'uso-grupos'))
       for (const c of components) c.similarity = null
@@ -1168,17 +1192,17 @@ export function compareProfiles(
       id: g.id,
       label: g.label,
       level: g.level,
-      weight: groupWeight(g),
+      weight: profileGroupWeight(profile, gi),
       description: g.description,
       similarity: wsum ? total / wsum : null,
       components,
     }
   })
 
-  if (!opts.behaviorOnly) groups.push(civGroup(a, b, civName))
-  const fullScore = weightedScore(groups)
-  const earlyScore = a.early && b.early ? coreScore(a.early, b.early, opts) : null
-  return { score: mixEarly(fullScore, earlyScore), fullScore, earlyScore, groups }
+  if (!opts.behaviorOnly) groups.push({ ...civGroup(a, b, civName), weight: profileGroupWeight(profile, GROUP_SPECS.length) })
+  const fullScore = profileScale(profile, weightedScore(groups))
+  const earlyScore = a.early && b.early ? profileScale(profile, coreScore(a.early, b.early, opts)) : null
+  return { score: mixEarly(fullScore, earlyScore, profileEarlyShare(profile)), fullScore, earlyScore, groups }
 }
 
 /** Peso do grupo: o aprendido pela calibração semanal (CALIBRATION.groupWeights) ou o fixo do GROUP_SPECS. */
@@ -1192,18 +1216,22 @@ export function groupSimilarities(a: ProfileFingerprint, b: ProfileFingerprint, 
   const [fa, fb] = alignModes(a, b)
   const neitherUsesGroups = fa.cgAssignKeys === null && fb.cgAssignKeys === null
   const out: (number | null)[] = []
-  for (const g of GROUP_SPECS) {
+  const sw = opts.profile?.specWeights ? opts.profile : undefined
+  for (let gi = 0; gi < GROUP_SPECS.length; gi++) {
+    const g = GROUP_SPECS[gi]!
     if (neitherUsesGroups && (g.id === 'grupos' || g.id === 'uso-grupos')) {
       out.push(null)
       continue
     }
     let wsum = 0
     let total = 0
-    for (const s of g.specs) {
-      if (s.weight === 0) continue
+    for (let si = 0; si < g.specs.length; si++) {
+      const s = g.specs[si]!
+      const base = sw ? profileSpecWeight(sw, gi, si) : (s.weight ?? 1)
+      if (base === 0) continue
       const sim = s.sim(fa, fb)
       if (sim === null) continue
-      const w = specWeight(s, fa, fb)
+      const w = specWeight(s, fa, fb, base)
       if (!w) continue
       wsum += w
       total += w * sim
@@ -1219,7 +1247,12 @@ export const GROUP_IDS = [...GROUP_SPECS.map((g) => g.id), 'deuses']
 
 /** A nota de compareProfiles(a, b, _, opts).score, sem os textos de exibição (3x mais rápida). */
 export function scoreProfiles(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): number {
-  return mixEarly(coreScore(a, b, opts), a.early && b.early ? coreScore(a.early, b.early, opts) : null)
+  const p = opts.profile
+  return mixEarly(
+    profileScale(p, coreScore(a, b, opts)),
+    a.early && b.early ? profileScale(p, coreScore(a.early, b.early, opts)) : null,
+    profileEarlyShare(p),
+  )
 }
 
 /** Nota de um par de perfis sem o trecho inicial (a média ponderada dos grupos). */
@@ -1231,7 +1264,8 @@ function coreScore(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOp
     const id = GROUP_IDS[i]!
     const sim = sims[i] ?? (id === 'selecao' ? null : MISSING_GROUP_PRIOR)
     if (sim === null) continue
-    const w = i < GROUP_SPECS.length ? groupWeight(GROUP_SPECS[i]!) : CIV_WEIGHT
+    const w = profileGroupWeight(opts.profile, i)
+    if (!w) continue
     wsum += w
     total += w * sim
   }
@@ -1252,7 +1286,7 @@ export function combineGroups(sims: (number | null)[], weights: number[]): numbe
 }
 
 /** Pesos atuais dos grupos, na ordem de GROUP_IDS. */
-export const currentGroupWeights = () => [...GROUP_SPECS.map(groupWeight), CIV_WEIGHT]
+export const currentGroupWeights = (profile?: WeightProfile) => GROUP_IDS.map((_, i) => profileGroupWeight(profile, i))
 
 /**
  * Chance de ser a mesma pessoa para uma nota, pela curva logística da calibração semanal (pares da mesma conta
@@ -1301,7 +1335,7 @@ function weightedScore(groups: GroupResult[]): number {
     // Agora ele entra com a parecença típica de pessoas diferentes. A seleção fica de fora: ela é vazia por definição
     // para quem não gravou o replay.
     const sim = g.similarity ?? (g.id === 'selecao' ? null : MISSING_GROUP_PRIOR)
-    if (sim === null) continue
+    if (sim === null || !g.weight) continue
     wsum += g.weight
     total += g.weight * sim
   }
