@@ -15,7 +15,7 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   readReplay,
-  fingerprintPlayer,
+  fingerprintReplay,
   aggregateFingerprints,
   compareProfiles,
   GROUP_SPECS,
@@ -43,14 +43,15 @@ const files = readdirSync(dir).filter((f) => f.endsWith('.mythrec')).sort()
 let skipped = 0
 for (let g = 0; g < files.length; g++) {
   const r = await readReplay(new Uint8Array(readFileSync(join(dir, files[g]!))))
-  for (const pl of r.players) {
-    const fp = fingerprintPlayer(r, r.commands, pl.id)
+  // fingerprintReplay, como o coletor e o site: só ele preenche as passagens de era, o tamanho do time e o trecho
+  // inicial. Com fingerprintPlayer a bancada media uma nota diferente da do site (auditoria de 20/12/2026).
+  for (const fp of fingerprintReplay(r)) {
     // Partidas reiniciadas e quem saiu no começo não têm hábitos para comparar.
-    if (!fp || fp.minutes < 3 || fp.commandCount < 100) {
+    if (fp.minutes < 3 || fp.commandCount < 100) {
       skipped++
       continue
     }
-    const account = String(pl.profileId ?? `nome:${pl.name}`)
+    const account = String(fp.profileId ?? `nome:${fp.name}`)
     samples.push({ fp, p: aggregateFingerprints(`${account}@${g}`, [fp]), account, game: g })
   }
 }

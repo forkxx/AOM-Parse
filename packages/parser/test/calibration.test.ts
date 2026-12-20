@@ -3,8 +3,12 @@ import { describe, expect, it } from 'vitest'
 import {
   aggregateFingerprints,
   commandDetail,
+  alignModes,
   compareProfiles,
+  EARLY_MINUTES,
+  EARLY_SHARE,
   fingerprintReplay,
+  scoreProfiles,
   parseMapScriptLine,
   readReplay,
   type Replay,
@@ -159,5 +163,53 @@ describe('4v4 com tributos', () => {
     const none = ps.filter((p) => p.features.cgAssignKeys === null)
     expect(none.map((p) => p.name).sort()).toEqual(['Charley', 'Gønny', 'Kaian.costa', 'Sagii'])
     for (const a of none) for (const b of none) if (a !== b) expect(compareProfiles(a, b).score).toBeLessThan(0.6)
+  })
+})
+
+describe('auditoria de 20/12/2026: primeiros minutos e modo de jogo', () => {
+  it('cada impressão traz o trecho dos primeiros minutos, sem a curva de APM', async () => {
+    const fps = fingerprintReplay(await load('alfheim-2v2-gdm-zapata.mythrec'))
+    for (const f of fps) {
+      expect(f.early).toBeDefined()
+      expect(f.early!.minutes).toBeLessThanOrEqual(EARLY_MINUTES + 0.01)
+      expect(f.early!.features.apmCurve).toEqual([])
+      expect(f.context?.teamSize).toBe(2)
+    }
+  })
+
+  it('a nota mistura a partida inteira com os primeiros minutos, e sem o trecho usa só a inteira', async () => {
+    const all = [
+      ...fingerprintReplay(await load('blue-lagoon-2v2-zapata-br.mythrec')),
+      ...fingerprintReplay(await load('alfheim-2v2-gdm-zapata.mythrec')),
+    ]
+    const br = aggregateFingerprints('br', [all.find((f) => f.name === 'Zapata_BR')!])
+    const gdm = aggregateFingerprints('gdm', [all.find((f) => f.name === 'GDM_Zapata')!])
+    const c = compareProfiles(br, gdm)
+    expect(c.earlyScore).not.toBeNull()
+    expect(c.score).toBeCloseTo((1 - EARLY_SHARE) * c.fullScore + EARLY_SHARE * c.earlyScore!, 10)
+    expect(scoreProfiles(br, gdm)).toBeCloseTo(c.score, 10)
+    // Impressões guardadas antes do trecho inicial: só a partida inteira.
+    const old = (f: (typeof all)[number]) => ({ ...f, early: undefined })
+    const brOld = aggregateFingerprints('br', [old(all.find((f) => f.name === 'Zapata_BR')!)])
+    const c2 = compareProfiles(brOld, gdm)
+    expect(c2.earlyScore).toBeNull()
+    expect(c2.score).toBe(c2.fullScore)
+  })
+
+  it('medidas que mudam com o modo usam as médias do modo em comum', async () => {
+    const [f] = fingerprintReplay(await load('alfheim-2v2-gdm-zapata.mythrec'))
+    const mk = (teamSize: number, classicalSec: number) => ({ ...f!, context: { teamSize }, features: { ...f!.features, classicalSec } })
+    // Conta A: 1x1 em 500 s e equipe em 800 s. Conta B: só 1x1, em 500 s.
+    const a = aggregateFingerprints('a', [mk(1, 500), mk(3, 800)])
+    const b = aggregateFingerprints('b', [mk(1, 500), mk(1, 500)])
+    expect(a.features.classicalSec).toBeCloseTo(650, 6)
+    const [fa, fb] = alignModes(a, b)
+    expect(fa.classicalSec).toBeCloseTo(500, 6)
+    expect(fb.classicalSec).toBeCloseTo(500, 6)
+    // Sem modo em comum, ficam as médias da conta inteira.
+    const c = aggregateFingerprints('c', [mk(3, 800)])
+    const [fb2, fc] = alignModes(b, c)
+    expect(fb2.classicalSec).toBeCloseTo(500, 6)
+    expect(fc.classicalSec).toBeCloseTo(800, 6)
   })
 })

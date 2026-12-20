@@ -21,7 +21,7 @@ const lines = [
   `Impressões digitais: ${rows.length} (${fetched} lidas do banco)`,
   `Pares da mesma pessoa (metades da conta): ${report.positives}; de pessoas diferentes (mesma partida): ${report.negatives}`,
   `AUC nos pares de teste: pesos fixos ${report.aucFixed.toFixed(3)}, aprendidos ${report.aucLearned.toFixed(3)} → ${report.accepted ? 'pesos novos gravados' : 'mantidos os fixos'}`,
-  `Deuses com desconto calculado: ${report.civs}`,
+  `Desconto por deus: desligado (auditoria de 20/12/2026)`,
   `Curva nota → chance: ${report.calibration.logistic ? `a=${report.calibration.logistic.a}, b=${report.calibration.logistic.b}` : 'sem pares suficientes'}`,
 ]
 console.log(lines.join('\n'))

@@ -31,8 +31,8 @@ import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'
 import { parseHeaderTree, type HeaderNode } from './header.js'
 import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
-import { parseCommandLog, type CommandLog } from './commands.js'
-import { fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
+import { parseCommandLog, TICKS_PER_SECOND, type CommandLog } from './commands.js'
+import { EARLY_MINUTES, fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
 import { summarizeReplay, type MatchSummary } from './summary.js'
 import { playerSetup } from './setup.js'
 import { parseXmbMap, readGameTables, type GameTables } from './xmb.js'
@@ -224,7 +224,11 @@ export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
       f.features.mythicSec = ageSec('Mítica')
       const language = p.id === replay.recorderPlayer ? (replay.snapshot?.recorderLanguage ?? null) : null
       const teamSize = p.team == null || p.team < 0 ? undefined : replay.players.filter((o) => o.team === p.team).length
-      return { ...f, setup: { ...playerSetup(replay.profileKeys, p.id), language }, context: { teamSize } }
+      // Só os primeiros minutos: a abertura é a parte mais pessoal (auditoria de 20/12/2026). Sem a curva de APM, que não
+      // entra na nota, para a linha do banco crescer menos.
+      const e = fingerprintPlayer(replay, replay.commands, p.id, { from: 0, to: EARLY_MINUTES * 60 * TICKS_PER_SECOND })
+      const early = e ? { minutes: e.minutes, counts: e.counts, features: { ...e.features, apmCurve: [] } } : undefined
+      return { ...f, setup: { ...playerSetup(replay.profileKeys, p.id), language }, context: { teamSize }, early }
     })
     .filter((f): f is ReplayFingerprint => f !== null)
 }

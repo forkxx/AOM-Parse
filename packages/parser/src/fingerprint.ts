@@ -192,7 +192,34 @@ export interface ReplayFingerprint {
   counts?: FingerprintCounts
   /** Contexto da partida: tamanho do time, ranqueada e hora de início (UTC). Opcional, como `counts`. */
   context?: FingerprintContext
+  /**
+   * A mesma impressão digital só dos primeiros EARLY_MINUTES minutos (sem a curva de APM). A abertura é a parte mais
+   * pessoal da partida: a auditoria de 20/12/2026 mediu que ela separa melhor contas diferentes da mesma pessoa. Opcional:
+   * as impressões guardadas antes não têm, e a comparação usa só a partida inteira.
+   */
+  early?: EarlyFingerprint
 }
+
+export interface EarlyFingerprint {
+  minutes: number
+  counts?: FingerprintCounts
+  features: Features
+}
+
+/** Minutos do trecho inicial (EarlyFingerprint) e quanto ele pesa na nota (o resto é a partida inteira). */
+export const EARLY_MINUTES = 10
+export const EARLY_SHARE = 0.3
+
+/**
+ * Medidas que mudam com o modo (1x1 ou equipe): em equipe as eras saem em outro ritmo, e grupos e filas mudam junto.
+ * Na auditoria de 20/12/2026, a passagem para a Clássica da mesma pessoa batia 0,55 no mesmo modo e 0,26 entre modos.
+ * Quando as duas contas têm partidas no mesmo modo, a comparação usa as médias daquele modo (veja alignModes).
+ */
+export const MODE_SENSITIVE = ['classicalSec', 'heroicSec', 'firstResearchSec', 'autoqueuePerMin', 'cgAssignPerMin', 'shiftBuild'] as const satisfies readonly (keyof Features)[]
+
+export type GameMode = 'solo' | 'team'
+/** Por modo: partidas e a média ponderada de cada medida de MODE_SENSITIVE. */
+export type ModeStats = Partial<Record<GameMode, { n: number; values: Partial<Record<(typeof MODE_SENSITIVE)[number], number | null>> }>>
 
 export interface FingerprintCounts {
   /** Ctrl+N (base de cgAssignKeys, cgRoleKeys). */
@@ -561,6 +588,10 @@ export interface ProfileFingerprint {
   /** Contagem de partidas por deus (civId). */
   civs: Map<number, number>
   features: Features
+  /** Perfil só dos primeiros minutos (dos replays que têm EarlyFingerprint), ou null. */
+  early?: ProfileFingerprint | null
+  /** Medidas sensíveis ao modo, separadas por 1x1 e equipe (dos replays com context.teamSize). */
+  modes?: ModeStats | null
 }
 
 /**
@@ -657,6 +688,34 @@ function civAdjusted(r: ReplayFingerprint): Features {
   return out
 }
 
+const gameMode = (r: ReplayFingerprint): GameMode | null => {
+  const t = r.context?.teamSize
+  return t == null || t < 1 ? null : t === 1 ? 'solo' : 'team'
+}
+
+function modeStats(replays: ReplayFingerprint[], f: Features[], ws: number[]): ModeStats | null {
+  const out: ModeStats = {}
+  for (const m of ['solo', 'team'] as const) {
+    const idx = replays.map((r, i) => (gameMode(r) === m ? i : -1)).filter((i) => i >= 0)
+    if (!idx.length) continue
+    const values: Partial<Record<(typeof MODE_SENSITIVE)[number], number | null>> = {}
+    for (const k of MODE_SENSITIVE)
+      values[k] = avgScalar(
+        idx.map((i) => (f[i]![k] as number | null | undefined) ?? null),
+        idx.map((i) => ws[i]!),
+      )
+    out[m] = { n: idx.length, values }
+  }
+  return out.solo || out.team ? out : null
+}
+
+function earlyProfile(key: string, replays: ReplayFingerprint[]): ProfileFingerprint | null {
+  const list: ReplayFingerprint[] = []
+  for (const r of replays)
+    if (r.early) list.push({ ...r, minutes: Math.max(3, r.early.minutes), counts: r.early.counts, features: r.early.features, early: undefined })
+  return list.length ? aggregateFingerprints(`${key}#inicio`, list) : null
+}
+
 export function aggregateFingerprints(key: string, replays: ReplayFingerprint[]): ProfileFingerprint {
   const f = replays.map(civAdjusted)
   const ws = replays.map((r) => replayWeight(r.minutes))
@@ -702,6 +761,8 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
       ...Object.fromEntries(V3_SCALARS.map((k) => [k, avgScalar(f.map((x) => x[k] ?? null), ws)])),
       events: { cgAssign: sum(replays.map(assignCount)) },
     },
+    early: earlyProfile(key, replays),
+    modes: modeStats(replays, f, ws),
   }
 }
 
@@ -780,9 +841,44 @@ export interface GroupResult {
 }
 
 export interface Comparison {
-  /** Média ponderada das similaridades dos grupos disponíveis, 0..1. */
+  /**
+   * Nota final, 0..1: média ponderada das similaridades dos grupos na partida inteira, misturada com EARLY_SHARE da nota
+   * dos primeiros minutos quando os dois perfis têm esse trecho.
+   */
   score: number
+  /** Nota só da partida inteira (a média ponderada de `groups`). */
+  fullScore: number
+  /** Nota só dos primeiros EARLY_MINUTES minutos, ou null quando algum perfil não tem esse trecho. */
+  earlyScore: number | null
   groups: GroupResult[]
+}
+
+/** Junta a nota da partida inteira com a dos primeiros minutos (EARLY_SHARE), quando existe. */
+export const mixEarly = (full: number, early: number | null) => (early === null ? full : (1 - EARLY_SHARE) * full + EARLY_SHARE * early)
+
+/**
+ * Troca as medidas de MODE_SENSITIVE pelas do modo (1x1 ou equipe) em comum com mais partidas dos dois lados. Sem modo
+ * em comum, ou sem informação de modo em algum lado, ficam as médias da conta inteira: tirar as medidas nesse caso subiu
+ * os pares de pessoas diferentes de modos diferentes e tirou a Cafeína do 1º lugar na bancada de 20/12/2026.
+ */
+export function alignModes(a: ProfileFingerprint, b: ProfileFingerprint): [Features, Features] {
+  const ma = a.modes
+  const mb = b.modes
+  if (!ma || !mb) return [a.features, b.features]
+  let best: GameMode | null = null
+  let bn = 0
+  for (const m of ['solo', 'team'] as const) {
+    const n = Math.min(ma[m]?.n ?? 0, mb[m]?.n ?? 0)
+    if (n > bn) ((bn = n), (best = m))
+  }
+  if (!best) return [a.features, b.features]
+  const fa = { ...a.features } as unknown as Record<string, number | null>
+  const fb = { ...b.features } as unknown as Record<string, number | null>
+  for (const k of MODE_SENSITIVE) {
+    fa[k] = best ? (ma[best]!.values[k] ?? null) : null
+    fb[k] = best ? (mb[best]!.values[k] ?? null) : null
+  }
+  return [fa as unknown as Features, fb as unknown as Features]
 }
 
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)}%`)
@@ -1051,12 +1147,13 @@ export function compareProfiles(
   // Nenhum dos dois usa Ctrl+N: "0 por minuto" dos dois lados dava 100% nos grupos de controle, o sinal de maior peso.
   // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
   const neitherUsesGroups = a.features.cgAssignKeys === null && b.features.cgAssignKeys === null
+  const [fa, fb] = alignModes(a, b)
   const groups: GroupResult[] = GROUP_SPECS.map((g) => {
     const components = g.specs.map((s) => ({
       label: s.label,
-      ...s.show(a.features, b.features),
-      similarity: s.sim(a.features, b.features),
-      weight: specWeight(s, a.features, b.features),
+      ...s.show(fa, fb),
+      similarity: s.sim(fa, fb),
+      weight: specWeight(s, fa, fb),
     }))
     if (neitherUsesGroups && (g.id === 'grupos' || g.id === 'uso-grupos'))
       for (const c of components) c.similarity = null
@@ -1079,7 +1176,9 @@ export function compareProfiles(
   })
 
   if (!opts.behaviorOnly) groups.push(civGroup(a, b, civName))
-  return { score: weightedScore(groups), groups }
+  const fullScore = weightedScore(groups)
+  const earlyScore = a.early && b.early ? coreScore(a.early, b.early, opts) : null
+  return { score: mixEarly(fullScore, earlyScore), fullScore, earlyScore, groups }
 }
 
 /** Peso do grupo: o aprendido pela calibração semanal (CALIBRATION.groupWeights) ou o fixo do GROUP_SPECS. */
@@ -1090,8 +1189,7 @@ const groupWeight = (g: GroupSpec) => CALIBRATION.groupWeights?.[g.id] ?? g.weig
  * mesmo cálculo de compareProfiles sem montar os textos de exibição, que custavam ~70% do tempo no cálculo diário.
  */
 export function groupSimilarities(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): (number | null)[] {
-  const fa = a.features
-  const fb = b.features
+  const [fa, fb] = alignModes(a, b)
   const neitherUsesGroups = fa.cgAssignKeys === null && fb.cgAssignKeys === null
   const out: (number | null)[] = []
   for (const g of GROUP_SPECS) {
@@ -1121,6 +1219,11 @@ export const GROUP_IDS = [...GROUP_SPECS.map((g) => g.id), 'deuses']
 
 /** A nota de compareProfiles(a, b, _, opts).score, sem os textos de exibição (3x mais rápida). */
 export function scoreProfiles(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): number {
+  return mixEarly(coreScore(a, b, opts), a.early && b.early ? coreScore(a.early, b.early, opts) : null)
+}
+
+/** Nota de um par de perfis sem o trecho inicial (a média ponderada dos grupos). */
+function coreScore(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions): number {
   const sims = groupSimilarities(a, b, opts)
   let wsum = 0
   let total = 0
