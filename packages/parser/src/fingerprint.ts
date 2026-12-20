@@ -991,7 +991,9 @@ export const GROUP_SPECS: GroupSpec[] = [
       dist('Teclas usadas no Ctrl+N', (f) => f.cgAssignKeys, CONTROL_GROUP_KEYS, true, cosineSimilarity, (f) => f.events?.cgAssign),
       dist('Tecla × o que vai no grupo', (f) => f.cgRoleKeys, ROLE_KEY_LABELS, true, cosineSimilarity, (f) => f.events?.cgAssign),
       weighted(0.5, dist('Ctrl+N nos primeiros 5 min', (f) => f.cgOpeningKeys, CONTROL_GROUP_KEYS, false, cosineSimilarity, (f) => f.events?.cgAssign)),
-      weighted(0.5, scalar('Primeiro Ctrl+N (s)', (f) => f.cgFirstSec, 0.5, (x) => num(x, 0), log1p)),
+      // Peso cheio desde 20/12/2026: com 83 replays e o par SoniC/Excalibur, a outra metade da conta foi de 81% para 86%
+      // em 1º e os pares falsos com 60% ou mais de 93 para 80 (docs/perfis-de-pesos.md, ciclo 12).
+      scalar('Primeiro Ctrl+N (s)', (f) => f.cgFirstSec, 0.5, (x) => num(x, 0), log1p),
       scalar('Ctrl+N por minuto', (f) => f.cgAssignPerMin, 0.5, (x) => num(x), log1p),
       // Calibração com 27 replays (dez/2026): AUC 0,69.
       scalar('Refaz o grupo na mesma tecla', (f) => f.cgRedoFrac ?? null, 0.1, pct),
