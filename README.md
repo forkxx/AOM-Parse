@@ -28,6 +28,7 @@ O replay de AoM Retold **não grava teclas pressionadas**. Como em quase todo RT
 | [docs/historico.md](docs/historico.md) | Banco próprio com a impressão digital dos jogadores, para o Smurf Detector funcionar depois dos patches |
 | [docs/analise-pelo-banco.md](docs/analise-pelo-banco.md) | Smurf Detector contra o banco inteiro: busca no banco por padrão, links opcionais e upload como bônus |
 | [docs/perfis-de-pesos.md](docs/perfis-de-pesos.md) | Os 5 perfis de pesos da % do Smurf Detector e o estudo de 10 ciclos |
+| [docs/parametros-entre-contas.md](docs/parametros-entre-contas.md) | Em que parâmetros as contas mais diferem entre si e quais quase todas têm em comum |
 | [docs/regiao-pelo-servidor.md](docs/regiao-pelo-servidor.md) | Região estimada pelo servidor das partidas × país dos outros jogadores, comparada com a bandeira |
 | [docs/roadmap.md](docs/roadmap.md) | Fases do projeto e questões em aberto |
 | [docs/referencias.md](docs/referencias.md) | Projetos da comunidade e créditos |
