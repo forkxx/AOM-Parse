@@ -689,6 +689,16 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             </div>
           )}
 
+          {/* A matriz fica no topo da análise: é o mapa de todas as contas antes do detalhe de um par. */}
+          {targets.length >= 2 && (
+            <>
+              <h2 id="quem-com-quem">Quem se parece com quem</h2>
+              <p className="muted">Toque num par para ver o que bateu e o que não bateu.</p>
+              <Matrix targets={targets} civName={civName} onPick={pick} selected={shownPair} suspects={suspects} profiles={profiles} />
+              <SummaryShare pairScores={pairScores} accounts={targets.length} replays={replayCount} day={reportDay} />
+            </>
+          )}
+
           {solo && !busy && (
             <section className="card player-profile solo-profile">
               <h2>Padrão de comportamento de {solo.name}</h2>
@@ -727,15 +737,6 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               day={reportDay}
               onFetchHistory={busy ? undefined : (ids) => void analyzeProfiles(ids)}
             />
-          )}
-
-          {targets.length >= 2 && (
-            <>
-              <h2 id="quem-com-quem">Quem se parece com quem</h2>
-              <p className="muted">Toque num par para ver o que bateu e o que não bateu.</p>
-              <Matrix targets={targets} civName={civName} onPick={pick} selected={shownPair} suspects={suspects} profiles={profiles} />
-              <SummaryShare pairScores={pairScores} accounts={targets.length} replays={replayCount} day={reportDay} />
-            </>
           )}
 
           <h2>Mais parecidos com cada conta</h2>
