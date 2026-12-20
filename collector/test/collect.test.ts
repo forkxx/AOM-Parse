@@ -318,6 +318,18 @@ describe('coletor', () => {
     expect(JSON.parse(meta.value)).toMatchObject({ version: PARSER_VERSION, done: true })
   })
 
+  it('não lê as outras contas quando semente e site já enchem as vagas', async () => {
+    const db = memoryDb()
+    await track(db, [5001], 'opponent', NOW)
+    const seen: string[] = []
+    const spy: Db = { query: (sql, params) => (seen.push(sql), db.query(sql, params)) }
+    await collect(spy, fakeClient({}), opts([1, 2], { maxProfiles: 2 }))
+    expect(seen.some((q) => q.includes("source NOT IN ('seed', 'site')"))).toBe(false)
+    seen.length = 0
+    await collect(spy, fakeClient({}), opts([1, 2], { maxProfiles: 3 }))
+    expect(seen.some((q) => q.includes("source NOT IN ('seed', 'site')"))).toBe(true)
+  })
+
   it('o cursor do reprocessamento não passa de uma partida que ficou para a próxima execução', () => {
     const c = { version: PARSER_VERSION, before: null, done: false }
     const rows = [

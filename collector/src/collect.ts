@@ -252,14 +252,24 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
 
   // Quem verificar: semente e site a cada execução; brasileiros e adversários depois de `opponentRecheckSecs`, e só os
   // que jogaram nos últimos 45 dias (ou que ainda não sabemos). As que estão há mais tempo sem verificação primeiro.
+  // Em duas consultas: semente e site pelo índice de origem (só as linhas delas) e, se ainda sobrar vaga, as outras. A
+  // consulta única com OR lia a tabela inteira de contas (~7 mil linhas) a cada hora, mesmo quando semente e site já
+  // enchiam todas as vagas.
   const due = await db.query(
-    `SELECT profile_id, source, last_played FROM tracked
-     WHERE source IN ('seed', 'site')
-        OR ((last_checked IS NULL OR last_checked < ?) AND (last_played IS NULL OR last_played > ?))
-     ORDER BY CASE WHEN source IN ('seed', 'site') THEN 0 ELSE 1 END, COALESCE(last_checked, 0)
-     LIMIT ?`,
-    [now() - opts.opponentRecheckSecs, now() - 45 * 86400, opts.maxProfiles],
+    `SELECT profile_id, source, last_played FROM tracked WHERE source IN ('seed', 'site')
+     ORDER BY COALESCE(last_checked, 0) LIMIT ?`,
+    [opts.maxProfiles],
   )
+  if (due.length < opts.maxProfiles) {
+    due.push(
+      ...(await db.query(
+        `SELECT profile_id, source, last_played FROM tracked
+         WHERE source NOT IN ('seed', 'site') AND (last_checked IS NULL OR last_checked < ?) AND (last_played IS NULL OR last_played > ?)
+         ORDER BY COALESCE(last_checked, 0) LIMIT ?`,
+        [now() - opts.opponentRecheckSecs, now() - 45 * 86400, opts.maxProfiles - due.length],
+      )),
+    )
+  }
   const [{ n: opponentCount = 0 } = {}] = await db.query(`SELECT COUNT(*) AS n FROM tracked WHERE source = 'opponent'`)
   let opponentRoom = Math.max(0, opts.maxOpponents - Number(opponentCount))
 
