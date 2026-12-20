@@ -122,6 +122,55 @@ export async function d1Usage(token: string, accountId: string, now = new Date()
   }
 }
 
+export interface D1TopQuery {
+  query: string
+  rowsRead: number
+  rowsWritten: number
+  count: number
+}
+
+/**
+ * As consultas que mais leram linhas hoje (UTC) na conta, pelo dataset d1QueriesAdaptiveGroups da Cloudflare. Serve para
+ * achar quem gastou a cota de leitura (o site pelo Worker ou o próprio coletor). null sem a permissão Account Analytics.
+ */
+export async function d1TopQueries(token: string, accountId: string, limit = 10, now = new Date()): Promise<D1TopQuery[] | null> {
+  const start = `${now.toISOString().slice(0, 10)}T00:00:00Z`
+  const query = `query ($account: String!, $start: Time!, $end: Time!, $limit: uint64!) { viewer { accounts(filter: { accountTag: $account }) {
+    d1QueriesAdaptiveGroups(limit: $limit, filter: { datetime_geq: $start, datetime_leq: $end }, orderBy: [sum_rowsRead_DESC]) {
+      dimensions { query } sum { rowsRead rowsWritten } count } } } }`
+  try {
+    const res = await fetch(`${API}/graphql`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: { account: accountId, start, end: now.toISOString(), limit } }),
+    })
+    const body = (await res.json()) as {
+      data?: { viewer?: { accounts?: { d1QueriesAdaptiveGroups?: { dimensions?: { query?: string }; sum?: { rowsRead?: number; rowsWritten?: number }; count?: number }[] }[] } }
+      errors?: { message?: string }[] | null
+    }
+    const groups = body.data?.viewer?.accounts?.[0]?.d1QueriesAdaptiveGroups
+    if (!res.ok || body.errors?.length || !groups) {
+      console.log(`Consultas do D1: indisponível (${body.errors?.map((e) => e.message).join('; ') || res.status})`)
+      return null
+    }
+    return groups.map((g) => ({
+      query: (g.dimensions?.query ?? '').replace(/\s+/g, ' ').trim(),
+      rowsRead: g.sum?.rowsRead ?? 0,
+      rowsWritten: g.sum?.rowsWritten ?? 0,
+      count: g.count ?? 0,
+    }))
+  } catch {
+    return null
+  }
+}
+
+/** Linhas de log com as consultas que mais leram hoje. */
+export function topQueriesLog(top: D1TopQuery[]): string[] {
+  return top.map(
+    (q, i) => `${i + 1}. ${q.rowsRead.toLocaleString('pt-BR')} lidas em ${q.count} chamadas (${Math.round(q.rowsRead / Math.max(1, q.count)).toLocaleString('pt-BR')} por chamada): ${q.query.slice(0, 220)}`,
+  )
+}
+
 /** Erro 7500 da Cloudflare: o limite diário de escrita do plano grátis acabou (volta à meia-noite UTC). */
 export function isWriteLimitError(err: unknown): boolean {
   return /\b7500\b|row write limit/i.test(err instanceof Error ? err.message : String(err))

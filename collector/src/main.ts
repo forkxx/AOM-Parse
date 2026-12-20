@@ -12,7 +12,7 @@ import { aomstatsClient } from './aomstats.js'
 import { worldsEdgeClient } from './worldsedge.js'
 import { collect, DEFAULTS } from './collect.js'
 import { syncCountry } from './country.js'
-import { d1, d1Size, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget } from './db.js'
+import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, topQueriesLog } from './db.js'
 import { saveTotals } from './totals.js'
 
 const env = process.env
@@ -46,6 +46,11 @@ const usageLine = usage
   ? `Uso do D1 hoje: ${usage.rowsWritten} de ${D1_FREE.rowsWritten} linhas escritas, ${usage.rowsRead} lidas`
   : 'Uso do D1 hoje: indisponível (o token precisa de Account Analytics: Read para o freio de escrita)'
 console.log(usageLine)
+// Leitura passando da metade da cota: mostra quem está lendo, para achar a consulta cara antes que o site fique sem banco.
+if (usage && usage.rowsRead >= D1_FREE.rowsRead / 2) {
+  const top = await d1TopQueries(token, account, 5)
+  if (top) for (const line of ['Consultas que mais leram hoje:', ...topQueriesLog(top)]) console.log(line)
+}
 const wantReplays = num(env.MAX_REPLAYS, DEFAULTS.maxReplays)
 const budget = replayBudget(wantReplays, usage)
 if (budget === 0) {
