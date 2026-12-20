@@ -1276,7 +1276,7 @@ export function PairDetail({
       <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
       <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
       <div id="teclas">
-        <PairKeys a={a} b={b} />
+        <PairKeys a={a} b={b} civName={civName} />
       </div>
       <EapmStrip a={a} b={b} ignored={ignored} />
       {common.length > 0 && <GodEapmChart a={a} b={b} civName={civName} />}
