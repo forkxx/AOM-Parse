@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS matches (
   collected_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS matches_start ON matches (start);
+-- Só as partidas com erro (poucas): a lista de erros da aba Coletas e a nova tentativa do coletor liam a tabela inteira
+-- a cada chamada (~25 mil linhas), e no D1 cada linha percorrida conta para a cota de leitura do dia.
+CREATE INDEX IF NOT EXISTS matches_error ON matches (collected_at) WHERE status = 'error';
 
 -- Impressão digital de cada jogador de cada partida (ReplayFingerprint em JSON, na versão FINGERPRINT_VERSION).
 CREATE TABLE IF NOT EXISTS fingerprints (
