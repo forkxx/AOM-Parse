@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs'
 import { aomstatsClient } from './aomstats.js'
 import { worldsEdgeClient } from './worldsedge.js'
-import { collect, DEFAULTS } from './collect.js'
+import { collect, DEFAULTS, LATE_INDEXES } from './collect.js'
 import { syncCountry } from './country.js'
 import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, topQueriesLog } from './db.js'
 import { saveTotals } from './totals.js'
@@ -61,6 +61,9 @@ if (budget === 0) {
 }
 if (budget < wantReplays) console.log(`::notice::Freio de escrita: ${budget} replays nesta execução (em vez de ${wantReplays}).`)
 
+for (const sql of LATE_INDEXES) {
+  await db.query(sql).catch((err) => console.log(`Índice: ${err instanceof Error ? err.message : err}`))
+}
 const started = Date.now()
 const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : null
 await db.query('INSERT INTO runs (started_at, status, run_url) VALUES (?, ?, ?)', [Math.floor(started / 1000), 'running', runUrl])
