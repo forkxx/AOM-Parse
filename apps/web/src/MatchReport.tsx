@@ -3,8 +3,10 @@ import { useCallback, useMemo } from 'react'
 import { useSaveReport } from './reports'
 import { SavedReportLink } from './SavedReportLink'
 import { duration, Overview } from './pages/Analyze'
-import { ShareReport, type ReportDrawer } from './share/ShareReport'
-import { drawReplayReport, prettyMap, type ReplayCardData } from './share/replayReport'
+import { ShareReport } from './share/ShareReport'
+import { prettyMap } from './share/names'
+import type { ReplayCardData } from './share/replayReport'
+import type { ReportDrawer as ReportDrawerFn } from './share/ShareReport'
 import { ReplayCharts } from './ReplayCharts'
 import { GodPortrait, PantheonSeal } from './ui/gods'
 import { MapThumb } from './ui/MapThumb'
@@ -266,7 +268,10 @@ function ReplayShare({ data: report, summary }: { data: ReplayReportData; summar
     }),
     [report, summary],
   )
-  const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawReplayReport(ctx, f, data, assets), [data])
+  const load = useCallback(
+    () => import('./share/replayReport').then((m) => [{ label: '', draw: ((ctx, f, assets) => m.drawReplayReport(ctx, f, data, assets)) as ReportDrawerFn }]),
+    [data],
+  )
   const art = useMemo(() => [mapImage(data.map), ...data.players.map((p) => (p.god ? godImage(p.god) : null))], [data])
-  return <ShareReport draw={draw} fileName={`replay-${prettyMap(report.map)}`} art={art} />
+  return <ShareReport load={load} fileName={`replay-${prettyMap(report.map)}`} art={art} />
 }

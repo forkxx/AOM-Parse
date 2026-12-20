@@ -5,7 +5,7 @@
  */
 import {
   aggregateFingerprints,
-  compareProfiles,
+  scoreProfiles,
   estimateRegion,
   hotkeyFeatures,
   type HotkeyFeatures,
@@ -66,12 +66,82 @@ export interface SimilarityOptions {
 
 export const SIMILARITY_DEFAULTS: SimilarityOptions = { minReplays: 3, maxReplays: 30, top: 20 }
 
-export function computeSimilarity(rows: StoredRow[], opts: SimilarityOptions = SIMILARITY_DEFAULTS) {
-  const byProfile = new Map<number, StoredRow[]>()
-  for (const r of rows) byProfile.set(r.profile_id, [...(byProfile.get(r.profile_id) ?? []), r])
+export interface Aggregated {
+  id: number
+  fp: ProfileFingerprint
+  matches: Set<number>
+}
 
+export type Candidate = { otherId: number; score: number; together: number }
+
+/** Agrupa as linhas por conta (push no lugar de copiar a lista a cada linha, que era quadrático). */
+function groupBy<K>(rows: StoredRow[], key: (r: StoredRow) => K): Map<K, StoredRow[]> {
+  const out = new Map<K, StoredRow[]>()
+  for (const r of rows) {
+    const k = key(r)
+    const list = out.get(k)
+    if (list) list.push(r)
+    else out.set(k, [r])
+  }
+  return out
+}
+
+/**
+ * Compara as contas de índice `rows` (cada uma com todas as de índice maior) e devolve, por conta, as mais parecidas
+ * vistas nesse pedaço. É a parte cara do cálculo; os pedaços rodam em paralelo (similarity-parallel.ts) e as listas são
+ * juntadas por mergeCandidates.
+ */
+export function compareBlock(aggregated: Aggregated[], rows: number[], top: number): Map<number, Candidate[]> {
+  const best = new Map<number, Candidate[]>()
+  const push = (id: number, item: Candidate) => {
+    let list = best.get(id)
+    if (!list) best.set(id, (list = []))
+    list.push(item)
+    if (list.length > top * 2) {
+      list.sort((a, b) => b.score - a.score)
+      list.length = top
+    }
+  }
+  for (const i of rows) {
+    const a = aggregated[i]!
+    for (let j = i + 1; j < aggregated.length; j++) {
+      const b = aggregated[j]!
+      const score = scoreProfiles(a.fp, b.fp)
+      let together = 0
+      const [small, big] = a.matches.size <= b.matches.size ? [a.matches, b.matches] : [b.matches, a.matches]
+      for (const m of small) if (big.has(m)) together++
+      push(a.id, { otherId: b.id, score, together })
+      push(b.id, { otherId: a.id, score, together })
+    }
+  }
+  for (const list of best.values()) {
+    list.sort((a, b) => b.score - a.score)
+    if (list.length > top) list.length = top
+  }
+  return best
+}
+
+/** Junta as listas de vários pedaços: por conta, as `top` de nota mais alta. */
+export function mergeCandidates(parts: Map<number, Candidate[]>[], top: number): Map<number, Candidate[]> {
+  const out = new Map<number, Candidate[]>()
+  for (const part of parts)
+    for (const [id, list] of part) {
+      const cur = out.get(id)
+      if (cur) cur.push(...list)
+      else out.set(id, [...list])
+    }
+  for (const list of out.values()) {
+    list.sort((a, b) => b.score - a.score || a.otherId - b.otherId)
+    if (list.length > top) list.length = top
+  }
+  return out
+}
+
+/** Primeira parte do cálculo: agrega as impressões digitais por conta (perfis e contas comparáveis). */
+export function prepareSimilarity(rows: StoredRow[], opts: SimilarityOptions = SIMILARITY_DEFAULTS) {
+  const byProfile = groupBy(rows, (r) => r.profile_id)
   const profiles: ProfileRow[] = []
-  const aggregated: { id: number; fp: ProfileFingerprint; matches: Set<number> }[] = []
+  const aggregated: Aggregated[] = []
   for (const [id, list] of byProfile) {
     const recent = list.sort((a, b) => b.start - a.start).slice(0, opts.maxReplays)
     // aggregateFingerprints usa o nome da última da lista: a mais recente fica por último.
@@ -86,37 +156,37 @@ export function computeSimilarity(rows: StoredRow[], opts: SimilarityOptions = S
       uploads: recent.filter((r) => r.upload).length,
       lastMatch: recent[0]!.start,
       civs,
-      selfScore: eligible ? selfSimilarity(fp) : null,
+      // Calculada depois (em paralelo, com os pares): selfSimilarity compara cada partida com todas as outras.
+      selfScore: null,
     })
     if (eligible) aggregated.push({ id, fp, matches: new Set(recent.map((r) => r.match_id)) })
   }
+  return { profiles, aggregated }
+}
 
-  const best = new Map<number, { otherId: number; score: number; together: number }[]>()
-  const push = (id: number, item: { otherId: number; score: number; together: number }) => {
-    const list = best.get(id) ?? []
-    list.push(item)
-    if (list.length > opts.top * 2) {
-      list.sort((a, b) => b.score - a.score)
-      list.length = opts.top
-    }
-    best.set(id, list)
+/** Índices 0..n-1 divididos em `parts` pedaços de custo parecido (a linha i compara com n-i-1 contas). */
+export function splitRows(n: number, parts: number): number[][] {
+  const out: number[][] = Array.from({ length: Math.max(1, parts) }, () => [])
+  // Zigue-zague: 0,1,2,3,3,2,1,0,0,1,... equilibra linhas caras (do início) e baratas (do fim).
+  for (let i = 0; i < n; i++) {
+    const round = Math.floor(i / out.length)
+    const k = i % out.length
+    out[round % 2 ? out.length - 1 - k : k]!.push(i)
   }
-  for (let i = 0; i < aggregated.length; i++) {
-    const a = aggregated[i]!
-    for (let j = i + 1; j < aggregated.length; j++) {
-      const b = aggregated[j]!
-      const score = compareProfiles(a.fp, b.fp).score
-      let together = 0
-      for (const m of a.matches) if (b.matches.has(m)) together++
-      push(a.id, { otherId: b.id, score, together })
-      push(b.id, { otherId: a.id, score, together })
-    }
-  }
+  return out
+}
+
+/** Última parte: monta as tabelas a partir das listas juntadas e da parecença de cada conta com ela mesma. */
+export function finishSimilarity(
+  prepared: ReturnType<typeof prepareSimilarity>,
+  best: Map<number, Candidate[]>,
+  selfScores: Map<number, number | null>,
+  opts: SimilarityOptions = SIMILARITY_DEFAULTS,
+) {
+  const { profiles, aggregated } = prepared
+  for (const p of profiles) if (selfScores.has(p.profileId)) p.selfScore = selfScores.get(p.profileId) ?? null
   const similar: SimilarRow[] = []
-  for (const [id, list] of best) {
-    list.sort((a, b) => b.score - a.score)
-    list.slice(0, opts.top).forEach((x, rank) => similar.push({ profileId: id, rank, ...x }))
-  }
+  for (const [id, list] of best) list.slice(0, opts.top).forEach((x, rank) => similar.push({ profileId: id, rank, ...x }))
   // Padrão de hotkeys das contas comparáveis que usam grupos de controle.
   const hotkeys: HotkeyRow[] = aggregated
     .filter((a) => a.fp.features.cgAssignKeys)
@@ -126,6 +196,15 @@ export function computeSimilarity(rows: StoredRow[], opts: SimilarityOptions = S
   return { profiles, similar, hotkeys, behavior, compared: aggregated.length }
 }
 
+/** O cálculo inteiro numa thread só (testes e máquinas de 1 núcleo). */
+export function computeSimilarity(rows: StoredRow[], opts: SimilarityOptions = SIMILARITY_DEFAULTS) {
+  const prepared = prepareSimilarity(rows, opts)
+  const all = prepared.aggregated.map((_, i) => i)
+  const best = mergeCandidates([compareBlock(prepared.aggregated, all, opts.top)], opts.top)
+  const selfScores = new Map(prepared.aggregated.map((a) => [a.id, selfSimilarity(a.fp)]))
+  return finishSimilarity(prepared, best, selfScores, opts)
+}
+
 /** Arredonda números (4 casas, ou `scale`) para a lista baixada pelo site ficar pequena. */
 function roundDeep<T>(x: T, scale = 10000): T {
   return JSON.parse(JSON.stringify(x, (_k, v: unknown) => (typeof v === 'number' ? Math.round(v * scale) / scale : v))) as T
@@ -133,10 +212,11 @@ function roundDeep<T>(x: T, scale = 10000): T {
 
 const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${v.replace(/'/g, "''")}'`)
 const r4 = (x: number | null) => (x === null || !Number.isFinite(x) ? null : Math.round(x * 10000) / 10000)
+const r2 = (x: number) => Math.round(x * 100) / 100
 
 /** Comandos SQL que trocam o conteúdo de `profiles` e `similar` (cada um com até ~50 KB, para a API do D1). */
 export function similaritySql(result: ReturnType<typeof computeSimilarity>, now: number): string[] {
-  const out = ['DELETE FROM similar;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;', 'DELETE FROM behavior;']
+  const out = ['DELETE FROM similar_pairs;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;', 'DELETE FROM behavior;']
   for (let i = 0; i < result.profiles.length; i += 200) {
     const chunk = result.profiles.slice(i, i + 200)
     out.push(
@@ -148,8 +228,8 @@ export function similaritySql(result: ReturnType<typeof computeSimilarity>, now:
   for (let i = 0; i < result.similar.length; i += 500) {
     const chunk = result.similar.slice(i, i + 500)
     out.push(
-      `INSERT INTO similar (profile_id, rank, other_id, score, together) VALUES\n${chunk
-        .map((s) => `(${[s.profileId, s.rank, s.otherId, q(r4(s.score)), s.together].join(', ')})`)
+      `INSERT INTO similar_pairs (profile_id, other_id, score, together) VALUES\n${chunk
+        .map((s) => `(${[s.profileId, s.otherId, q(r2(s.score)), s.together].join(', ')})`)
         .join(',\n')};`,
     )
   }
@@ -185,14 +265,15 @@ export interface RegionRow extends RegionEstimate {
  * dump semanal do ranking do aomstats. Usa todas as partidas guardadas da conta.
  */
 export function computeRegions(rows: StoredRow[], countries: Map<number, string>): RegionRow[] {
-  const byMatch = new Map<number, StoredRow[]>()
-  for (const r of rows) byMatch.set(r.match_id, [...(byMatch.get(r.match_id) ?? []), r])
+  const byMatch = groupBy(rows, (r) => r.match_id)
   const byProfile = new Map<number, { server: string | null; others: (string | null)[] }[]>()
   for (const players of byMatch.values()) {
     const server = players.find((p) => p.data.setup?.server)?.data.setup?.server ?? null
     for (const p of players) {
       const others = players.filter((o) => o.profile_id !== p.profile_id).map((o) => countries.get(o.profile_id) ?? null)
-      byProfile.set(p.profile_id, [...(byProfile.get(p.profile_id) ?? []), { server, others }])
+      const list = byProfile.get(p.profile_id)
+      if (list) list.push({ server, others })
+      else byProfile.set(p.profile_id, [{ server, others }])
     }
   }
   return [...byProfile].map(([profileId, matches]) => {
@@ -255,10 +336,13 @@ export function similarityTables(result: ReturnType<typeof computeSimilarity>, n
       rows: result.profiles.map((p) => [p.profileId, p.name, p.replays, p.uploads, p.lastMatch, JSON.stringify(p.civs), r4(p.selfScore)]),
     },
     {
-      table: 'similar',
-      cols: ['profile_id', 'rank', 'other_id', 'score', 'together'],
+      // Por par, não por posição: com (conta, posição) como chave, uma conta nova em 3º regravava todas as linhas de
+      // baixo, e a tabela inteira (~72 mil linhas × 3 escritas) não cabia mais na cota (18 e 19/12/2026). Com a nota em
+      // passos de 0,01, só entra no diff quem entrou, saiu ou mudou de verdade. A posição sai do ORDER BY na leitura.
+      table: 'similar_pairs',
+      cols: ['profile_id', 'other_id', 'score', 'together'],
       pk: 2,
-      rows: result.similar.map((s) => [s.profileId, s.rank, s.otherId, r4(s.score), s.together]),
+      rows: result.similar.map((s) => [s.profileId, s.otherId, r2(s.score), s.together]),
     },
     {
       table: 'hotkeys',
@@ -302,23 +386,50 @@ const norm = (v: unknown): string => (v === null || v === undefined ? 'NULL' : t
  * CONFLICT DO UPDATE só das linhas novas ou diferentes, e DELETE das chaves que sumiram. Cada comando fica abaixo de
  * ~50 KB, o limite prático da API do D1.
  */
-export function diffSql(next: TableRows, old: Record<string, unknown>[]): { sql: string[]; written: number; deleted: number } {
+export function diffSql(
+  next: TableRows,
+  old: Record<string, unknown>[],
+  /**
+   * Gravação parcial: só as contas (primeira coluna da chave) cujas mudanças cabem em `maxCost`, contando `perRow` por
+   * linha gravada ou apagada. As outras ficam para o próximo cálculo, que vê a diferença de novo.
+   */
+  budget?: { maxCost: number; perRow: number },
+): { sql: string[]; written: number; deleted: number; partial: boolean } {
   const key = (vals: string[]) => vals.slice(0, next.pk).join('|')
   const before = new Map<string, string>()
   for (const row of old) {
     const vals = next.cols.map((c) => norm(row[c]))
     before.set(key(vals), vals.join(','))
   }
-  const changed: string[] = []
+  const changed: { k: string; t: string }[] = []
   const seen = new Set<string>()
   for (const row of next.rows) {
     const vals = row.map(norm)
     const k = key(vals)
     seen.add(k)
     const tuple = vals.join(',')
-    if (before.get(k) !== tuple) changed.push(`(${[tuple, ...(next.extra?.values.map(norm) ?? [])].join(',')})`)
+    if (before.get(k) !== tuple) changed.push({ k, t: `(${[tuple, ...(next.extra?.values.map(norm) ?? [])].join(',')})` })
   }
-  const gone = [...before.keys()].filter((k) => !seen.has(k))
+  let goneKeys = [...before.keys()].filter((k) => !seen.has(k))
+  let changedRows = changed
+  let partial = false
+  if (budget && (changed.length + goneKeys.length) * budget.perRow > budget.maxCost) {
+    const group = (k: string) => k.split('|')[0]!
+    const perGroup = new Map<string, number>()
+    for (const c of changed) perGroup.set(group(c.k), (perGroup.get(group(c.k)) ?? 0) + 1)
+    for (const k of goneKeys) perGroup.set(group(k), (perGroup.get(group(k)) ?? 0) + 1)
+    const allowed = new Set<string>()
+    let cost = 0
+    for (const [g, n] of [...perGroup].sort((a, b) => Number(a[0]) - Number(b[0]))) {
+      if (cost + n * budget.perRow > budget.maxCost) continue
+      allowed.add(g)
+      cost += n * budget.perRow
+    }
+    changedRows = changed.filter((c) => allowed.has(group(c.k)))
+    goneKeys = goneKeys.filter((k) => allowed.has(group(k)))
+    partial = true
+  }
+  const gone = goneKeys
   const sql: string[] = []
   const pkCols = next.cols.slice(0, next.pk)
   const allCols = [...next.cols, ...(next.extra?.cols ?? [])]
@@ -333,7 +444,7 @@ export function diffSql(next: TableRows, old: Record<string, unknown>[]): { sql:
     chunk = []
     size = 0
   }
-  for (const t of changed) {
+  for (const { t } of changedRows) {
     if (size + t.length > 45_000) flush()
     chunk.push(t)
     size += t.length
@@ -344,5 +455,5 @@ export function diffSql(next: TableRows, old: Record<string, unknown>[]): { sql:
     if (next.pk === 1) sql.push(`DELETE FROM ${next.table} WHERE ${pkCols[0]} IN (${part.join(', ')});`)
     else sql.push(`DELETE FROM ${next.table} WHERE (${pkCols.join(', ')}) IN (VALUES ${part.map((k) => `(${k.split('|').join(', ')})`).join(', ')});`)
   }
-  return { sql, written: changed.length, deleted: gone.length }
+  return { sql, written: changedRows.length, deleted: gone.length, partial }
 }

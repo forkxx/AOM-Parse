@@ -41,7 +41,7 @@ describe('semelhanças pelo banco', async () => {
     const result = computeSimilarity(rows, { minReplays: 2, maxReplays: 30, top: 5 })
     for (let k = 0; k < 2; k++) for (const sql of similaritySql(result, 123)) raw.exec(sql)
     expect((raw.prepare('SELECT COUNT(*) AS n FROM profiles').get() as { n: number }).n).toBe(result.profiles.length)
-    expect((raw.prepare('SELECT COUNT(*) AS n FROM similar').get() as { n: number }).n).toBe(result.similar.length)
+    expect((raw.prepare('SELECT COUNT(*) AS n FROM similar_pairs').get() as { n: number }).n).toBe(result.similar.length)
     expect(raw.prepare("SELECT value FROM meta WHERE key = 'similarity_computed_at'").get()).toEqual({ value: '123' })
   })
 
@@ -68,7 +68,7 @@ describe('semelhanças pelo banco', async () => {
     const ref = new DatabaseSync(':memory:')
     ref.exec(readFileSync(new URL('../schema.sql', import.meta.url), 'utf8'))
     for (const sql of similaritySql(fewer, 3)) ref.exec(sql)
-    for (const t of ['profiles', 'similar', 'hotkeys', 'behavior']) {
+    for (const t of ['profiles', 'similar_pairs', 'hotkeys', 'behavior']) {
       const strip = (r: Record<string, unknown>[]) => r.map(({ computed_at: _c, ...x }) => JSON.stringify(x)).sort()
       expect(strip(all(t))).toEqual(strip(ref.prepare(`SELECT * FROM ${t}`).all() as Record<string, unknown>[]))
     }

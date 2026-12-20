@@ -21,8 +21,8 @@ import {
 import { parseProfileId } from '../profileId'
 import { GodPortrait } from '../ui/gods'
 import { ShareReport, type ReportDrawer, type ReportPage } from '../share/ShareReport'
-import { drawSmurfDetails, drawSmurfGodEapm, drawSmurfSignature, type SmurfPairExtras } from '../share/smurfPairPages'
-import { drawSmurfPair, drawSmurfSummary, type SmurfPairData, type SmurfSummaryData } from '../share/smurfReport'
+import type { SmurfPairExtras } from '../share/smurfPairPages'
+import type { SmurfPairData, SmurfSummaryData } from '../share/smurfReport'
 import {
   BlockedError,
   downloadReplay,
@@ -95,10 +95,11 @@ import {
 import { useSaveReport, type SaveState } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
+import { WatchList } from '../WatchList'
 import { regionRow } from '../RegionEvidence'
 import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
 import { savePrints } from '../savePrints'
-import { readReplayLite } from '../readReplay'
+import { readReplayLite, readerCount, startReading } from '../readReplay'
 import { prefetchInOrder } from '../prefetch'
 import { useToast } from '../ui/Toast'
 
@@ -404,8 +405,12 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           return { bytes, we: false }
         }
         let i = 0
-        // Os próximos 2 replays já baixam enquanto o atual é lido no Web Worker.
-        for await (const { item: m, result, error } of prefetchInOrder(chosen, download, { stop: () => cancelRef.current })) {
+        // Os próximos replays já baixam e são lidos (um Worker por leitor do aparelho) enquanto o atual é usado.
+        const fetchAndRead = async (m: Candidate) => {
+          const d = await download(m)
+          return d ? { we: d.we, lite: startReading(d.bytes) } : null
+        }
+        for await (const { item: m, result, error } of prefetchInOrder(chosen, fetchAndRead, { ahead: readerCount() + 1, stop: () => cancelRef.current })) {
           if (cancelRef.current) {
             say({ kind: 'info', text: `Perfil ${id}: parado a pedido, com ${ok} de ${chosen.length} replays.` })
             break
@@ -428,7 +433,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           try {
             if (error) throw error
             if (result!.we) fromWe++
-            const replay = await readReplayLite(result!.bytes)
+            const replay = await result!.lite
             // Aprende os nomes dos deuses: o aomstats diz o nome, o replay diz o id.
             const learned: Record<number, string> = {}
             for (const p of replay.players) {
@@ -603,6 +608,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const formBlock = (
     <div className="smurf-form">
 
+      <WatchList onCompare={compareFromDb} busy={busy} />
       <SmurfDbSearch onCompare={compareFromDb} onLive={(id) => compareFromDb([id])} busy={busy} />
 
       <h2>
@@ -1835,7 +1841,7 @@ function PairShare({
     .filter((g) => g.similarity != null && !(g.id === 'deuses' && noCommonGods))
     .sort((x, y) => (y.similarity ?? 0) - (x.similarity ?? 0))
   const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, verdict, confidence, reasons, shownGroups.map((g) => [g.id, g.similarity]), habits, setup, godEapm, link, day])
-  const pages = useMemo<ReportPage[]>(
+  const load = useMemo<() => Promise<ReportPage[]>>(
     () => {
       const data: SmurfPairData = {
         a: a.name,
@@ -1863,20 +1869,24 @@ function PairShare({
       }
       const withGods = !noCommonGods && godEapm.length > 0
       const n = withGods ? 4 : 3
-      const draw1: ReportDrawer = (ctx, f, assets) => drawSmurfPair(ctx, f, data, assets, `1/${n}`)
-      const draw2: ReportDrawer = (ctx, f, assets) => drawSmurfSignature(ctx, f, data, extras, assets, `2/${n}`)
-      const draw3: ReportDrawer = (ctx, f, assets) => drawSmurfDetails(ctx, f, data, extras, assets, `3/${n}`)
-      const draw4: ReportDrawer = (ctx, f, assets) => drawSmurfGodEapm(ctx, f, data, extras, assets, `4/${n}`)
+      // O desenho dos cartões (e o QR code) só é baixado quando a pessoa abre as imagens.
+      return () =>
+        Promise.all([import('../share/smurfReport'), import('../share/smurfPairPages')]).then(([r, p]): ReportPage[] => {
+      const draw1: ReportDrawer = (ctx, f, assets) => r.drawSmurfPair(ctx, f, data, assets, `1/${n}`)
+      const draw2: ReportDrawer = (ctx, f, assets) => p.drawSmurfSignature(ctx, f, data, extras, assets, `2/${n}`)
+      const draw3: ReportDrawer = (ctx, f, assets) => p.drawSmurfDetails(ctx, f, data, extras, assets, `3/${n}`)
+      const draw4: ReportDrawer = (ctx, f, assets) => p.drawSmurfGodEapm(ctx, f, data, extras, assets, `4/${n}`)
       return [
         { label: 'veredito e confiança', draw: draw1 },
         { label: 'hábitos lado a lado', draw: draw2 },
         { label: behaviorOnly ? 'teclas e hábitos' : 'teclas, hábitos e conexão', draw: draw3 },
         ...(withGods ? [{ label: 'eAPM por deus', draw: draw4 }] : []),
       ]
+        })
     },
     [key, behaviorOnly], // eslint-disable-line react-hooks/exhaustive-deps
   )
-  return <ShareReport pages={pages} fileName={`smurf-${a.name}-x-${b.name}`} />
+  return <ShareReport load={load} fileName={`smurf-${a.name}-x-${b.name}`} />
 }
 
 /** Imagens para redes sociais com os pares mais parecidos entre as contas analisadas. */
@@ -1894,8 +1904,11 @@ function SummaryShare({
   const pairs: SmurfSummaryData['pairs'] = pairScores.map((p) => ({ a: p.a.name, b: p.b.name, score: p.score, strength: scoreClass(p.score) }))
   const key = JSON.stringify([replays, accounts, pairs, day])
   const data = useMemo<SmurfSummaryData>(() => ({ accounts, replays, pairs, date: day }), [key]) // eslint-disable-line react-hooks/exhaustive-deps
-  const draw = useCallback<ReportDrawer>((ctx, f, assets) => drawSmurfSummary(ctx, f, data, assets), [data])
-  return <ShareReport draw={draw} fileName="smurf-resumo" label="Gerar imagens do resumo para compartilhar" />
+  const load = useCallback(
+    () => import('../share/smurfReport').then((r) => [{ label: '', draw: ((ctx, f, assets) => r.drawSmurfSummary(ctx, f, data, assets)) as ReportDrawer }]),
+    [data],
+  )
+  return <ShareReport load={load} fileName="smurf-resumo" label="Gerar imagens do resumo para compartilhar" />
 }
 
 /** Conexão e configuração gravadas no replay (e país, se o aomstats mandar). Fora da nota. */

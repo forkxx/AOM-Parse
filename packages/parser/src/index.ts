@@ -22,6 +22,9 @@ export * from './settings.js'
 export * from './trailer.js'
 export * from './mapscript.js'
 export * from './audit.js'
+export * from './storage.js'
+export * from './behaviorIndex.js'
+export { CALIBRATION, applyCalibration, type Calibration } from './calibration.js'
 export { SYNC_CATEGORIES } from './envelope.js'
 
 import { decompressReplay, type Container } from './decompress.js'
@@ -189,6 +192,19 @@ export async function readReplay(file: Uint8Array): Promise<Replay> {
 }
 
 /** Impressão digital de cada jogador do replay (para o Smurf Detector). */
+/**
+ * Só o número do build (versão do jogo) de um replay, sem ler os comandos. Serve para registrar a versão de replays que
+ * o parser não conseguiu ler (alarme de patch novo). null se nem o cabeçalho der para ler.
+ */
+export async function readBuildNumber(bytes: Uint8Array): Promise<number | null> {
+  try {
+    const d = await decompressReplay(bytes)
+    return parseBuild(d.data, parseHeaderTree(d.data))?.number ?? null
+  } catch {
+    return null
+  }
+}
+
 export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
   // Passagens de era (pelo nome da tecnologia, nas tabelas do próprio replay). Sem tabelas, ficam de fora.
   let summary: MatchSummary | null = null
@@ -207,7 +223,8 @@ export function fingerprintReplay(replay: Replay): ReplayFingerprint[] {
       f.features.heroicSec = ageSec('Heroica')
       f.features.mythicSec = ageSec('Mítica')
       const language = p.id === replay.recorderPlayer ? (replay.snapshot?.recorderLanguage ?? null) : null
-      return { ...f, setup: { ...playerSetup(replay.profileKeys, p.id), language } }
+      const teamSize = p.team == null || p.team < 0 ? undefined : replay.players.filter((o) => o.team === p.team).length
+      return { ...f, setup: { ...playerSetup(replay.profileKeys, p.id), language }, context: { teamSize } }
     })
     .filter((f): f is ReplayFingerprint => f !== null)
 }

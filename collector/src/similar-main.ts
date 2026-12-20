@@ -1,13 +1,16 @@
 /**
- * Entrada do cálculo diário (workflow "Calcular semelhanças"). Lê todas as impressões digitais da versão atual pela
- * API do D1, compara todas as contas e regrava as tabelas `profiles` e `similar`.
+ * Entrada do cálculo diário (workflow "Calcular semelhanças"). Lê as impressões digitais da versão atual (as novas pela
+ * API do D1, as antigas do cache do workflow), compara todas as contas em paralelo e grava só o que mudou.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { gunzipSync } from 'fflate'
+import { existsSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs'
+import { gunzipSync, gzipSync } from 'node:zlib'
 import { countryMap } from './country.js'
-import { FINGERPRINT_VERSION, type ReplayFingerprint } from '@aom-parse/parser'
-import { d1, d1Usage, D1_FREE, findD1, READ_RESERVE } from './db.js'
-import { computeRegions, computeSimilarity, diffSql, regionTable, similarityTables, type TableRows, type StoredRow } from './similarity.js'
+import { encodeBehaviorIndex } from '@aom-parse/parser'
+import { d1, d1Usage, D1_FREE, findD1, READ_RESERVE, type Db } from './db.js'
+import { loadRows, saveCache } from './load-rows.js'
+import { computeSimilarityParallel } from './similarity-parallel.js'
+import { buildHealth, suspiciousPairs } from './daily-extras.js'
+import { computeRegions, diffSql, regionTable, similarityTables, type TableRows } from './similarity.js'
 
 const env = process.env
 const token = env.CLOUDFLARE_API_TOKEN
@@ -17,8 +20,8 @@ const databaseId = await findD1(token, account, env.D1_DATABASE || 'aom-parse-hi
 if (!databaseId) throw new Error('Banco D1 não encontrado')
 const db = d1(token, account, databaseId)
 
-// Freio de leitura: o cálculo lê todas as impressões digitais. Se a cota de leitura do dia já está no fim, ele espera o
-// dia seguinte, em vez de estourar a cota e deixar o site sem o banco (listas de parecidos, perfis) até a meia-noite UTC.
+// Freio de leitura: se a cota de leitura do dia já está no fim, o cálculo espera o dia seguinte, em vez de estourar a
+// cota e deixar o site sem o banco (listas de parecidos, perfis) até a meia-noite UTC.
 const before = await d1Usage(token, account)
 if (before && before.rowsRead >= D1_FREE.rowsRead * READ_RESERVE) {
   console.log(
@@ -27,29 +30,12 @@ if (before && before.rowsRead >= D1_FREE.rowsRead * READ_RESERVE) {
   process.exit(0)
 }
 
-const rows: StoredRow[] = []
-let after = 0
-for (;;) {
-  const page = await db.query(
-    `SELECT f.rowid AS rid, f.match_id, f.profile_id, f.data, m.start, m.replay_file
-     FROM fingerprints f JOIN matches m ON m.match_id = f.match_id
-     WHERE f.rowid > ? AND f.version = ? AND f.profile_id IS NOT NULL
-     ORDER BY f.rowid LIMIT 1000`,
-    [after, FINGERPRINT_VERSION],
-  )
-  if (!page.length) break
-  for (const r of page)
-    rows.push({
-      match_id: Number(r.match_id),
-      profile_id: Number(r.profile_id),
-      start: Number(r.start),
-      upload: r.replay_file === 'upload',
-      data: JSON.parse(String(r.data)) as ReplayFingerprint,
-    })
-  after = Number(page[page.length - 1]!.rid)
-}
+const tRead = Date.now()
+const loaded = await loadRows(db, env.FINGERPRINT_CACHE, undefined, env.FULL_READ === '1')
+const rows = loaded.rows
+const readSecs = Math.round((Date.now() - tRead) / 1000)
 
-/** Estado atual de uma tabela calculada (leituras são baratas no D1: 5 milhões por dia). */
+/** Estado atual de uma tabela calculada. */
 async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
   const out: Record<string, unknown>[] = []
   // Paginação pela chave (não por OFFSET): no D1, cada linha pulada pelo OFFSET conta como lida.
@@ -58,7 +44,7 @@ async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
   let last: unknown[] | null = null
   for (;;) {
     const where = last ? `WHERE (${order}) > (${pk.map(() => '?').join(', ')})` : ''
-    const page = await db.query(`SELECT ${t.cols.join(', ')} FROM ${t.table} ${where} ORDER BY ${order} LIMIT 2000`, (last ?? []) as Parameters<typeof db.query>[1])
+    const page = await db.query(`SELECT ${t.cols.join(', ')} FROM ${t.table} ${where} ORDER BY ${order} LIMIT 2000`, (last ?? []) as Parameters<Db['query']>[1])
     out.push(...page)
     if (page.length < 2000) return out
     const end = page[page.length - 1]!
@@ -66,74 +52,108 @@ async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
   }
 }
 
-/** Ordem de gravação quando a cota não dá para tudo: o site baixa behavior e hotkeys; similar é a maior e vem por último. */
-const PRIORITY = ['behavior', 'hotkeys', 'profiles', 'regions', 'similar']
+/** Ordem de gravação quando a cota não dá para tudo: o site baixa behavior e hotkeys; a lista por par vem por último. */
+const PRIORITY = ['behavior', 'hotkeys', 'profiles', 'regions', 'similar_pairs']
+/** Escritas por linha, com os índices: as tabelas WITHOUT ROWID só com a chave contam ~1 (2 por segurança). */
+const PER_ROW: Record<string, number> = { similar_pairs: 2 }
+const perRow = (table: string) => PER_ROW[table] ?? 3
 
 const t = Date.now()
-const result = computeSimilarity(rows)
+const result = await computeSimilarityParallel(rows)
 const compareSecs = Math.round((Date.now() - t) / 1000)
 const now = Math.floor(Date.now() / 1000)
-// Só as linhas que mudaram são gravadas (o D1 grátis aceita 100 mil linhas escritas por dia; regravar tudo gastava ~45 mil).
+// Grava o cache logo depois do cálculo: mesmo se a gravação no banco falhar, a próxima execução não relê tudo.
+saveCache(env.FINGERPRINT_CACHE, loaded.cache)
 const tables: TableRows[] = similarityTables(result, now)
 
 // Região pelo servidor: precisa do país de todo jogador, do dump semanal do ranking (baixado pelo workflow, em cache).
 const dump = env.LEADERBOARD_DUMP
 let regionLine = 'Regiões: sem o dump do ranking (LEADERBOARD_DUMP)'
+let countries = new Map<number, string>()
 if (dump && existsSync(dump)) {
-  const countries = countryMap(new TextDecoder().decode(gunzipSync(new Uint8Array(readFileSync(dump)))))
+  countries = countryMap(gunzipSync(readFileSync(dump)).toString('utf8'))
   const regions = computeRegions(rows, countries)
   tables.push(regionTable(regions))
   const withEstimate = regions.filter((r) => r.zone).length
   const mismatch = regions.filter((r) => r.consistent === false && r.confidence !== 'baixa').length
   regionLine = `Regiões: ${regions.length} contas, ${withEstimate} com estimativa, ${mismatch} com confiança média/alta que não batem com a bandeira (${countries.size} países no dump)`
 }
-const diffs: { table: string; sql: string[]; written: number; deleted: number; rows: number }[] = []
-for (const t of tables) diffs.push({ table: t.table, rows: t.rows.length, ...diffSql(t, await readAll(t)) })
-// Cada linha gravada conta 2 ou 3 vezes com os índices.
-const cost = (d: { written: number; deleted: number }) => d.written * 3 + d.deleted * 2
+
 const usage = await d1Usage(token, account)
-const room = usage ? D1_FREE.rowsWritten * 0.97 - usage.rowsWritten : Infinity
-const total = diffs.reduce((n, d) => n + cost(d), 0)
-let chosen = diffs
-if (total > room) {
-  // Não cabe tudo na cota de hoje. Em vez de não gravar nada (e o site ficar com tabelas vazias, se um cálculo
-  // anterior parou no meio), grava primeiro o que o site usa para achar parecidos e deixa o resto para amanhã.
-  chosen = []
-  let left = room
-  for (const name of PRIORITY) {
-    const d = diffs.find((x) => x.table === name)
-    if (d && cost(d) <= left) {
-      chosen.push(d)
-      left -= cost(d)
-    }
+let room = usage ? D1_FREE.rowsWritten * 0.97 - usage.rowsWritten : Infinity
+const diffs: { table: string; sql: string[]; written: number; deleted: number; rows: number; partial: boolean }[] = []
+const chosen: typeof diffs = []
+const skipped: string[] = []
+const states = new Map<string, Record<string, unknown>[]>()
+for (const tb of tables) states.set(tb.table, await readAll(tb))
+for (const name of PRIORITY) {
+  const tb = tables.find((x) => x.table === name)
+  if (!tb) continue
+  const full = diffSql(tb, states.get(name)!)
+  const cost = (full.written + full.deleted) * perRow(name)
+  if (cost <= room) {
+    diffs.push({ table: name, rows: tb.rows.length, ...full })
+    chosen.push(diffs[diffs.length - 1]!)
+    room -= cost
+  } else if (name === 'similar_pairs' && room > 0) {
+    // A lista por par aceita gravação parcial (conta a conta): o que não couber hoje entra amanhã.
+    const part = diffSql(tb, states.get(name)!, { maxCost: room, perRow: perRow(name) })
+    diffs.push({ table: name, rows: tb.rows.length, ...part })
+    chosen.push(diffs[diffs.length - 1]!)
+    room -= (part.written + part.deleted) * perRow(name)
+  } else {
+    diffs.push({ table: name, rows: tb.rows.length, ...full })
+    if (cost > 0) skipped.push(name)
   }
-  const skipped = diffs.filter((d) => !chosen.includes(d) && cost(d) > 0).map((d) => d.table)
-  console.log(
-    `::warning::Cota do D1 apertada (já usadas ${usage?.rowsWritten} de ${D1_FREE.rowsWritten}; o cálculo precisa de ~${total}). ` +
-      (skipped.length ? `Ficaram para amanhã: ${skipped.join(', ')}.` : ''),
-  )
 }
+if (skipped.length) console.log(`::warning::Cota do D1 apertada (já usadas ${usage?.rowsWritten} de ${D1_FREE.rowsWritten}). Ficaram para amanhã: ${skipped.join(', ')}.`)
+
 const statements = chosen.flatMap((d) => d.sql)
-const diffLines = diffs.map((d) => `${d.table}: ${chosen.includes(d) ? `${d.written} gravadas, ${d.deleted} apagadas` : 'adiada'} (de ${d.rows})`)
+
+// Índice de comportamento em binário (o site baixa em /history/behavior.bin): ~25 pedaços de texto, poucas escritas.
+const behaviorEntries = result.behavior.map((b) => ({ profileId: b.profileId, name: b.name, replays: b.replays, country: countries.get(b.profileId) ?? null, features: b.data }))
+const blob = gzipSync(encodeBehaviorIndex(behaviorEntries, now)).toString('base64')
+const PART = 45_000
+const parts = Math.ceil(blob.length / PART)
+const behaviorJsonBytes = Buffer.byteLength(JSON.stringify(result.behavior.map((b) => [b.profileId, b.name, b.replays, b.data, null])))
+if (chosen.some((d) => d.table === 'behavior') && parts * 2 <= room) {
+  for (let i = 0; i < parts; i++)
+    statements.push(`INSERT OR REPLACE INTO blobs (name, part, data) VALUES ('behavior', ${i}, '${blob.slice(i * PART, (i + 1) * PART)}');`)
+  statements.push(`DELETE FROM blobs WHERE name = 'behavior' AND part >= ${parts};`)
+  statements.push(`INSERT OR REPLACE INTO meta (key, value) VALUES ('behavior_blob_at', '${now}');`)
+  room -= parts * 2 + 2
+}
+
+// Pares mais suspeitos da base e leitura por versão do jogo (alarme de patch novo): uma linha de meta cada.
+const pairs = suspiciousPairs(result, 50)
+const health = await buildHealth(db, now)
+const meta = (key: string, value: string) => `INSERT OR REPLACE INTO meta (key, value) VALUES ('${key}', '${value.replace(/'/g, "''")}');`
+statements.push(meta('suspicious_pairs', JSON.stringify({ computedAt: now, pairs })))
+statements.push(meta('builds_health', JSON.stringify(health)))
+
 // A data do cálculo só muda quando as listas que o site baixa foram gravadas.
-if (chosen.some((d) => d.table === 'behavior')) {
-  statements.push(
-    `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_computed_at', '${now}');`,
-    `INSERT OR REPLACE INTO meta (key, value) VALUES ('similarity_compared', '${result.compared}');`,
-  )
-}
-if (!statements.length) {
-  console.log('::warning::Cálculo não gravado: nem a lista de comportamento cabe no que sobrou da cota de hoje.')
-  process.exit(0)
-}
+if (chosen.some((d) => d.table === 'behavior')) statements.push(meta('similarity_computed_at', String(now)), meta('similarity_compared', String(result.compared)))
 for (const sql of statements) await db.query(sql)
+
+const diffLines = diffs.map(
+  (d) => `${d.table}: ${chosen.includes(d) ? `${d.written} gravadas, ${d.deleted} apagadas${d.partial ? ' (parcial: o resto amanhã)' : ''}` : 'adiada'} (de ${d.rows})`,
+)
 const lines = [
-  `Impressões digitais lidas: ${rows.length}`,
+  `Impressões digitais: ${rows.length} (${loaded.fetched} lidas do banco${loaded.full ? ', leitura completa' : ', o resto do cache'}; ${readSecs}s)`,
   `Contas: ${result.profiles.length} (${result.compared} com partidas suficientes para comparar)`,
   `Pares guardados: ${result.similar.length}`,
   regionLine,
   `Linhas alteradas: ${diffLines.join('; ')}`,
-  `Tempo da comparação: ${compareSecs}s; ${statements.length} comandos gravados`,
+  `Índice de comportamento: ${(behaviorJsonBytes / 1e6).toFixed(2)} MB em JSON → ${((blob.length * 3) / 4 / 1e6).toFixed(2)} MB em binário (gzip), ${parts} pedaços`,
+  `Pares suspeitos: ${pairs.length}; builds com alarme: ${health.alarms.map((a) => a.build).join(', ') || 'nenhum'}`,
+  `Tempo da comparação: ${compareSecs}s em ${result.threads} threads; ${statements.length} comandos gravados`,
 ]
 console.log(lines.join('\n'))
 if (env.GITHUB_STEP_SUMMARY) writeFileSync(env.GITHUB_STEP_SUMMARY, `### Semelhanças\n\n${lines.map((l) => `- ${l}`).join('\n')}\n`, { flag: 'a' })
+// Alarme de patch novo: o workflow abre uma issue com estes dados.
+if (env.GITHUB_OUTPUT && health.alarms.length) {
+  const text = health.alarms
+    .map((a) => `- Build ${a.build}: ${a.errors} de ${a.total} replays com erro nos últimos 7 dias. Primeiro erro: ${a.firstError ?? '?'}. Partidas: ${a.examples.join(', ')}`)
+    .join('\n')
+  appendFileSync(env.GITHUB_OUTPUT, `patch_alarm<<EOF\n${text}\nEOF\n`)
+}

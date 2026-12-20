@@ -204,6 +204,30 @@ describe('Worker /history', () => {
     expect(bh.accounts[0][3]).toHaveProperty('eapmEarly')
     expect(bh.accounts[0]).toHaveLength(5)
 
+    // Envio guardado no formato compacto e devolvido expandido.
+    const stored = raw.prepare('SELECT data FROM fingerprints LIMIT 1').get() as { data: string }
+    expect(stored.data.length).toBeLessThan(JSON.stringify(prints[0]!.data).length)
+    expect(hist.fingerprints[0].data.features.bigrams).toHaveLength(169)
+
+    // Índice de comportamento em binário (pedaços base64 na tabela blobs).
+    const { encodeBehaviorIndex, decodeBehaviorIndex } = await import('@aom-parse/parser')
+    const { gzipSync, gunzipSync } = await import('node:zlib')
+    const entries = bh.accounts.map((a: [number, string, number, never, string | null]) => ({ profileId: a[0], name: a[1], replays: a[2], features: a[3], country: a[4] }))
+    const b64 = gzipSync(encodeBehaviorIndex(entries, 77)).toString('base64')
+    raw.prepare("INSERT INTO blobs (name, part, data) VALUES ('behavior', 0, ?), ('behavior', 1, ?)").run(b64.slice(0, 100), b64.slice(100))
+    raw.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('behavior_blob_at', '77')").run()
+    const binRes = await worker.fetch(new Request('https://x/history/behavior.bin?v=77'), env)
+    expect(binRes.status).toBe(200)
+    expect(binRes.headers.get('Cache-Control')).toContain('immutable')
+    const decoded = decodeBehaviorIndex(gunzipSync(Buffer.from(await binRes.arrayBuffer())))
+    expect(decoded.entries.map((e) => e.profileId).sort()).toEqual(prints.map((p) => p.data.profileId).sort())
+    expect(decoded.entries[0]!.features.eapm).toBeCloseTo(entries[0].features.eapm, 2)
+
+    // Pares mais suspeitos (meta gravada pelo cálculo diário).
+    raw.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('suspicious_pairs', ?)").run(JSON.stringify({ computedAt: 77, pairs: [{ a: 1, b: 2, nameA: 'x', nameB: 'y', replaysA: 5, replaysB: 6, score: 0.9 }] }))
+    const sus = await (await worker.fetch(new Request('https://x/history/suspicious'), env)).json()
+    expect(sus).toMatchObject({ computedAt: 77, behaviorVersion: '77', pairs: [{ a: 1, b: 2 }] })
+
     const { computeRegions, regionsSql } = await import('../src/similarity.js')
     const countries = new Map([[prints[1]!.data.profileId!, 'de']])
     const regions = computeRegions(rows.map((r) => ({ ...r, data: { ...r.data, setup: { ...r.data.setup!, server: 'brazilsouth' } } })), countries)

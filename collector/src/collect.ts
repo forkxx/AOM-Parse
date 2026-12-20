@@ -9,6 +9,8 @@ import {
   needsReparse,
   PARSER_CHANGES,
   PARSER_VERSION,
+  encodeFingerprint,
+  readBuildNumber,
   readReplay,
   summarizeReplay,
 } from '@aom-parse/parser'
@@ -156,7 +158,9 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     const player = replay.players.find((p) => (f.profileId != null ? p.profileId === f.profileId : p.name === f.name))
     if (!player) continue
     const god = m.players.find((p) => p.profileId === f.profileId)?.god || null
-    rows.push([m.id, player.id, f.profileId, f.name, f.civId, god, Math.round(f.minutes * 100) / 100, FINGERPRINT_VERSION, JSON.stringify(f)])
+    // Contexto que só o coletor sabe: ranqueada (leaderboard 1 = 1x1, 2 = equipes; 0 = personalizada) e hora UTC.
+    f.context = { ...f.context, ranked: m.leaderboard !== 0, hourUtc: new Date(m.start * 1000).getUTCHours() }
+    rows.push([m.id, player.id, f.profileId, f.name, f.civId, god, Math.round(f.minutes * 100) / 100, FINGERPRINT_VERSION, encodeFingerprint(f)])
   }
   let summary: string | null = null
   try {
@@ -440,10 +444,11 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
       break
     }
     let file = m.replays[0] ?? 'worldsedge'
+    // Fora do try: no erro, o build do replay vai junto (alarme de patch novo, por versão do jogo).
+    let bytes: Uint8Array | null = null
     try {
       // A World's Edge primeiro (é a API oficial do jogo e poupa o aomstats, um site da comunidade); o aomstats fica de
       // reserva para o que ela não tem ou quando ela falha.
-      let bytes: Uint8Array | null = null
       let weError: unknown = null
       if (we) {
         try {
@@ -479,7 +484,8 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
         continue
       }
       fail(`Partida ${m.id}: ${describe(err)}`)
-      await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500) }).catch(() => {})
+      const build = bytes ? await readBuildNumber(bytes) : null
+      await saveMatch(db, m, 'error', now(), { replayFile: file, error: describe(err).slice(0, 500), build }).catch(() => {})
     }
   }
   return report

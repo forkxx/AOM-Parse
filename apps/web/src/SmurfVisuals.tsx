@@ -1,7 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { aggregateFingerprints, type ProfileFingerprint } from '@aom-parse/parser'
 import { KeyHeat } from './ui/charts'
-import { prettyMap } from './share/replayReport'
+import { prettyMap } from './share/names'
 import { plural } from './smurfInsights'
 
 /**

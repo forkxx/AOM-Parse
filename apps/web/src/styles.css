@@ -1049,6 +1049,20 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
   .era-ico { width: 18px; height: 18px; margin-left: -9px; top: 4px; }
   .era-axis { font-size: 0.62rem; }
 }
+
+/* Auditoria de 20/12/2026: contas vigiadas, pares mais suspeitos e leitura por versão do jogo. */
+td.ok, span.ok { color: var(--win); }
+td.warn, span.warn { color: var(--warn); }
+td.bad, span.bad { color: var(--loss); }
+.watchlist { margin-bottom: 1rem; }
+.watchlist h2 { margin-top: 0; }
+.watch-items { list-style: none; padding: 0; margin: 0; }
+.watch-items > li { border-bottom: 1px solid var(--border, #2c323e); padding: 0.5rem 0; }
+.watch-items .row { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+.watch-items .spacer { flex: 1; }
+.watch-new { margin: 0.4rem 0 0 1rem; padding: 0; }
+.pill.warn { background: var(--warn); color: #1a1405; border-radius: 99px; padding: 0 0.5rem; font-size: 0.8rem; font-weight: 600; }
+.pair-chance { margin-top: 0.25rem; }
 /* Andamento da análise, recolhível: resumo com círculos e % geral sempre à vista */
 @property --p { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
 .analysis-panel { margin: 0.75rem 0 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 0.55rem 0.8rem 0.7rem; }

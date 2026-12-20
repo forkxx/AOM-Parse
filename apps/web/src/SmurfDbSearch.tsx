@@ -3,6 +3,7 @@ import { parseProfileId } from './profileId'
 import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
 import { RegionLine } from './RegionEvidence'
 import { MODERATE, STRONG } from './smurfInsights'
+import { isWatched, MAX_WATCHED, unwatch, watch } from './watchlist'
 
 /**
  * Smurf Detector pelo banco (padrão; docs/analise-pelo-banco.md): busca um jogador entre as contas guardadas e mostra
@@ -189,10 +190,36 @@ function DbResult({
         <button className="button secondary" disabled={busy} onClick={() => onLive(t.profileId)}>
           Analisar ao vivo (aomstats, aom.gg e banco)
         </button>
+        <WatchButton t={t} />
         <button className="linklike" onClick={onBack}>
           Voltar à busca
         </button>
       </div>
     </article>
+  )
+}
+
+/** Vigiar a conta: o Smurf Detector avisa quando aparecer uma conta parecida nova (lista no aparelho). */
+function WatchButton({ t }: { t: DbSimilar }) {
+  const [on, setOn] = useState(() => isWatched(t.profileId))
+  const [full, setFull] = useState(false)
+  if (on)
+    return (
+      <button className="button secondary" onClick={() => (unwatch(t.profileId), setOn(false))}>
+        Vigiando · parar
+      </button>
+    )
+  return (
+    <button
+      className="button secondary"
+      title="Avisa aqui no Smurf Detector quando aparecer uma conta parecida nova"
+      onClick={() => {
+        const ok = watch(t.profileId, t.name ?? String(t.profileId), t.similar.map((s) => s.other_id))
+        setOn(ok)
+        setFull(!ok)
+      }}
+    >
+      {full ? `Limite de ${MAX_WATCHED} contas vigiadas` : 'Vigiar esta conta'}
+    </button>
   )
 }

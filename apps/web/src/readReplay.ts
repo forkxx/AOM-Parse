@@ -1,5 +1,5 @@
 /**
- * Lê replays num Web Worker (até 2 ao mesmo tempo) e devolve o ReplayLite. Sem suporte a Worker, lê na própria página.
+ * Lê replays em Web Workers (até 4 ao mesmo tempo, conforme o aparelho; veja poolSize) e devolve o ReplayLite. Sem suporte a Worker, lê na própria página.
  * Os bytes são transferidos para o Worker: depois da chamada, o Uint8Array de entrada fica vazio.
  */
 import { readLiteInline, type ReplayLite } from './replayLite'
@@ -22,7 +22,7 @@ function pool(): Slot[] | null {
   if (broken || typeof Worker === 'undefined') return null
   if (slots) return slots
   try {
-    const size = Math.max(1, Math.min(2, (navigator.hardwareConcurrency || 2) - 1))
+    const size = poolSize(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory)
     slots = Array.from({ length: size }, () => {
       const slot: Slot = { worker: new Worker(new URL('./replayWorker.ts', import.meta.url), { type: 'module' }), busy: false }
       slot.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
@@ -50,6 +50,17 @@ function pool(): Slot[] | null {
 }
 
 class WorkerFailed extends Error {}
+
+/**
+ * Quantos leitores em paralelo: núcleos menos 1, até 4 (cada leitura usa ~32 MB no pico e 120 a 290 ms de CPU). Com
+ * 4 GB de memória ou menos (navigator.deviceMemory, só no Chrome), no máximo 2; com 2 GB ou menos, 1.
+ */
+export function poolSize(cores: number | undefined, memoryGb: number | undefined): number {
+  let n = Math.max(1, Math.min(4, (cores || 2) - 1))
+  if (memoryGb !== undefined && memoryGb <= 4) n = Math.min(n, 2)
+  if (memoryGb !== undefined && memoryGb <= 2) n = 1
+  return n
+}
 
 function pump() {
   const list = pool()
@@ -80,4 +91,20 @@ export async function readReplayLite(bytes: Uint8Array, opts: { report?: boolean
     if (err instanceof WorkerFailed && fallback) return readLiteInline(new Uint8Array(fallback), report)
     throw err
   }
+}
+
+/** Quantos replays a página lê ao mesmo tempo neste aparelho (para baixar e ler os próximos adiantado). */
+export function readerCount(): number {
+  if (typeof navigator === 'undefined') return 1
+  return poolSize(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory)
+}
+
+/**
+ * Começa a ler já (no Worker livre) e devolve a promessa. Com prefetchInOrder, os próximos replays são baixados e lidos
+ * em paralelo enquanto o atual é usado; o erro de leitura aparece só quando a promessa é aguardada.
+ */
+export function startReading(bytes: Uint8Array): Promise<ReplayLite> {
+  const p = readReplayLite(bytes)
+  p.catch(() => {})
+  return p
 }

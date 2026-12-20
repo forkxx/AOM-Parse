@@ -1,9 +1,11 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { KNOWN_CIVS, aggregateFingerprints, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 import type { ReplayLite } from './replayLite'
 import { parseProfileId } from './profileId'
 import { loadAccountPrints } from './accountPrints'
-import { PairDetail } from './pages/SmurfDetector'
+// Carregado só quando há uma comparação para mostrar: o import direto colocava a página inteira do Smurf Detector no
+// arquivo de Analisar, e quem só queria ver um replay baixava tudo.
+const PairDetail = lazy(() => import('./pages/SmurfDetector').then((m) => ({ default: m.PairDetail })))
 
 type Result = { a: ProfileFingerprint; b: ProfileFingerprint; gods: Record<number, string>; info: string }
 
@@ -93,7 +95,9 @@ export function CompareWithAccount({ replay }: { replay: Pick<ReplayLite, 'print
         {result && (
           <>
             <p className="muted">{result.info}</p>
-            <PairDetail a={result.a} b={result.b} profiles={[result.a, result.b]} civName={civName} histories={{}} countries={{}} regions={{}} behaviorOnly />
+            <Suspense fallback={<p className="muted">Carregando a comparação…</p>}>
+              <PairDetail a={result.a} b={result.b} profiles={[result.a, result.b]} civName={civName} histories={{}} countries={{}} regions={{}} behaviorOnly />
+            </Suspense>
           </>
         )}
       </section>

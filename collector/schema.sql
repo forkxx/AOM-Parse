@@ -130,6 +130,25 @@ CREATE TABLE IF NOT EXISTS similar (
 
 -- Região estimada de cada conta pelo servidor das partidas e o país dos outros jogadores (docs/regiao-pelo-servidor.md).
 -- Calculada junto com as semelhanças. votes: JSON {continente: votos fortes}.
+-- Mais parecidas de cada conta, por par (substitui `similar`, que tinha a posição na chave e regravava a lista inteira
+-- quando uma conta subia). WITHOUT ROWID: a chave é a própria tabela, então cada linha gravada conta uma vez só.
+CREATE TABLE IF NOT EXISTS similar_pairs (
+  profile_id INTEGER NOT NULL,
+  other_id INTEGER NOT NULL,
+  score REAL NOT NULL,
+  together INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (profile_id, other_id)
+) WITHOUT ROWID;
+
+-- Arquivos gerados pelo cálculo diário, em pedaços de texto (base64) que cabem num comando da API do D1. Hoje: o índice
+-- de comportamento em binário (name = 'behavior'), servido pelo Worker em /history/behavior.bin.
+CREATE TABLE IF NOT EXISTS blobs (
+  name TEXT NOT NULL,
+  part INTEGER NOT NULL,
+  data TEXT NOT NULL,
+  PRIMARY KEY (name, part)
+) WITHOUT ROWID;
+
 CREATE TABLE IF NOT EXISTS regions (
   profile_id INTEGER PRIMARY KEY,
   country TEXT,

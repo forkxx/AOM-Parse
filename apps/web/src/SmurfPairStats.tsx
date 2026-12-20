@@ -17,7 +17,7 @@ import {
   type ReplayFingerprint,
 } from '@aom-parse/parser'
 import { LineChart } from './ui/charts'
-import { prettyMap } from './share/replayReport'
+import { prettyMap } from './share/names'
 import { pct, plural } from './smurfInsights'
 
 export const COLOR_A = '#e0b04a'
