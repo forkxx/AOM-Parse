@@ -20,7 +20,17 @@ export interface Calibration {
   civFactors?: Record<number, Partial<Record<string, number>>>
 }
 
-export const CALIBRATION: Calibration = {}
+export const CALIBRATION: Calibration = {
+  "computedAt": "2026-12-21",
+  "positives": 2719,
+  "negatives": 20000,
+  "aucFixed": 0.993,
+  "aucLearned": 0.997,
+  "logistic": {
+    "a": 37.532,
+    "b": -20.93
+  }
+}
 
 /** Troca a calibração em uso (o script de calibração testa pesos novos antes de gravar o arquivo). */
 export function applyCalibration(c: Calibration): void {
