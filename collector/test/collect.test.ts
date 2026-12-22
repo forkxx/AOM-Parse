@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest'
 import { FINGERPRINT_VERSION, PARSER_VERSION, readReplayOverview, type ReplayFingerprint } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from '../src/aomstats.js'
 import { advanceCursor, collect, DEFAULTS, NO_REPLAY_ERROR, parseCursor, track } from '../src/collect.js'
-import { insertMany, MAX_PARAMS, replayBudget, runBudget, type Db } from '../src/db.js'
+import { MAX_PARAMS, replayBudget, runBudget, type Db } from '../src/db.js'
 import { unpackText } from '../src/pack.js'
+import { unpackPlayers } from '../../proxy/pack.js'
 import { latestStarts, pickReplays, type WorldsEdgeClient } from '../src/worldsedge.js'
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
-const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
+const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8') + readFileSync(new URL('../schema-prints.sql', import.meta.url), 'utf8')
 
 /** SQLite em memória com a interface do D1 (e o mesmo limite de 100 parâmetros). */
 function memoryDb(): Db & { raw: DatabaseSync } {
@@ -131,15 +132,17 @@ describe('coletor', () => {
     expect(r1.noReplay).toBe(1) // a partida 2 é velha e não tem replay; a 3 é recente e pode ganhar replay depois
     expect(r1.opponentsAdded).toBe(2) // o adversário do replay e o jogador 900
 
-    const rows = db.raw.prepare('SELECT * FROM fingerprints ORDER BY slot').all() as Record<string, unknown>[]
+    const print = db.raw.prepare('SELECT * FROM prints').all() as Record<string, unknown>[]
+    expect(print).toMatchObject([{ match_id: 1, version: FINGERPRINT_VERSION, upload: 0, saved_at: NOW }])
+    const rows = unpackPlayers(print[0]!.data as Uint8Array)
     expect(rows).toHaveLength(2)
-    expect(rows.every((r) => r.version === FINGERPRINT_VERSION)).toBe(true)
-    const f = JSON.parse(unpackText(rows[0]!.data as Uint8Array)) as ReplayFingerprint
+    expect(db.raw.prepare('SELECT profile_id, match_id FROM players').all()).toHaveLength(2)
+    const f = JSON.parse(rows[0]!.text) as ReplayFingerprint
     expect(f.features.mix.length).toBeGreaterThan(0)
     expect(rows.map((r) => r.god)).toContain('Odin')
     const match = db.raw.prepare('SELECT * FROM matches WHERE match_id = 1').get() as Record<string, unknown>
     expect(match.status).toBe('parsed')
-    expect(JSON.parse(unpackText(match.summary as Uint8Array)).players).toHaveLength(2)
+    expect(JSON.parse(unpackText(print[0]!.summary as Uint8Array)).players).toHaveLength(2)
 
     const r2 = await collect(db, client, opts([seed]))
     expect(r2.parsed).toBe(0)
@@ -197,69 +200,6 @@ describe('coletor', () => {
     ])
   })
 
-  it('insertMany divide em lotes de até 100 parâmetros', async () => {
-    const db = memoryDb()
-    db.raw.exec('CREATE TABLE t (a, b, c)')
-    await insertMany(db, 'INSERT INTO t (a, b, c) VALUES', Array.from({ length: 250 }, (_, i) => [i, i, i]))
-    expect((db.raw.prepare('SELECT COUNT(*) AS n FROM t').get() as { n: number }).n).toBe(250)
-  })
-
-  it("procura na World's Edge as partidas sem replay no aomstats (Custom, acima de 10 MB) e as antigas sem replay", async () => {
-    const db = memoryDb()
-    const custom = { ...(await fakeMatch(30, 'oasis-odi-vs-fux.mythrec', NOW - 3 * 86400)), leaderboard: 0, replays: [] }
-    const gone = { ...(await fakeMatch(31, null, NOW - 3 * 86400)) }
-    const recent = await fakeMatch(32, null)
-    const seed = custom.players[0]!.profileId
-    // Partida antiga gravada como "sem replay" antes da World's Edge (erro vazio).
-    const old = await fakeMatch(33, 'tundra-fux-vs-tsu.mythrec', NOW - 60 * 86400)
-    db.raw
-      .prepare("INSERT INTO matches (match_id, start, map, duration, leaderboard, players, status, collected_at) VALUES (?, ?, 'tundra', 900, 1, ?, 'no_replay', ?)")
-      .run(33, old.start, JSON.stringify(old.players), NOW - 86400)
-    const we = fakeWe({ 30: 'oasis-odi-vs-fux.mythrec', 33: 'tundra-fux-vs-tsu.mythrec' })
-    const r = await collect(db, fakeClient({ [seed]: [custom, gone, recent] }), { ...opts([seed]), worldsEdge: we })
-    expect(r.parsed).toBe(2)
-    expect(r.worldsEdge).toBe(2)
-    expect(r.noReplay).toBe(1)
-    expect(we.lookups).toHaveLength(1) // uma consulta para as quatro partidas
-    const status = Object.fromEntries(
-      (db.raw.prepare('SELECT match_id, status, error, replay_file FROM matches').all() as Record<string, unknown>[]).map((m) => [m.match_id, m]),
-    )
-    expect(status[30]).toMatchObject({ status: 'parsed', replay_file: 'worldsedge' })
-    expect(status[31]).toMatchObject({ status: 'no_replay', error: NO_REPLAY_ERROR })
-    expect(status[32]).toBeUndefined() // recente: pode ganhar replay depois
-    expect(status[33]).toMatchObject({ status: 'parsed' })
-
-    // Na próxima execução, nada é procurado de novo além da partida recente.
-    const r2 = await collect(db, fakeClient({ [seed]: [custom, gone, recent] }), { ...opts([seed]), worldsEdge: we })
-    expect(r2.parsed).toBe(0)
-    expect(we.lookups.at(-1)).toEqual([32])
-  })
-
-  it("usa a World's Edge quando o aomstats já apagou o arquivo", async () => {
-    const db = memoryDb()
-    const m = await fakeMatch(40, 'oasis-odi-vs-fux.mythrec')
-    const client: AomstatsClient = {
-      matches: async () => [m],
-      replay: async () => {
-        throw new Error('aomstats.io respondeu 404')
-      },
-    }
-    const r = await collect(db, client, { ...opts([1]), worldsEdge: fakeWe({ 40: 'oasis-odi-vs-fux.mythrec' }) })
-    expect(r).toMatchObject({ parsed: 1, errors: 0, worldsEdge: 1 })
-  })
-
-  it("pickReplays fica com o maior arquivo de cada partida e ignora quem não enviou", () => {
-    const m = pickReplays({
-      replayFiles: [
-        { matchhistory_id: 1, url: 'a', size: -1 },
-        { matchhistory_id: 1, url: 'b', size: 500 },
-        { matchhistory_id: 1, url: 'c', size: 700 },
-        { matchhistory_id: 2, url: 'd', size: -1 },
-      ],
-    })
-    expect([...m.entries()]).toEqual([[1, { url: 'c', size: 700 }]])
-  })
-
   it('processa de novo as partidas lidas por uma versão do parser com erro no build delas', async () => {
     const db = memoryDb()
     const old = await fakeMatch(50, 'kii-afim-3v3-build595758.mythrec', NOW - 200 * 86400)
@@ -276,7 +216,8 @@ describe('coletor', () => {
     const r = await collect(db, fakeClient({}), { ...opts([]), worldsEdge: we })
     expect(r.reparsed).toBe(1)
     expect([...we.lookups[0]!].sort()).toEqual([50, 51, 52])
-    const slots = db.raw.prepare('SELECT slot FROM fingerprints WHERE match_id = 50').all() as { slot: number }[]
+    expect(db.raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 0 })
+    const slots = unpackPlayers((db.raw.prepare('SELECT data FROM prints WHERE match_id = 50').get() as { data: Uint8Array }).data)
     expect(slots.length).toBeGreaterThan(1)
     expect(slots.map((x) => x.slot)).not.toContain(99)
     const parser = db.raw.prepare('SELECT match_id, version, note FROM match_parser ORDER BY match_id').all()

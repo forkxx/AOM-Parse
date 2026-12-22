@@ -6,8 +6,9 @@ import { describe, expect, it } from 'vitest'
 import { FINGERPRINT_VERSION } from '@aom-parse/parser'
 import type { Db } from '../src/db.js'
 import { loadRows, saveCache } from '../src/load-rows.js'
+import { removePrints, savePrints } from '../src/prints.js'
 
-const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
+const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8') + readFileSync(new URL('../schema-prints.sql', import.meta.url), 'utf8')
 
 function memoryDb(): Db & { raw: DatabaseSync; reads: number } {
   const raw = new DatabaseSync(':memory:')
@@ -29,48 +30,38 @@ function memoryDb(): Db & { raw: DatabaseSync; reads: number } {
 const NOW = 1_765_700_000
 const fp = (tag: string) => JSON.stringify({ tag })
 
-function addMatch(db: DatabaseSync, id: number, slots: number[], tag: string, checkedAt: number) {
-  db.prepare("INSERT INTO matches (match_id, start, players, status, collected_at) VALUES (?, ?, '[]', 'parsed', ?)").run(id, NOW - id, checkedAt)
-  for (const slot of slots)
-    db.prepare('INSERT INTO fingerprints (match_id, slot, profile_id, name, version, data) VALUES (?, ?, ?, ?, ?, ?)').run(
-      id,
-      slot,
-      id * 10 + slot,
-      'x',
-      FINGERPRINT_VERSION,
-      fp(tag),
-    )
-  db.prepare('INSERT INTO match_parser (match_id, version, checked_at) VALUES (?, 1, ?)').run(id, checkedAt)
-}
+const shardText = (tag: string, profileId: number) => ({ slot: profileId % 10, profileId, god: null, text: fp(tag) })
+const save = (db: Db, id: number, slots: number[], tag: string, savedAt: number) =>
+  savePrints(db, { matchId: id, start: NOW - id, upload: false, version: FINGERPRINT_VERSION, savedAt, players: slots.map((s) => shardText(tag, id * 10 + s)) })
 
 describe('leitura incremental das impressões digitais', () => {
-  it('acha as partidas reprocessadas no lugar (mesmo rowid) pelo match_parser e não relê as novas', async () => {
+  it('lê tudo uma vez e, depois, só as partidas gravadas ou reprocessadas desde o último cálculo', async () => {
     const db = memoryDb()
     const cachePath = join(mkdtempSync(join(tmpdir(), 'rows-')), 'cache.json.gz')
-    addMatch(db.raw, 1, [1, 2], 'velho', NOW - 86400 * 3)
-    addMatch(db.raw, 2, [1, 2], 'velho', NOW - 86400 * 3)
-    const first = await loadRows(db, cachePath, NOW - 86400 * 2)
+    // Partida 1 ainda na tabela antiga; partida 2 no banco novo.
+    db.raw.exec(`INSERT INTO matches (match_id, start, players, status, collected_at) VALUES (1, ${NOW - 1}, '[]', 'parsed', 1)`)
+    for (const slot of [1, 2])
+      db.raw.prepare('INSERT INTO fingerprints (match_id, slot, profile_id, version, data) VALUES (1, ?, ?, ?, ?)').run(slot, 10 + slot, FINGERPRINT_VERSION, fp('velho'))
+    await save(db, 2, [1, 2], 'velho', NOW - 86400 * 3)
+    const first = await loadRows(db, [db], cachePath, NOW - 86400 * 2)
     expect(first.full).toBe(true)
+    expect(first.rows).toHaveLength(4)
     saveCache(cachePath, first.cache)
 
-    // Reprocessamento da partida 1 como o coletor faz agora (UPSERT: mesmo rowid), lendo só a posição 1.
-    db.raw.exec(`UPDATE fingerprints SET data = '${fp('novo')}' WHERE match_id = 1 AND slot = 1`)
-    db.raw.exec('DELETE FROM fingerprints WHERE match_id = 1 AND slot = 2')
-    db.raw.exec(`UPDATE match_parser SET checked_at = ${NOW - 3600} WHERE match_id = 1`)
-    // Partida nova do dia: vem pelo rowid e não deve ser lida de novo pelo match_parser.
-    addMatch(db.raw, 3, [1, 2, 3], 'nova', NOW - 3600)
+    // Reprocessamento da partida 1 (agora só com a posição 1) e uma partida nova.
+    await removePrints(db, [db], 1)
+    await save(db, 1, [1], 'novo', NOW - 3600)
+    await save(db, 3, [1, 2, 3], 'nova', NOW - 3600)
 
     db.reads = 0
-    const second = await loadRows(db, cachePath, NOW)
+    const second = await loadRows(db, [db], cachePath, NOW)
     expect(second.full).toBe(false)
     const byMatch = (id: number) => second.rows.filter((r) => r.match_id === id)
     expect(byMatch(1).map((r) => (r.data as unknown as { tag: string }).tag)).toEqual(['novo'])
     expect(byMatch(2)).toHaveLength(2)
     expect(byMatch(3)).toHaveLength(3)
-    expect(second.refreshed).toBe(1)
-    // 3 da partida nova + 2 linhas de match_parser (1 e 3) + 1 da reprocessada.
     expect(second.fetched).toBe(4)
-    expect(db.reads).toBe(6)
+    expect(db.reads).toBe(2)
   })
 })
 

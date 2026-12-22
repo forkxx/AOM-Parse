@@ -33,3 +33,28 @@ export function unpackText(value) {
   if (!dictionary) throw new Error(`Dicionário de compressão desconhecido: ${bytes[0]}`)
   return inflateRawSync(bytes.subarray(1), { dictionary }).toString('utf8')
 }
+
+/**
+ * Jogadores de uma partida → bytes (prints.data): 2 bytes com o tamanho do índice, o índice em JSON
+ * [[posição, conta, deus, bytes], ...] e as impressões digitais comprimidas em sequência. O índice permite abrir só a de
+ * uma conta.
+ */
+export function packPlayers(players) {
+  const bodies = players.map((p) => Buffer.from(packText(p.text)))
+  const index = Buffer.from(JSON.stringify(players.map((p, i) => [p.slot, p.profileId ?? null, p.god ?? null, bodies[i].length])))
+  const size = Buffer.alloc(2)
+  size.writeUInt16LE(index.length)
+  return new Uint8Array(Buffer.concat([size, index, ...bodies]))
+}
+
+/** Bytes (ou hexadecimal) → [{slot, profileId, god, text}]. Com `only`, só os jogadores aceitos são descomprimidos. */
+export function unpackPlayers(value, only = () => true) {
+  const bytes = typeof value === 'string' ? Buffer.from(value, 'hex') : Buffer.from(value)
+  let at = 2 + bytes.readUInt16LE(0)
+  const out = []
+  for (const [slot, profileId, god, length] of JSON.parse(bytes.subarray(2, at).toString('utf8'))) {
+    if (only(profileId)) out.push({ slot, profileId, god, text: unpackText(bytes.subarray(at, at + length)) })
+    at += length
+  }
+  return out
+}

@@ -7,7 +7,7 @@ name: Deploy proxy
 on:
   push:
     branches: [main]
-    paths: [proxy/**, collector/schema.sql, .github/workflows/proxy.yml]
+    paths: [proxy/**, collector/schema.sql, collector/schema-prints.sql, .github/workflows/proxy.yml]
   workflow_dispatch:
 
 jobs:
@@ -63,6 +63,30 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: proxy
           command: d1 execute aom-parse-history --remote --file=../collector/schema.sql
+      # Bancos das impressões digitais (500 MB cada no plano grátis, até 10 bancos por conta). Sem eles o Worker não acha as
+      # partidas: se falhar, o deploy para aqui e o Worker anterior continua no ar.
+      - name: Bancos das impressões digitais (P1 a P8)
+        if: steps.d1.outputs.ok == 'true'
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          api="https://api.cloudflare.com/client/v4/accounts/$ACCOUNT/d1/database"
+          call() { curl -sS --retry 3 -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" "$@"; }
+          list=$(call "$api?per_page=100")
+          for n in 1 2 3 4 5 6 7 8; do
+            name="aom-parse-prints-$n"
+            id=$(echo "$list" | jq -r --arg n "$name" '.result[] | select(.name == $n) | .uuid' | head -1)
+            if [ -z "$id" ]; then
+              created=$(call -X POST -d "{\"name\":\"$name\"}" "$api")
+              id=$(echo "$created" | jq -r '.result.uuid // empty')
+              if [ -z "$id" ]; then echo "::error::Não deu para criar o banco $name: $(echo "$created" | jq -c .errors)"; exit 1; fi
+              echo "Banco criado: $name"
+            fi
+            out=$(jq -Rs '{sql: .}' collector/schema-prints.sql | call -X POST -d @- "$api/$id/query")
+            if [ "$(echo "$out" | jq -r .success)" != "true" ]; then echo "::error::Esquema de $name: $(echo "$out" | jq -c .errors)"; exit 1; fi
+            printf '\n[[d1_databases]]\nbinding = "P%s"\ndatabase_name = "%s"\ndatabase_id = "%s"\n' "$n" "$name" "$id" >> proxy/wrangler.toml
+          done
       - id: deploy
         if: steps.check.outputs.ok == 'true'
         uses: cloudflare/wrangler-action@v3

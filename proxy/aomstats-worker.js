@@ -29,7 +29,7 @@
 //   POST /reports?kind=replay|smurf&title=...   corpo = o relatório já calculado (JSON); devolve { id }
 //   GET  /reports/{id}                          o relatório
 //   GET  /reports?before=<unix>                 os 50 mais recentes (sem o conteúdo)
-import { packText, unpackText } from './pack.js'
+import { packPlayers, unpackPlayers, unpackText } from './pack.js'
 
 const ALLOWED = [/^\/api\/[\w\-/]+$/, /^\/static\/replays\/[^/]+$/]
 const CORS = {
@@ -246,36 +246,131 @@ const writeLimitResponse = (err) =>
     ? json({ error: 'o banco atingiu o limite de leituras de hoje; volta às 21h (Brasília)', full: true, limit: 'read' }, 503)
     : json({ error: 'o banco atingiu o limite de gravações de hoje; volta às 21h (Brasília)', full: true, limit: 'write' }, 503)
 
+/*
+ * Impressões digitais: ficam em bancos separados (P1 a P8; collector/schema-prints.sql), porque o plano grátis dá 500 MB
+ * por banco. Só os ativos são lidos (meta 'prints_shards'), e o último recebe as novas. O que ainda não foi movido fica na
+ * tabela fingerprints do banco principal, com match_id maior que o cursor.
+ */
+let shardCount = { env: null, n: 1, at: 0 }
+async function printDbs(env) {
+  const all = [env.P1, env.P2, env.P3, env.P4, env.P5, env.P6, env.P7, env.P8].filter(Boolean)
+  if (!all.length) return [env.DB]
+  if (shardCount.env !== env || Date.now() - shardCount.at > 300_000) {
+    const row = await env.DB.prepare("SELECT value FROM meta WHERE key = 'prints_shards'").first()
+    shardCount = { env, n: Math.max(1, Number(row?.value) || 1), at: Date.now() }
+  }
+  return all.slice(0, shardCount.n)
+}
+const NOT_MOVED = "> COALESCE((SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'prints_cursor'), -9007199254740991)"
+
+/** Partidas guardadas por conta: Map id → quantidade. */
+async function storedCounts(env, ids) {
+  const counts = new Map()
+  const list = JSON.stringify(ids)
+  const sql = (table, extra) => `SELECT profile_id, COUNT(*) AS n FROM ${table} WHERE profile_id IN (SELECT value FROM json_each(?)) ${extra} GROUP BY profile_id`
+  const all = await Promise.all([
+    env.DB.prepare(sql('fingerprints', `AND match_id ${NOT_MOVED}`)).bind(list).all(),
+    ...(await printDbs(env)).map((db) => db.prepare(sql('players', '')).bind(list).all()),
+  ])
+  for (const { results } of all) for (const c of results) counts.set(c.profile_id, (counts.get(c.profile_id) ?? 0) + c.n)
+  return counts
+}
+
+/** Totais das impressões digitais, só para um banco que o coletor ainda não contou (depois vale a meta 'collector_totals'). */
+async function countPrints(env) {
+  const profiles = new Set()
+  let fingerprints = 0
+  for (const db of await printDbs(env)) {
+    const { results } = await db.prepare('SELECT profile_id, COUNT(*) AS n FROM players GROUP BY profile_id').all()
+    for (const p of results) {
+      profiles.add(p.profile_id)
+      fingerprints += p.n
+    }
+  }
+  return { fingerprints, players: profiles.size, ids: JSON.stringify([...profiles]) }
+}
+
+/** As `limit` partidas mais recentes da conta: [{ id, db }], com o banco onde está a impressão digital (null = principal). */
+async function recentPrints(env, id, limit) {
+  const dbs = await printDbs(env)
+  const [old, ...found] = await Promise.all([
+    env.DB.prepare(
+      `SELECT f.match_id, m.start FROM fingerprints f JOIN matches m ON m.match_id = f.match_id
+       WHERE f.profile_id = ? AND f.match_id ${NOT_MOVED} ORDER BY m.start DESC LIMIT ?`,
+    )
+      .bind(id, limit)
+      .all(),
+    ...dbs.map((db) => db.prepare('SELECT match_id, start FROM players WHERE profile_id = ? ORDER BY start DESC LIMIT ?').bind(id, limit).all()),
+  ])
+  const where = new Map(old.results.map((m) => [m.match_id, { id: m.match_id, start: m.start, db: null }]))
+  found.forEach(({ results }, i) => results.forEach((m) => where.set(m.match_id, { id: m.match_id, start: m.start, db: dbs[i] })))
+  return [...where.values()].sort((a, b) => b.start - a.start).slice(0, limit)
+}
+
+/** Impressões digitais das partidas de `list`; `only` escolhe os jogadores (pela conta e partida) que são abertos. */
+async function readPrints(env, list, only) {
+  const byDb = new Map()
+  for (const m of list) byDb.set(m.db, [...(byDb.get(m.db) ?? []), m.id])
+  const pages = await Promise.all(
+    [...byDb].map(async ([db, ids]) => {
+      const inList = 'match_id IN (SELECT value FROM json_each(?))'
+      const row = (match_id, slot, god, version, text) => {
+        const data = decodeFingerprint(text)
+        return { match_id, slot, profile_id: data.profileId, name: data.name, civ_id: data.civId, god, version, data }
+      }
+      if (!db) {
+        const { results } = await env.DB.prepare(`SELECT match_id, slot, profile_id, god, version, data FROM fingerprints WHERE ${inList}`).bind(JSON.stringify(ids)).all()
+        return results.filter((f) => only(f.profile_id, f.match_id)).map((f) => row(f.match_id, f.slot, f.god, f.version, unpackText(f.data)))
+      }
+      // hex(): o D1 entrega BLOB como lista de números, bem mais pesada de ler.
+      const { results } = await db.prepare(`SELECT match_id, version, hex(data) AS data FROM prints WHERE ${inList}`).bind(JSON.stringify(ids)).all()
+      return results.flatMap((m) => unpackPlayers(m.data, (pid) => only(pid, m.match_id)).map((p) => row(m.match_id, p.slot, p.god, m.version, p.text)))
+    }),
+  )
+  return pages.flat()
+}
+
+/** Nome de uma conta que o cálculo diário ainda não viu: da lista de acompanhadas ou da última partida guardada. */
+async function storedName(env, id) {
+  const tracked = await env.DB.prepare('SELECT name FROM tracked WHERE profile_id = ?').bind(id).first()
+  if (tracked?.name) return tracked.name
+  const [print] = await readPrints(env, await recentPrints(env, id, 1), (pid) => pid === id)
+  return print?.name ?? null
+}
+
+/** Apaga as impressões digitais de uma partida em todos os bancos. */
+async function removePrints(env, matchId) {
+  for (const db of await printDbs(env)) {
+    const row = await db.prepare('SELECT start, hex(data) AS data FROM prints WHERE match_id = ?').bind(matchId).first()
+    if (!row) continue
+    const ids = unpackPlayers(row.data).map((p) => p.profileId).filter((pid) => pid !== null)
+    await db.batch([
+      db.prepare('DELETE FROM players WHERE profile_id IN (SELECT value FROM json_each(?)) AND start = ? AND match_id = ?').bind(JSON.stringify(ids), row.start, matchId),
+      db.prepare('DELETE FROM prints WHERE match_id = ?').bind(matchId),
+    ])
+  }
+  await env.DB.prepare('DELETE FROM fingerprints WHERE match_id = ?').bind(matchId).run()
+}
+
 async function history(request, url, env) {
   if (!env.DB) return json({ error: 'banco de histórico não configurado' }, 503)
   const profile = url.pathname.match(/^\/history\/profile\/(\d{1,12})$/)
   if (profile && request.method === 'GET') {
     const id = Number(profile[1])
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 20, 1), MAX_PROFILE_MATCHES)
-    const { results: matches } = await env.DB.prepare(
-      `SELECT m.match_id, m.start, m.map, m.duration, m.leaderboard, m.players, m.build, u.real_id
-       FROM fingerprints f JOIN matches m ON m.match_id = f.match_id LEFT JOIN upload_matches u ON u.match_id = m.match_id
-       WHERE f.profile_id = ? ORDER BY m.start DESC LIMIT ?`,
-    )
-      .bind(id, limit)
-      .all()
-    let fingerprints = []
-    if (matches.length) {
-      // Todos os jogadores das 50 mais recentes; nas mais antigas, só a conta pedida (para a resposta não pesar).
-      const ids = matches.slice(0, FULL_PROFILE_MATCHES).map((m) => m.match_id)
-      const [all, own] = await env.DB.batch([
-        env.DB.prepare(
-          `SELECT match_id, slot, profile_id, name, civ_id, god, version, data FROM fingerprints
-           WHERE match_id IN (${ids.map(() => '?').join(',')})`,
-        ).bind(...ids),
-        env.DB.prepare(
-          `SELECT f.match_id, f.slot, f.profile_id, f.name, f.civ_id, f.god, f.version, f.data
-           FROM fingerprints f JOIN matches m ON m.match_id = f.match_id
-           WHERE f.profile_id = ? ORDER BY m.start DESC LIMIT ? OFFSET ?`,
-        ).bind(id, Math.max(0, matches.length - ids.length), ids.length),
-      ])
-      fingerprints = [...all.results, ...own.results].map((f) => ({ ...f, data: decodeFingerprint(unpackText(f.data)) }))
-    }
+    const recent = await recentPrints(env, id, limit)
+    const ids = recent.map((m) => m.id)
+    // Todos os jogadores das 50 mais recentes; nas mais antigas, só a conta pedida (para a resposta não pesar).
+    const full = new Set(ids.slice(0, FULL_PROFILE_MATCHES))
+    const [{ results: matches }, fingerprints] = await Promise.all([
+      env.DB.prepare(
+        `SELECT m.match_id, m.start, m.map, m.duration, m.leaderboard, m.players, m.build, u.real_id
+         FROM json_each(?) j JOIN matches m ON m.match_id = j.value LEFT JOIN upload_matches u ON u.match_id = m.match_id ORDER BY m.start DESC`,
+      )
+        .bind(JSON.stringify(ids))
+        .all(),
+      ids.length ? readPrints(env, recent, (pid, matchId) => pid === id || full.has(matchId)) : [],
+    ])
     const tracked = await env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first()
     const region = await regionOf(env, id)
     return json({ profileId: id, tracked, region, matches: matches.map((m) => ({ ...m, players: JSON.parse(m.players) })), fingerprints }, 200, 300)
@@ -289,12 +384,11 @@ async function history(request, url, env) {
     }
     const row = await env.DB.prepare(
       `SELECT (SELECT COUNT(*) FROM matches WHERE status = 'parsed') AS replays,
-              (SELECT COUNT(*) FROM fingerprints) AS fingerprints,
-              (SELECT COUNT(DISTINCT profile_id) FROM fingerprints) AS players,
               (SELECT COUNT(*) FROM tracked) AS tracked,
               (SELECT MAX(collected_at) FROM matches) AS last_collected`,
     ).first()
-    return json(row, 200, 300)
+    const { fingerprints, players } = await countPrints(env)
+    return json({ ...row, fingerprints, players }, 200, 300)
   }
   if (url.pathname === '/history/collector' && request.method === 'GET') {
     const saved = await savedTotals(env)
@@ -324,22 +418,21 @@ async function history(request, url, env) {
         60,
       )
     }
+    const { fingerprints, players, ids } = await countPrints(env)
     const [totals, sources, runs, errors] = await env.DB.batch([
       env.DB.prepare(
         `SELECT (SELECT COUNT(*) FROM matches WHERE status = 'parsed') AS replays,
                 (SELECT COUNT(*) FROM matches WHERE status = 'no_replay') AS no_replay,
                 (SELECT COUNT(*) FROM matches WHERE status = 'error') AS errors,
-                (SELECT COUNT(*) FROM fingerprints) AS fingerprints,
-                (SELECT COUNT(DISTINCT profile_id) FROM fingerprints) AS players,
                 (SELECT COUNT(*) FROM reports) AS reports,
                 (SELECT MIN(start) FROM matches WHERE status = 'parsed') AS oldest_match,
                 (SELECT MAX(start) FROM matches WHERE status = 'parsed') AS newest_match`,
       ),
       env.DB.prepare(
         `SELECT source, COUNT(*) AS accounts, SUM(last_checked IS NOT NULL) AS checked,
-                SUM(EXISTS (SELECT 1 FROM fingerprints f WHERE f.profile_id = t.profile_id)) AS with_data
-         FROM tracked t GROUP BY source`,
-      ),
+                SUM(profile_id IN (SELECT value FROM json_each(?))) AS with_data
+         FROM tracked GROUP BY source`,
+      ).bind(ids),
       env.DB.prepare(
         `SELECT id, started_at, finished_at, status, profiles, parsed, fingerprints, no_replay, errors, opponents_added,
                 pending, country, db_bytes, run_url, error_log
@@ -348,7 +441,7 @@ async function history(request, url, env) {
       env.DB.prepare(`SELECT match_id, start, map, error, collected_at FROM matches WHERE status = 'error' ORDER BY collected_at DESC LIMIT 10`),
     ])
     return json(
-      { totals: totals.results[0], sources: sources.results, runs: runs.results, errors: errors.results, now: Math.floor(Date.now() / 1000) },
+      { totals: { ...totals.results[0], fingerprints, players }, sources: sources.results, runs: runs.results, errors: errors.results, now: Math.floor(Date.now() / 1000) },
       200,
       60,
     )
@@ -374,14 +467,9 @@ async function history(request, url, env) {
     // tabela tracked (uma linha por conta), em vez de varrer as impressões digitais, a maior tabela do banco.
     if (!results.length) {
       if (/^\d{1,12}$/.test(q)) {
-        results = (
-          await env.DB.prepare(
-            `SELECT profile_id, MAX(name) AS name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
-             WHERE profile_id = ? GROUP BY profile_id`,
-          )
-            .bind(Number(q))
-            .all()
-        ).results
+        const id = Number(q)
+        const replays = (await storedCounts(env, [id])).get(id)
+        results = replays ? [{ profile_id: id, name: await storedName(env, id), replays, uploads: 0, last_match: null }] : []
       } else {
         const found = (
           await env.DB.prepare("SELECT profile_id, name FROM tracked WHERE name LIKE ? ESCAPE '\\' LIMIT 20")
@@ -389,31 +477,33 @@ async function history(request, url, env) {
             .all()
         ).results
         if (found.length) {
-          const counts = (
-            await env.DB.prepare(
-              `SELECT profile_id, COUNT(*) AS replays FROM fingerprints WHERE profile_id IN (${found.map(() => '?').join(',')}) GROUP BY profile_id`,
-            )
-              .bind(...found.map((f) => f.profile_id))
-              .all()
-          ).results
-          const n = new Map(counts.map((c) => [c.profile_id, c.replays]))
+          const n = await storedCounts(env, found.map((f) => f.profile_id))
           results = found
             .filter((f) => n.get(f.profile_id))
             .map((f) => ({ profile_id: f.profile_id, name: f.name, replays: n.get(f.profile_id), uploads: 0, last_match: null }))
             .sort((a, b) => b.replays - a.replays)
         }
-        // Último recurso (conta que só aparece em replays enviados pelo site): só as impressões digitais dos envios (id
-        // negativo, pela chave primária), sem varrer a tabela inteira. O + em profile_id impede o SQLite de trocar a chave
-        // primária pelo índice de profile_id, que percorreria todas as linhas.
+        // Último recurso (conta que só aparece em replays enviados pelo site): só os envios têm nome em players (índice
+        // parcial), e os ainda não movidos têm id negativo (chave primária). Nada varre a tabela inteira.
         if (!results.length) {
-          results = (
-            await env.DB.prepare(
-              `SELECT profile_id, name, COUNT(*) AS replays, 0 AS uploads, NULL AS last_match FROM fingerprints
-               WHERE match_id < 0 AND name LIKE ? ESCAPE '\\' AND +profile_id IS NOT NULL GROUP BY +profile_id ORDER BY replays DESC LIMIT 20`,
+          const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`
+          const pages = await Promise.all([
+            env.DB.prepare(
+              `SELECT profile_id, name, COUNT(*) AS replays FROM fingerprints
+               WHERE match_id < 0 AND match_id ${NOT_MOVED} AND name LIKE ? ESCAPE '\\' AND +profile_id IS NOT NULL GROUP BY +profile_id LIMIT 20`,
             )
-              .bind(`%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`)
-              .all()
-          ).results
+              .bind(like)
+              .all(),
+            ...(await printDbs(env)).map((db) =>
+              db
+                .prepare("SELECT profile_id, name, COUNT(*) AS replays FROM players WHERE name IS NOT NULL AND name LIKE ? ESCAPE '\\' GROUP BY profile_id LIMIT 20")
+                .bind(like)
+                .all(),
+            ),
+          ])
+          const by = new Map()
+          for (const r of pages.flatMap((x) => x.results)) by.set(r.profile_id, { ...r, uploads: 0, last_match: null, replays: r.replays + (by.get(r.profile_id)?.replays ?? 0) })
+          results = [...by.values()].sort((a, b) => b.replays - a.replays).slice(0, 20)
         }
       }
     }
@@ -514,7 +604,7 @@ async function history(request, url, env) {
   const similar = url.pathname.match(/^\/history\/similar\/(\d{1,12})$/)
   if (similar && request.method === 'GET') {
     const id = Number(similar[1])
-    const [profile, rows, stored, computed] = await env.DB.batch([
+    const [[profile, rows, computed], counts] = await Promise.all([env.DB.batch([
       env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match, civs, self_score FROM profiles WHERE profile_id = ?').bind(id),
       // Lista em uma linha por conta (similar_lists); a tabela por par (similar_pairs) fica de reserva para as contas que
       // o cálculo ainda não regravou na nova.
@@ -525,9 +615,8 @@ async function history(request, url, env) {
          LEFT JOIN regions r ON r.profile_id = json_extract(j.value, '$[0]')
          WHERE s.profile_id = ? ORDER BY j.key LIMIT 20`,
       ).bind(id),
-      env.DB.prepare('SELECT COUNT(*) AS n, MAX(name) AS name FROM fingerprints WHERE profile_id = ?').bind(id),
       env.DB.prepare("SELECT key, value FROM meta WHERE key IN ('similarity_computed_at', 'similarity_compared')"),
-    ])
+    ]), storedCounts(env, [id])])
     const meta = Object.fromEntries(computed.results.map((r) => [r.key, Number(r.value)]))
     const p = profile.results[0] ?? null
     let list = rows.results.map((r, rank) => ({ ...r, rank }))
@@ -546,8 +635,8 @@ async function history(request, url, env) {
       {
         profileId: id,
         profile: p ? { ...p, civs: p.civs ? JSON.parse(p.civs) : {} } : null,
-        storedReplays: stored.results[0]?.n ?? 0,
-        name: p?.name ?? stored.results[0]?.name ?? null,
+        storedReplays: counts.get(id) ?? 0,
+        name: p?.name ?? (counts.get(id) ? await storedName(env, id) : null),
         computedAt: meta.similarity_computed_at ?? null,
         compared: meta.similarity_compared ?? null,
         similar: list,
@@ -604,16 +693,32 @@ async function history(request, url, env) {
     matchId = replace ? known.match_id : -(matchId || 1)
     const now = Math.floor(Date.now() / 1000)
     const players = prints.map((f) => ({ profileId: f.data.profileId, name: String(f.data.name ?? '').slice(0, 80), god: '', team: null, win: null }))
+    const start = Number.isInteger(body.start) && body.start > 1.6e9 && body.start <= now ? body.start : now
+    // As impressões digitais primeiro (outro banco): se a segunda gravação falhar, o próximo envio do mesmo replay repete.
+    if (replace) await removePrints(env, matchId)
+    const shard = (await printDbs(env)).at(-1)
+    const packed = packPlayers(prints.map((f) => ({ slot: f.slot, profileId: f.data.profileId, god: null, text: encodeFingerprint(f.data) })))
+    await shard.batch([
+      shard
+        .prepare('INSERT OR REPLACE INTO prints (match_id, start, upload, version, saved_at, data) VALUES (?, ?, 1, ?, ?, ?)')
+        .bind(matchId, start, body.version, now, packed),
+      ...prints
+        .filter((f) => f.data.profileId !== null)
+        .map((f) =>
+          shard
+            .prepare('INSERT OR REPLACE INTO players (profile_id, start, match_id, name) VALUES (?, ?, ?, ?)')
+            .bind(f.data.profileId, start, matchId, String(f.data.name ?? '').slice(0, 80)),
+        ),
+    ])
     const stmts = [
       env.DB.prepare('INSERT OR REPLACE INTO match_guids (guid, match_id) VALUES (?, ?)').bind(guid, matchId),
-      env.DB.prepare('DELETE FROM fingerprints WHERE match_id = ?').bind(matchId),
       env.DB.prepare('INSERT OR REPLACE INTO match_parser (match_id, version, checked_at) VALUES (?, ?, ?)').bind(matchId, parser, now),
       env.DB.prepare(
         `INSERT OR REPLACE INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, build, collected_at)
          VALUES (?, ?, ?, ?, NULL, ?, 'upload', 'parsed', ?, ?)`,
       ).bind(
         matchId,
-        Number.isInteger(body.start) && body.start > 1.6e9 && body.start <= now ? body.start : now,
+        start,
         String(body.map ?? '').slice(0, 80),
         Number.isFinite(body.durationSecs) ? Math.round(body.durationSecs) : null,
         JSON.stringify(players),
@@ -621,21 +726,6 @@ async function history(request, url, env) {
         now,
       ),
       ...(realId ? [linkReal(matchId)] : []),
-      ...prints.map((f) =>
-        env.DB.prepare(
-          `INSERT OR REPLACE INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data)
-           VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-        ).bind(
-          matchId,
-          f.slot,
-          f.data.profileId,
-          String(f.data.name ?? '').slice(0, 80),
-          Number.isInteger(f.data.civId) ? f.data.civId : null,
-          Number.isFinite(f.data.minutes) ? f.data.minutes : null,
-          body.version,
-          packText(encodeFingerprint(f.data)),
-        ),
-      ),
     ]
     await env.DB.batch(stmts)
     return json({ status: replace ? 'replaced' : 'saved', matchId })
