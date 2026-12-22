@@ -81,7 +81,10 @@ if (dump && existsSync(dump)) {
 }
 
 const usage = await d1Usage(token, account)
-let room = usage ? D1_FREE.rowsWritten * 0.97 - usage.rowsWritten : Infinity
+/** Escritas guardadas para o índice em binário e as linhas de meta: a lista por par, gravada em parte, usava tudo o que
+ * sobrava da cota e o índice nunca era gravado (o site baixava o JSON de 7 MB em vez de ~1 MB). */
+const BLOB_RESERVE = 200
+let room = usage ? D1_FREE.rowsWritten * 0.97 - usage.rowsWritten - BLOB_RESERVE : Infinity
 const diffs: { table: string; sql: string[]; written: number; deleted: number; rows: number; partial: boolean }[] = []
 const chosen: typeof diffs = []
 const skipped: string[] = []
@@ -123,6 +126,8 @@ for (const name of PRIORITY) {
   }
 }
 if (skipped.length) console.log(`::warning::Cota do D1 apertada (já usadas ${usage?.rowsWritten} de ${D1_FREE.rowsWritten}). Ficaram para amanhã: ${skipped.join(', ')}.`)
+
+room += BLOB_RESERVE
 
 const statements = chosen.flatMap((d) => d.sql)
 
