@@ -12,7 +12,7 @@ import { aomstatsClient } from './aomstats.js'
 import { worldsEdgeClient } from './worldsedge.js'
 import { collect, DEFAULTS, LATE_INDEXES } from './collect.js'
 import { syncCountry } from './country.js'
-import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, findD1, isWriteLimitError, replayBudget, runBudget, spentLine, topQueriesLog } from './db.js'
+import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, D1_MAX_BYTES, DB_FULL_BYTES, findD1, isWriteLimitError, replayBudget, runBudget, spentLine, topQueriesLog } from './db.js'
 import { saveTotals } from './totals.js'
 
 const env = process.env
@@ -60,6 +60,16 @@ if (budget === 0) {
   process.exit(0)
 }
 if (budget < wantReplays) console.log(`::notice::Freio de escrita: ${budget} replays nesta execução (em vez de ${wantReplays}).`)
+
+// Banco quase cheio: para antes do limite, com aviso claro (duas falhas seguidas abrem uma issue), em vez de encher até
+// o cálculo diário e o site pararem de gravar também (aconteceu em 22/12/2026).
+const size = await d1Size(token, account, databaseId)
+if (size != null && size >= DB_FULL_BYTES) {
+  console.log(
+    `::error::Coleta parada: o banco está com ${Math.round(size / 1e6)} MB dos ${D1_MAX_BYTES / 1e6} MB do plano grátis. Rode o workflow "Uso do D1" para ver o que ocupa espaço (docs/historico.md).`,
+  )
+  process.exit(1)
+}
 
 for (const sql of LATE_INDEXES) {
   await db.query(sql).catch((err) => console.log(`Índice: ${err instanceof Error ? err.message : err}`))

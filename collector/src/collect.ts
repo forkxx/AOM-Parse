@@ -16,6 +16,7 @@ import {
 } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from './aomstats.js'
 import { insertMany, type Db, type Param } from './db.js'
+import { packHex, SUMMARY } from './pack.js'
 import { WE_BATCH, type WeReplay, type WorldsEdgeClient } from './worldsedge.js'
 
 export interface CollectOptions {
@@ -151,7 +152,7 @@ async function saveMatch(
     // UPSERT em vez de INSERT OR REPLACE: numa partida que já existe (reprocessamento, "sem replay" que achou o arquivo),
     // o REPLACE apaga e insere de novo, e no D1 isso conta a linha e cada índice duas vezes; o UPDATE no lugar conta 1.
     `INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, summary, collected_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unhex(?), ?)
      ON CONFLICT (match_id) DO UPDATE SET start = excluded.start, map = excluded.map, duration = excluded.duration,
        leaderboard = excluded.leaderboard, players = excluded.players, replay_file = excluded.replay_file,
        status = excluded.status, error = excluded.error, build = excluded.build, summary = excluded.summary,
@@ -167,7 +168,7 @@ async function saveMatch(
       status,
       extra.error ?? null,
       extra.build ?? null,
-      extra.summary ?? null,
+      extra.summary ? packHex(extra.summary, SUMMARY) : null,
       now,
     ],
   )
@@ -184,7 +185,7 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     const god = m.players.find((p) => p.profileId === f.profileId)?.god || null
     // Contexto que só o coletor sabe: ranqueada (leaderboard 1 = 1x1, 2 = equipes; 0 = personalizada) e hora UTC.
     f.context = { ...f.context, ranked: m.leaderboard !== 0, hourUtc: new Date(m.start * 1000).getUTCHours() }
-    rows.push([m.id, player.id, f.profileId, f.name, f.civId, god, Math.round(f.minutes * 100) / 100, FINGERPRINT_VERSION, encodeFingerprint(f)])
+    rows.push([m.id, player.id, f.profileId, f.name, f.civId, god, Math.round(f.minutes * 100) / 100, FINGERPRINT_VERSION, packHex(encodeFingerprint(f))])
   }
   let summary: string | null = null
   try {
@@ -196,7 +197,7 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
   // As impressões digitais primeiro: se algo falhar no meio, a partida não fica marcada como processada.
   // UPSERT: no reprocessamento só a linha muda (o índice de profile_id fica igual), 1 escrita em vez de 6. A linha mantém o
   // rowid, então o cálculo diário acha as reprocessadas por match_parser.checked_at (load-rows.ts), não pelo rowid.
-  await insertMany(db, 'INSERT INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows, FINGERPRINT_UPSERT)
+  await insertMany(db, 'INSERT INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows, FINGERPRINT_UPSERT, '(?, ?, ?, ?, ?, ?, ?, ?, unhex(?))')
   // Num reprocessamento, jogadores que a versão antiga leu e a nova não lê mais saem.
   await db.query(
     `DELETE FROM fingerprints WHERE match_id = ?${rows.length ? ` AND slot NOT IN (${rows.map(() => '?').join(', ')})` : ''}`,

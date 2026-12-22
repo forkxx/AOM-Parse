@@ -57,7 +57,8 @@ const READ_LIMIT = 5_000_000
 
 const REPO = 'https://github.com/forkxx/aom-parse'
 /** Limite de armazenamento do D1 grátis. */
-const DB_LIMIT = 5 * 1024 ** 3
+/** O plano grátis do D1 dá 5 GB no total, mas só 500 MB por banco. */
+const DB_LIMIT = 500_000_000
 /** Replays baixados por execução (collector/src/collect.ts). */
 const REPLAYS_PER_RUN = 300
 
@@ -252,7 +253,7 @@ function CollectionsBody({ status }: { status: CollectorStatus }) {
             <Meter label={`Brasileiros ativos com partidas no banco (${n(br.with_data)} de ${n(br.accounts)})`} value={br.with_data} max={br.accounts} />
           </>
         )}
-        {dbBytes != null && <Meter label={`Uso do banco grátis (${mb(dbBytes)} de 5 GB)`} value={dbBytes} max={DB_LIMIT} />}
+        {dbBytes != null && <Meter label={`Uso do banco grátis (${mb(dbBytes)} de 500 MB)`} value={dbBytes} max={DB_LIMIT} />}
         {usage && new Date(usage.at * 1000).toISOString().slice(0, 10) === new Date(now * 1000).toISOString().slice(0, 10) && (
           <>
             <Meter label={`Gravações de hoje (${n(usage.rowsWritten)} de ${n(WRITE_LIMIT)} linhas; zera às 21h)`} value={usage.rowsWritten} max={WRITE_LIMIT} />

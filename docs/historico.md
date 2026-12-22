@@ -29,7 +29,7 @@ GitHub Actions (a cada 4 h)                 Cloudflare (plano grátis)
 O replay em si **não** é guardado: só o resultado do parser, poucos KB por partida. O esquema está em
 [`collector/schema.sql`](../collector/schema.sql).
 
-Limites do plano grátis do D1 (5 GB, 100 mil linhas gravadas por dia): cada partida grava ~15 linhas, então cabem
+Limites do plano grátis do D1 (500 MB por banco, 100 mil linhas gravadas por dia): cada partida grava ~15 linhas, então cabem
 centenas de milhares de partidas e a coleta fica muito abaixo do limite diário.
 
 ## Coletor
@@ -72,12 +72,12 @@ execução só avisa e termina sem erro.
 | --- | --- |
 | Contas brasileiras no ranking do aomstats | 31.183 (1.369 ativas em 7 dias, 2.747 em 30 dias, 5.331 em 90 dias) |
 | Partidas com pelo menos um brasileiro | ~1.550 por dia (de ~6.500 no total), ~3,4 jogadores por partida |
-| Espaço no D1 | ~15 KB por partida → ~700 MB por mês se todas fossem guardadas; os 5 GB grátis duram ~7 meses |
+| Espaço no D1 | ~15 KB por partida em texto; comprimida (desde 22/12/2026), estimativa de ~4 KB. O limite grátis é **500 MB por banco** (veja "Espaço no banco") |
 | Download | replays de 5 a 13 MB. A World's Edge (Microsoft) é a fonte preferida; o aomstats, site da comunidade, fica de reserva. Até 300 replays por hora |
 | GitHub Actions | repositório público: minutos ilimitados |
 
 A aba **Coletas** do site (`#/coletas`, lida de `GET /history/collector`) mostra a coleta atual ou a última, a próxima,
-os totais do banco, a cobertura dos brasileiros ativos, o uso dos 5 GB grátis, as execuções recentes (tabela `runs`) e
+os totais do banco, a cobertura dos brasileiros ativos, o uso dos 500 MB grátis, as execuções recentes (tabela `runs`) e
 os erros recentes.
 
 Rodar localmente: `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run collect -w @aom-parse/collector`
@@ -140,6 +140,20 @@ Cloudflare. Fica para quando valer a pena, de preferência só para os casos sus
   salva o relatório** até o jogador enviar replays dela; com os replays, o relatório é gerado e salvo.
 - Um relatório salvo pode ser continuado: ao abrir o link, dá para colar mais contas ou enviar mais replays. A nova
   análise é salva com **outro link** (campo `parent` aponta para o anterior), e o link antigo continua valendo.
+
+## Espaço no banco (500 MB)
+
+O plano grátis dá 5 GB por conta, mas só **500 MB por banco**. Em 22/12/2026 o banco encheu com 27 mil partidas: toda
+gravação que precisava de espaço falhava com "7500 Exceeded maximum DB size". 221 MB eram `fingerprints.data` e 123 MB
+`matches.summary`, em texto, e cada impressão digital ocupava uma página inteira de 4 KB. Desde então:
+
+- as duas colunas são gravadas **comprimidas, sem perda** (BLOB; `proxy/pack.js` e `collector/src/pack.ts`), com um
+  dicionário de exemplo. Os dicionários em uso nunca podem mudar. Linhas em texto continuam sendo lidas;
+- o workflow **Compactar banco** comprime as linhas antigas, conferindo cada uma antes de gravar;
+- a coleta para em 480 MB, para o cálculo diário e o site continuarem gravando, e a falha abre uma issue;
+- o workflow **Uso do D1** mostra quanto cada tabela ocupa.
+
+Se encher de novo: dividir as impressões digitais em mais de um banco (até 10 no plano grátis) ou assinar o Workers Paid.
 
 ## Cota diária do D1 (plano grátis)
 
