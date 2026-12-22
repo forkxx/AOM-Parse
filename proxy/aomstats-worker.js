@@ -516,12 +516,14 @@ async function history(request, url, env) {
     const id = Number(similar[1])
     const [profile, rows, stored, computed] = await env.DB.batch([
       env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match, civs, self_score FROM profiles WHERE profile_id = ?').bind(id),
-      // Lista por par (similar_pairs); a antiga por posição (similar) fica de reserva para as contas que o cálculo ainda
-      // não regravou na tabela nova (ela é preenchida aos poucos, conforme a cota de escrita do dia).
+      // Lista em uma linha por conta (similar_lists); a tabela por par (similar_pairs) fica de reserva para as contas que
+      // o cálculo ainda não regravou na nova.
       env.DB.prepare(
-        `SELECT 0 AS rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
-         FROM similar_pairs s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
-         WHERE s.profile_id = ? ORDER BY s.score DESC, s.other_id LIMIT 20`,
+        `SELECT j.key AS rank, json_extract(j.value, '$[0]') AS other_id, json_extract(j.value, '$[1]') AS score,
+                json_extract(j.value, '$[2]') AS together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
+         FROM similar_lists s, json_each(s.data) j LEFT JOIN profiles p ON p.profile_id = json_extract(j.value, '$[0]')
+         LEFT JOIN regions r ON r.profile_id = json_extract(j.value, '$[0]')
+         WHERE s.profile_id = ? ORDER BY j.key LIMIT 20`,
       ).bind(id),
       env.DB.prepare('SELECT COUNT(*) AS n, MAX(name) AS name FROM fingerprints WHERE profile_id = ?').bind(id),
       env.DB.prepare("SELECT key, value FROM meta WHERE key IN ('similarity_computed_at', 'similarity_compared')"),
@@ -531,14 +533,14 @@ async function history(request, url, env) {
     let list = rows.results.map((r, rank) => ({ ...r, rank }))
     if (!list.length) {
       const old = await env.DB.prepare(
-        `SELECT s.rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
-         FROM similar s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
-         WHERE s.profile_id = ? ORDER BY s.rank`,
+        `SELECT 0 AS rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
+         FROM similar_pairs s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
+         WHERE s.profile_id = ? ORDER BY s.score DESC, s.other_id LIMIT 20`,
       )
         .bind(id)
         .all()
         .catch(() => ({ results: [] }))
-      list = old.results
+      list = old.results.map((r, rank) => ({ ...r, rank }))
     }
     return json(
       {

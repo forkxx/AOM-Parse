@@ -53,11 +53,13 @@ async function readAll(t: TableRows): Promise<Record<string, unknown>[]> {
   }
 }
 
-/** Ordem de gravação quando a cota não dá para tudo: o site baixa behavior e hotkeys; a lista por par vem por último. */
-const PRIORITY = ['behavior', 'hotkeys', 'profiles', 'regions', 'similar_pairs']
-/** Escritas por linha, com os índices: as tabelas WITHOUT ROWID só com a chave contam ~1 (2 por segurança). */
-const PER_ROW: Record<string, number> = { similar_pairs: 2 }
-const perRow = (table: string) => PER_ROW[table] ?? 3
+/** Ordem de gravação quando a cota não dá para tudo: o site baixa behavior e hotkeys inteiros; as outras aceitam gravação parcial. */
+const PRIORITY = ['behavior', 'hotkeys', 'similar_lists', 'profiles', 'regions']
+/** Tabelas que podem ser gravadas em parte (conta a conta): o que não couber hoje entra amanhã. */
+const PARTIAL = new Set(['similar_lists', 'profiles', 'regions'])
+/** Escritas por linha, medidas no D1: 1, mais 1 por índice secundário (profiles tem o do nome). */
+const PER_ROW: Record<string, number> = { profiles: 2 }
+const perRow = (table: string) => PER_ROW[table] ?? 1
 
 const t = Date.now()
 const result = await computeSimilarityParallel(rows)
@@ -81,7 +83,7 @@ if (dump && existsSync(dump)) {
 }
 
 const usage = await d1Usage(token, account)
-/** Escritas guardadas para o índice em binário e as linhas de meta: a lista por par, gravada em parte, usava tudo o que
+/** Escritas guardadas para o índice em binário e as linhas de meta: uma tabela gravada em parte usava tudo o que
  * sobrava da cota e o índice nunca era gravado (o site baixava o JSON de 7 MB em vez de ~1 MB). */
 const BLOB_RESERVE = 200
 let room = usage ? D1_FREE.rowsWritten * 0.97 - usage.rowsWritten - BLOB_RESERVE : Infinity
@@ -114,8 +116,7 @@ for (const name of PRIORITY) {
     diffs.push({ table: name, rows: tb.rows.length, ...full })
     chosen.push(diffs[diffs.length - 1]!)
     room -= cost
-  } else if (name === 'similar_pairs' && room > 0) {
-    // A lista por par aceita gravação parcial (conta a conta): o que não couber hoje entra amanhã.
+  } else if (PARTIAL.has(name) && room > 0) {
     const part = diffSql(tb, states.get(name)!, { maxCost: room, perRow: perRow(name) })
     diffs.push({ table: name, rows: tb.rows.length, ...part })
     chosen.push(diffs[diffs.length - 1]!)
@@ -160,7 +161,7 @@ const stateAt = `${now}-${process.env.GITHUB_RUN_ID ?? 'local'}`
 statements.unshift(meta(TABLES_STATE_KEY, `gravando-${stateAt}`))
 statements.push(meta(TABLES_STATE_KEY, stateAt))
 for (const sql of statements) await db.query(sql)
-// Estado de cada tabela depois da gravação. A lista por par gravada só em parte fica fora (é relida no próximo cálculo).
+// Estado de cada tabela depois da gravação. Uma tabela gravada só em parte fica fora (é relida no próximo cálculo).
 const nextStates: Record<string, Record<string, unknown>[]> = {}
 for (const d of diffs) {
   const tb = tables.find((x) => x.table === d.table)!

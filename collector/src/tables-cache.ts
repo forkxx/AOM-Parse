@@ -1,5 +1,5 @@
 /**
- * Estado das tabelas calculadas (profiles, similar_pairs, hotkeys, behavior, regions) guardado no cache do workflow
+ * Estado das tabelas calculadas (profiles, similar_lists, hotkeys, behavior, regions) guardado no cache do workflow
  * "Calcular semelhanças". Para gravar só o que mudou, o cálculo precisa do que já está no banco; antes ele relia as
  * tabelas inteiras todo dia (~95 mil linhas lidas em 19/12/2026). Agora o estado gravado fica no cache junto com a marca
  * meta 'tables_state_at', escrita como último comando da gravação: se a marca no banco bate com a do cache, o banco
