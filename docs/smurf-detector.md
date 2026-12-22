@@ -324,6 +324,8 @@ Outra auditoria de 20 ciclos, desta vez com o banco: 2.043 contas com 3 ou mais 
 
 Como a precisão foi estimada: pelo país das contas, que não entra na nota. Pares ao acaso são do mesmo país em 12,3% das vezes; quanto mais acima disso, mais pares são da mesma pessoa. Limites: o ganho nas contas conhecidas (de 51% para 63%) ainda pode ser sorte, porque são poucas pessoas (intervalo de −3 a +19 pontos); a linha das metades usa contas que também entraram no treino (com metade das contas fora dele, 95% também); e um país com muitos amigos treinando junto infla a estimativa.
 
+**Um par confirmado depois.** Em 22/12/2026, com a nota nova já pronta, Max confirmou Mosca_ e Fly_DoubleAgent (30 e 13 partidas). O par deu 79% na nota antiga e 80% na nova, cada conta em 1º lugar na lista da outra. No treino do modelo as duas contavam como pessoas diferentes.
+
 **A chance** (`samePersonChance`) é `0,95 ÷ (1 + e^(−0,38 × (soma − 57)))`, ajustada a essas estimativas: perto de 0 até 60%, 47% em 70%, 93% ou mais a partir de 80%. Vale para um par qualquer do banco; se já existe outro motivo para desconfiar, a chance real é maior. Só aparece no Padrão.
 
 **O que não mudou.** Os outros perfis de pesos continuam só com a soma dos hábitos. O Combinado recebe a constância pela parte do Padrão.
