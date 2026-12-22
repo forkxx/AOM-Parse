@@ -8,6 +8,7 @@ import { countryMap } from './country.js'
 import { encodeBehaviorIndex } from '@aom-parse/parser'
 import { d1, d1Usage, D1_FREE, findD1, READ_RESERVE, spentLine, type Db } from './db.js'
 import { loadRows, saveCache } from './load-rows.js'
+import { openPrints } from './prints.js'
 import { computeSimilarityParallel } from './similarity-parallel.js'
 import { buildHealth, suspiciousPairs } from './daily-extras.js'
 import { computeRegions, diffSql, regionTable, similarityTables, type TableRows } from './similarity.js'
@@ -32,7 +33,7 @@ if (before && before.rowsRead >= D1_FREE.rowsRead * READ_RESERVE) {
 }
 
 const tRead = Date.now()
-const loaded = await loadRows(db, env.FINGERPRINT_CACHE, undefined, env.FULL_READ === '1')
+const loaded = await loadRows(db, await openPrints(token, account, db), env.FINGERPRINT_CACHE, undefined, env.FULL_READ === '1')
 const rows = loaded.rows
 const readSecs = Math.round((Date.now() - tRead) / 1000)
 
@@ -174,7 +175,7 @@ const diffLines = diffs.map(
   (d) => `${d.table}: ${chosen.includes(d) ? `${d.written} gravadas, ${d.deleted} apagadas${d.partial ? ' (parcial: o resto amanhã)' : ''}` : 'adiada'} (de ${d.rows})`,
 )
 const lines = [
-  `Impressões digitais: ${rows.length} (${loaded.fetched} lidas do banco${loaded.full ? ', leitura completa' : `, o resto do cache; ${loaded.refreshed} de partidas reprocessadas`}; ${readSecs}s)`,
+  `Impressões digitais: ${rows.length} (${loaded.fetched} lidas do banco${loaded.full ? ', leitura completa' : ', o resto do cache'}; ${readSecs}s)`,
   `Contas: ${result.profiles.length} (${result.compared} com partidas suficientes para comparar)`,
   `Pares guardados: ${result.similar.length}`,
   regionLine,

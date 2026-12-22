@@ -11,6 +11,8 @@ export interface Db {
   query(sql: string, params?: Param[]): Promise<Row[]>
   /** Linhas lidas e escritas por esta conexão até agora (o D1 informa em cada resposta), quando se sabe. */
   spent?(): { rowsRead: number; rowsWritten: number }
+  /** Contador interno, para vários bancos somarem no mesmo gasto. */
+  counter?: { rowsRead: number; rowsWritten: number }
 }
 
 /** O D1 aceita no máximo 100 parâmetros por comando. */
@@ -43,6 +45,11 @@ export async function findD1(token: string, accountId: string, name: string): Pr
   return list.find((d) => d.name === name)?.uuid ?? null
 }
 
+/** Todos os bancos D1 da conta. */
+export async function listD1(token: string, accountId: string): Promise<{ uuid: string; name: string }[]> {
+  return cf<{ uuid: string; name: string }[]>(token, `/accounts/${accountId}/d1/database?per_page=100`)
+}
+
 /** Tamanho do banco em bytes (API da Cloudflare), ou null. */
 export async function d1Size(token: string, accountId: string, databaseId: string): Promise<number | null> {
   try {
@@ -65,9 +72,11 @@ async function retryOverload<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-export function d1(token: string, accountId: string, databaseId: string): Db {
-  const spent = { rowsRead: 0, rowsWritten: 0 }
+/** `sharedWith`: outra conexão que soma as linhas lidas e escritas no mesmo contador. */
+export function d1(token: string, accountId: string, databaseId: string, sharedWith?: Db): Db {
+  const spent = sharedWith?.counter ?? { rowsRead: 0, rowsWritten: 0 }
   return {
+    counter: spent,
     async query(sql, params = []) {
       const result = await retryOverload(() => cf<{ results: Row[]; meta?: { rows_read?: number; rows_written?: number } }[]>(
         token,
@@ -101,22 +110,6 @@ export function runBudget(usage: D1Usage | null): { rowsRead: number; rowsWritte
   return {
     rowsRead: Math.max(0, D1_FREE.rowsRead * READ_RESERVE - usage.rowsRead),
     rowsWritten: Math.max(0, D1_FREE.rowsWritten * 0.95 - usage.rowsWritten),
-  }
-}
-
-/**
- * INSERT de várias linhas, em lotes que respeitam o limite de parâmetros do D1.
- * `head` é o começo do comando até VALUES, ex.: "INSERT OR REPLACE INTO t (a, b) VALUES"; `tail`, o que vem depois das
- * linhas (ex.: ON CONFLICT ... DO UPDATE); `tuple`, os parâmetros de uma linha (padrão: um ? por coluna).
- */
-export async function insertMany(db: Db, head: string, rows: Param[][], tail = '', tuple?: string): Promise<void> {
-  if (!rows.length) return
-  const width = rows[0]!.length
-  const per = Math.max(1, Math.floor(MAX_PARAMS / width))
-  const one = tuple ?? `(${new Array(width).fill('?').join(', ')})`
-  for (let i = 0; i < rows.length; i += per) {
-    const chunk = rows.slice(i, i + per)
-    await db.query(`${head} ${chunk.map(() => one).join(', ')}${tail ? ` ${tail}` : ''}`, chunk.flat())
   }
 }
 

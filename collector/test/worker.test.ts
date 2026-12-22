@@ -8,7 +8,7 @@ import type { Db } from '../src/db.js'
 import type { Match } from '../src/aomstats.js'
 import { readReplayOverview } from '@aom-parse/parser'
 
-const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8')
+const schema = readFileSync(new URL('../schema.sql', import.meta.url), 'utf8') + readFileSync(new URL('../schema-prints.sql', import.meta.url), 'utf8')
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
 
 /** Imitação do binding D1 do Worker sobre SQLite. */
@@ -76,7 +76,7 @@ describe('Worker /history', () => {
 
     // Com os totais guardados pelo coletor, o Worker não varre as tabelas e devolve o mesmo resultado.
     const { saveTotals } = await import('../src/totals.js')
-    await saveTotals(db, 5, { rowsWritten: 10, rowsRead: 20, at: 5 })
+    await saveTotals(db, [db], 5, { rowsWritten: 10, rowsRead: 20, at: 5 })
     const col2 = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
     expect(col2.totals).toMatchObject({ replays: 1, fingerprints: 2, players: 2 })
     expect(col2.sources).toEqual(col.sources)
@@ -86,11 +86,11 @@ describe('Worker /history', () => {
 
     // Nas coletas seguintes do mesmo dia, os totais só somam o que a execução fez (sem varrer as tabelas de novo).
     const delta = { parsed: 4, reparsed: 1, fingerprints: 8, noReplay: 2, errors: 1, opponentsAdded: 5 }
-    expect(await saveTotals(db, 100, null, delta)).toBe('delta')
+    expect(await saveTotals(db, [db], 100, null, delta)).toBe('delta')
     const col3 = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
     expect(col3.totals).toMatchObject({ replays: 4, fingerprints: 8, players: 2, last_collected: 100 })
     // Um dia depois da última recontagem, recontagem completa.
-    expect(await saveTotals(db, 5 + 86400, null, delta)).toBe('full')
+    expect(await saveTotals(db, [db], 5 + 86400, null, delta)).toBe('full')
     const col4 = await (await worker.fetch(new Request('https://x/history/collector'), env)).json()
     expect(col4.totals).toMatchObject({ replays: 1, fingerprints: 2 })
 
@@ -161,12 +161,12 @@ describe('Worker /history', () => {
     expect(first.status).toBe('saved')
     expect(first.matchId).toBeLessThan(0)
     expect((await (await up()).json()).status).toBe('exists')
-    expect(raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 2 })
+    expect(raw.prepare('SELECT COUNT(*) AS n FROM players').get()).toEqual({ n: 2 })
     // Um site com parser mais novo substitui o envio lido pelo parser antigo (sem versão = 1), no mesmo id.
     const newer = JSON.stringify({ ...JSON.parse(body), parser: 2 })
     const again = await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: newer }), env)).json()
     expect(again).toEqual({ status: 'replaced', matchId: first.matchId })
-    expect(raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 2 })
+    expect(raw.prepare('SELECT COUNT(*) AS n FROM players').get()).toEqual({ n: 2 })
     expect(raw.prepare('SELECT version FROM match_parser WHERE match_id = ?').get(first.matchId)).toEqual({ version: 2 })
     expect((await (await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: newer }), env)).json()).status).toBe('exists')
     expect((await worker.fetch(new Request('https://x/history/upload', { method: 'POST', body: '{"guid":"x"}' }), env)).status).toBe(400)
@@ -215,7 +215,7 @@ describe('Worker /history', () => {
     expect(bh.accounts[0]).toHaveLength(5)
 
     // Envio guardado no formato compacto e devolvido expandido.
-    const stored = raw.prepare('SELECT data FROM fingerprints LIMIT 1').get() as { data: string }
+    const stored = raw.prepare('SELECT data FROM prints').get() as { data: Uint8Array }
     expect(stored.data.length).toBeLessThan(JSON.stringify(prints[0]!.data).length)
     expect(hist.fingerprints[0].data.features.bigrams).toHaveLength(169)
 

@@ -15,7 +15,9 @@ import {
   summarizeReplay,
 } from '@aom-parse/parser'
 import type { AomstatsClient, Match } from './aomstats.js'
-import { insertMany, type Db, type Param } from './db.js'
+import type { Db, Param } from './db.js'
+import { removePrints, savePrints } from './prints.js'
+import type { PackedPlayer } from '../../proxy/pack.js'
 import { packHex, SUMMARY } from './pack.js'
 import { WE_BATCH, type WeReplay, type WorldsEdgeClient } from './worldsedge.js'
 
@@ -45,6 +47,8 @@ export interface CollectOptions {
   reparse?: number
   /** Teto de linhas lidas e escritas nesta execução (db.spent): ao passar, para de baixar replays como no fim do tempo. */
   ioBudget?: { rowsRead: number; rowsWritten: number }
+  /** Bancos das impressões digitais (o último recebe as novas). Sem eles, tudo fica em `db` (testes). */
+  prints?: Db[]
   now?: () => number
   log?: (line: string) => void
 }
@@ -70,8 +74,8 @@ export interface CollectReport {
   overBudget?: boolean
 }
 
-/** Margem por replay (~20 linhas escritas, ~60 lidas): para antes do teto, não depois. */
-const REPLAY_IO = { rowsRead: 200, rowsWritten: 40 }
+/** Margem por replay (~10 linhas escritas, ~60 lidas): para antes do teto, não depois. */
+const REPLAY_IO = { rowsRead: 200, rowsWritten: 30 }
 
 function overBudget(db: Db, budget: CollectOptions['ioBudget']): boolean {
   const s = budget && db.spent?.()
@@ -126,8 +130,6 @@ export async function track(db: Db, ids: number[], source: Source, now: number, 
   }
 }
 
-const FINGERPRINT_UPSERT = `ON CONFLICT (match_id, slot) DO UPDATE SET profile_id = excluded.profile_id, name = excluded.name,
-  civ_id = excluded.civ_id, god = excluded.god, minutes = excluded.minutes, version = excluded.version, data = excluded.data`
 const PARSER_UPSERT = `ON CONFLICT (match_id) DO UPDATE SET version = excluded.version, checked_at = excluded.checked_at,
   note = excluded.note, note_version = excluded.note_version`
 
@@ -146,16 +148,16 @@ async function saveMatch(
   m: Match,
   status: 'parsed' | 'no_replay' | 'error',
   now: number,
-  extra: { replayFile?: string; error?: string; build?: number | null; summary?: string | null } = {},
+  extra: { replayFile?: string; error?: string; build?: number | null } = {},
 ): Promise<void> {
   await db.query(
     // UPSERT em vez de INSERT OR REPLACE: numa partida que já existe (reprocessamento, "sem replay" que achou o arquivo),
     // o REPLACE apaga e insere de novo, e no D1 isso conta a linha e cada índice duas vezes; o UPDATE no lugar conta 1.
-    `INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, summary, collected_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, unhex(?), ?)
+    `INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, build, collected_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (match_id) DO UPDATE SET start = excluded.start, map = excluded.map, duration = excluded.duration,
        leaderboard = excluded.leaderboard, players = excluded.players, replay_file = excluded.replay_file,
-       status = excluded.status, error = excluded.error, build = excluded.build, summary = excluded.summary,
+       status = excluded.status, error = excluded.error, build = excluded.build, summary = NULL,
        collected_at = excluded.collected_at`,
     [
       m.id,
@@ -168,24 +170,22 @@ async function saveMatch(
       status,
       extra.error ?? null,
       extra.build ?? null,
-      extra.summary ? packHex(extra.summary, SUMMARY) : null,
       now,
     ],
   )
 }
 
 /** Baixa e processa um replay. Devolve quantas impressões digitais foram guardadas. */
-async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, now: number): Promise<number> {
+async function parseAndStore(db: Db, prints: Db[], bytes: Uint8Array, m: Match, file: string, now: number, again: boolean): Promise<number> {
   const replay = await readReplay(bytes)
-  const prints = fingerprintReplay(replay)
-  const rows: Param[][] = []
-  for (const f of prints) {
+  const rows: PackedPlayer[] = []
+  for (const f of fingerprintReplay(replay)) {
     const player = replay.players.find((p) => (f.profileId != null ? p.profileId === f.profileId : p.name === f.name))
     if (!player) continue
     const god = m.players.find((p) => p.profileId === f.profileId)?.god || null
     // Contexto que só o coletor sabe: ranqueada (leaderboard 1 = 1x1, 2 = equipes; 0 = personalizada) e hora UTC.
     f.context = { ...f.context, ranked: m.leaderboard !== 0, hourUtc: new Date(m.start * 1000).getUTCHours() }
-    rows.push([m.id, player.id, f.profileId, f.name, f.civId, god, Math.round(f.minutes * 100) / 100, FINGERPRINT_VERSION, packHex(encodeFingerprint(f))])
+    rows.push({ slot: player.id, profileId: f.profileId, god, text: encodeFingerprint(f) })
   }
   let summary: string | null = null
   try {
@@ -195,15 +195,18 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     summary = null
   }
   // As impressões digitais primeiro: se algo falhar no meio, a partida não fica marcada como processada.
-  // UPSERT: no reprocessamento só a linha muda (o índice de profile_id fica igual), 1 escrita em vez de 6. A linha mantém o
-  // rowid, então o cálculo diário acha as reprocessadas por match_parser.checked_at (load-rows.ts), não pelo rowid.
-  await insertMany(db, 'INSERT INTO fingerprints (match_id, slot, profile_id, name, civ_id, god, minutes, version, data) VALUES', rows, FINGERPRINT_UPSERT, '(?, ?, ?, ?, ?, ?, ?, ?, unhex(?))')
-  // Num reprocessamento, jogadores que a versão antiga leu e a nova não lê mais saem.
-  await db.query(
-    `DELETE FROM fingerprints WHERE match_id = ?${rows.length ? ` AND slot NOT IN (${rows.map(() => '?').join(', ')})` : ''}`,
-    [m.id, ...rows.map((r) => r[1]!)],
-  )
-  await saveMatch(db, m, 'parsed', now, { replayFile: file, build: replay.build?.number ?? null, summary })
+  // Num reprocessamento, a leitura antiga (em qualquer banco) sai antes: a nova pode ter menos jogadores.
+  if (again) await removePrints(db, prints, m.id)
+  await savePrints(prints[prints.length - 1]!, {
+    matchId: m.id,
+    start: m.start,
+    upload: false,
+    version: FINGERPRINT_VERSION,
+    savedAt: now,
+    players: rows,
+    summaryHex: summary ? packHex(summary, SUMMARY) : null,
+  })
+  await saveMatch(db, m, 'parsed', now, { replayFile: file, build: replay.build?.number ?? null })
   await db.query(`INSERT INTO match_parser (match_id, version, checked_at, note, note_version) VALUES (?, ?, ?, NULL, NULL) ${PARSER_UPSERT}`, [
     m.id,
     PARSER_VERSION,
@@ -214,7 +217,7 @@ async function parseAndStore(db: Db, bytes: Uint8Array, m: Match, file: string, 
     // Se a partida já tinha vindo de um replay enviado pelo site (id negativo), fica só a versão do coletor.
     const [old] = await db.query('SELECT match_id FROM match_guids WHERE guid = ?', [guid])
     if (old && Number(old.match_id) < 0) {
-      await db.query('DELETE FROM fingerprints WHERE match_id = ?', [Number(old.match_id)])
+      await removePrints(db, prints, Number(old.match_id))
       await db.query('DELETE FROM matches WHERE match_id = ?', [Number(old.match_id)])
       await db.query('DELETE FROM upload_matches WHERE match_id = ?', [Number(old.match_id)])
     }
@@ -241,6 +244,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
   const now = opts.now ?? (() => Math.floor(Date.now() / 1000))
   const log = opts.log ?? (() => {})
   const we = opts.worldsEdge
+  const prints = opts.prints ?? [db]
   const report: CollectReport = {
     profiles: 0,
     parsed: 0,
@@ -536,7 +540,7 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
         continue
       }
       downloads++
-      report.fingerprints += await parseAndStore(db, bytes, m, file, now())
+      report.fingerprints += await parseAndStore(db, prints, bytes, m, file, now(), reparse.has(m.id))
       report.parsed++
       if (reparse.has(m.id)) report.reparsed++
     } catch (err) {

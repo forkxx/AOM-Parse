@@ -147,13 +147,15 @@ O plano grátis dá 5 GB por conta, mas só **500 MB por banco**. Em 22/12/2026 
 gravação que precisava de espaço falhava com "7500 Exceeded maximum DB size". 221 MB eram `fingerprints.data` e 123 MB
 `matches.summary`, em texto, e cada impressão digital ocupava uma página inteira de 4 KB. Desde então:
 
-- as duas colunas são gravadas **comprimidas, sem perda** (BLOB; `proxy/pack.js` e `collector/src/pack.ts`), com um
-  dicionário de exemplo. Os dicionários em uso nunca podem mudar. Linhas em texto continuam sendo lidas;
-- o workflow **Compactar banco** comprime as linhas antigas, conferindo cada uma antes de gravar;
-- a coleta para em 480 MB, para o cálculo diário e o site continuarem gravando, e a falha abre uma issue;
-- o workflow **Uso do D1** mostra quanto cada tabela ocupa.
-
-Se encher de novo: dividir as impressões digitais em mais de um banco (até 10 no plano grátis) ou assinar o Workers Paid.
+- as impressões digitais e o resumo das partidas novas ficam em **bancos separados**, `aom-parse-prints-1` a `-8`
+  (`collector/schema-prints.sql`), de 500 MB cada. O coletor grava no último ativo e ativa o próximo em 460 MB
+  (`collector/src/prints.ts`); o Worker os lê como `P1` a `P8`. O workflow **Deploy proxy** cria os bancos;
+- cada partida é uma linha **comprimida, sem perda** (`proxy/pack.js`), com um dicionário de exemplo. Os dicionários em
+  uso nunca podem mudar. Uma partida gasta ~10 linhas escritas, em vez de ~15;
+- o workflow **Mudar impressões digitais de banco** leva as antigas (tabela `fingerprints` do banco principal) para o
+  novo, em partes que cabem na cota do dia. Até lá os dois são lidos (meta `prints_cursor`);
+- a coleta para em 480 MB no banco principal, para o cálculo diário e o site continuarem gravando, e a falha abre uma issue;
+- o workflow **Uso do D1** mostra quanto cada tabela de cada banco ocupa.
 
 ## Cota diária do D1 (plano grátis)
 
@@ -173,8 +175,8 @@ Em 20/12/2026 a leitura estourou (10,8 milhões de linhas) e vieram mais cinco c
 2. **Reprocessar não regrava índices.** `matches`, `fingerprints`, `match_parser` e `match_guids` usam UPSERT (`ON
    CONFLICT DO UPDATE`) em vez de `INSERT OR REPLACE`, que apagava e inseria de novo (a linha e cada índice contados duas
    vezes): ~36 escritas por partida reprocessada caíram para ~6. O índice de `tracked` ficou só com `source`, então a
-   verificação de cada conta escreve 1 linha em vez de 2. Como a impressão digital reprocessada mantém o rowid, o cálculo
-   diário acha essas partidas por `match_parser.checked_at` (`collector/src/load-rows.ts`).
+   verificação de cada conta escreve 1 linha em vez de 2. O cálculo diário
+   acha as partidas novas e as reprocessadas por `prints.saved_at` (`collector/src/load-rows.ts`).
 3. **O cálculo diário não relê as tabelas calculadas.** O estado gravado fica no cache do workflow, com a marca
    `meta.tables_state_at`; só quando a marca não bate as tabelas são lidas do banco (~95 mil linhas por dia antes).
 4. **Contas a verificar pelo índice de origem.** Semente e site primeiro, e as outras só se sobrar vaga; o Worker não conta

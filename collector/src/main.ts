@@ -13,6 +13,7 @@ import { worldsEdgeClient } from './worldsedge.js'
 import { collect, DEFAULTS, LATE_INDEXES } from './collect.js'
 import { syncCountry } from './country.js'
 import { d1, d1Size, d1TopQueries, d1Usage, D1_FREE, D1_MAX_BYTES, DB_FULL_BYTES, findD1, isWriteLimitError, replayBudget, runBudget, spentLine, topQueriesLog } from './db.js'
+import { openPrints } from './prints.js'
 import { saveTotals } from './totals.js'
 
 const env = process.env
@@ -71,6 +72,9 @@ if (size != null && size >= DB_FULL_BYTES) {
   process.exit(1)
 }
 
+// Bancos das impressões digitais: as partidas novas vão para o último, e o próximo é ativado quando ele enche.
+const prints = await openPrints(token, account, db, { rotate: true, log: console.log })
+
 for (const sql of LATE_INDEXES) {
   await db.query(sql).catch((err) => console.log(`Índice: ${err instanceof Error ? err.message : err}`))
 }
@@ -106,6 +110,7 @@ try {
     deadline: started + num(env.MAX_MINUTES, 50) * 60_000,
     worldsEdge: worldsEdgeClient(1000),
     ioBudget: runBudget(usage),
+    prints,
     log: (line) => console.log(line),
   })
 } catch (err) {
@@ -142,7 +147,7 @@ await db.query(
 )
 
 try {
-  const kind = await saveTotals(db, Math.floor(Date.now() / 1000), usage, report)
+  const kind = await saveTotals(db, prints, Math.floor(Date.now() / 1000), usage, report)
   console.log(`Totais da aba Coletas: ${kind === 'full' ? 'recontados (uma vez por dia)' : 'somados com esta execução'}`)
 } catch (err) {
   console.log(`Totais da aba Coletas: erro (${err instanceof Error ? err.message : err})`)

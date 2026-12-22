@@ -11,7 +11,7 @@
     "similarity": "tsx src/similar-main.ts",
     "usage": "tsx src/usage-main.ts",
     "size": "tsx src/size-main.ts",
-    "compact": "tsx src/compact-main.ts",
+    "move-prints": "tsx src/move-main.ts",
     "calibrate": "tsx src/calibrate-main.ts"
   },
   "dependencies": {

@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { d1, findD1 } from './db.js'
 import { loadRows } from './load-rows.js'
+import { openPrints } from './prints.js'
 import { calibrate, calibrationSource } from './calibrate.js'
 
 const env = process.env
@@ -13,7 +14,8 @@ const account = env.CLOUDFLARE_ACCOUNT_ID
 if (!token || !account) throw new Error('Faltam CLOUDFLARE_API_TOKEN e CLOUDFLARE_ACCOUNT_ID')
 const databaseId = await findD1(token, account, env.D1_DATABASE || 'aom-parse-history')
 if (!databaseId) throw new Error('Banco D1 não encontrado')
-const { rows, fetched } = await loadRows(d1(token, account, databaseId), env.FINGERPRINT_CACHE)
+const db = d1(token, account, databaseId)
+const { rows, fetched } = await loadRows(db, await openPrints(token, account, db), env.FINGERPRINT_CACHE)
 const report = calibrate(rows)
 const file = new URL('../../packages/parser/src/calibration.ts', import.meta.url)
 writeFileSync(file, calibrationSource(readFileSync(file, 'utf8'), report.calibration))
