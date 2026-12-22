@@ -10,6 +10,7 @@
     "test": "vitest run",
     "similarity": "tsx src/similar-main.ts",
     "usage": "tsx src/usage-main.ts",
+    "size": "tsx src/size-main.ts",
     "calibrate": "tsx src/calibrate-main.ts"
   },
   "dependencies": {
