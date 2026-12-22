@@ -5,6 +5,7 @@ import { FINGERPRINT_VERSION, PARSER_VERSION, readReplayOverview, type ReplayFin
 import type { AomstatsClient, Match } from '../src/aomstats.js'
 import { advanceCursor, collect, DEFAULTS, NO_REPLAY_ERROR, parseCursor, track } from '../src/collect.js'
 import { insertMany, MAX_PARAMS, replayBudget, runBudget, type Db } from '../src/db.js'
+import { unpackText } from '../src/pack.js'
 import { latestStarts, pickReplays, type WorldsEdgeClient } from '../src/worldsedge.js'
 
 const fixture = (name: string) => new Uint8Array(readFileSync(new URL(`../../packages/parser/fixtures/${name}`, import.meta.url)))
@@ -133,12 +134,12 @@ describe('coletor', () => {
     const rows = db.raw.prepare('SELECT * FROM fingerprints ORDER BY slot').all() as Record<string, unknown>[]
     expect(rows).toHaveLength(2)
     expect(rows.every((r) => r.version === FINGERPRINT_VERSION)).toBe(true)
-    const f = JSON.parse(String(rows[0]!.data)) as ReplayFingerprint
+    const f = JSON.parse(unpackText(rows[0]!.data as Uint8Array)) as ReplayFingerprint
     expect(f.features.mix.length).toBeGreaterThan(0)
     expect(rows.map((r) => r.god)).toContain('Odin')
     const match = db.raw.prepare('SELECT * FROM matches WHERE match_id = 1').get() as Record<string, unknown>
     expect(match.status).toBe('parsed')
-    expect(JSON.parse(String(match.summary)).players).toHaveLength(2)
+    expect(JSON.parse(unpackText(match.summary as Uint8Array)).players).toHaveLength(2)
 
     const r2 = await collect(db, client, opts([seed]))
     expect(r2.parsed).toBe(0)
