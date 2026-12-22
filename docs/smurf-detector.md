@@ -4,6 +4,7 @@ Este documento junta três coisas: o que a pesquisa (acadêmica e da comunidade)
 
 ## Resumo
 
+- **Desde 22/12/2026** a nota do perfil Padrão soma a [constância](#constância-e-chance-corrigida-22122026) à média dos hábitos, e a chance mostrada é estimada no banco inteiro. Os números de antes dessa data são da nota antiga.
 - A pesquisa aponta as **hotkeys** (quais teclas de grupo o jogador usa e para quê) como o sinal mais forte para reconhecer um jogador pelos replays, seguidas de **APM/ritmo**, **sequências de ações** e **ordem de construção**. Em StarCraft II, as hotkeys dos **primeiros minutos** já bastam para reconhecer jogadores profissionais.
 - Fora do replay, os sinais clássicos de smurf são: **derrotas muito curtas** (desistir cedo para derrubar o rating), **horários de jogo** parecidos e contas que **nunca jogam ao mesmo tempo**.
 - Depois dos 20 ciclos, no teste mais difícil (metades de partida, sem contar o deus escolhido), a separação entre "mesma pessoa" e "pessoas diferentes" foi de **AUC 0,87 para 1,00** e **d' de 1,71 para 4,39**. Nas partidas inteiras, a folga entre o par menos parecido da mesma pessoa e o par mais parecido de pessoas diferentes foi de **0,05 para 0,14**.
@@ -303,3 +304,28 @@ O que mudou:
 
 A % pode ser calculada com 5 perfis de pesos (Padrão, Teclado, Mãos, Macro e Conta nova), escolhidos no site. O estudo
 de 10 ciclos que definiu os pesos está em [perfis-de-pesos.md](perfis-de-pesos.md).
+
+## Constância e chance corrigida (22/12/2026)
+
+Outra auditoria de 20 ciclos, desta vez com o banco: 2.043 contas com 3 ou mais partidas, todas comparadas com todas (1,8 milhão de pares depois de tirar quem jogou junto).
+
+**O problema.** A nota somava parecenças ("a eAPM dos dois é parecida?") sem perguntar se aquilo é raro nem se a própria conta mantém o hábito. E a chance vinha de uma curva ajustada em metades da mesma conta contra adversários, meio a meio: fácil demais. Ela dizia "chance alta" para pares que, no banco, quase nunca são da mesma pessoa.
+
+**A constância** (`packages/parser/src/constancy.ts`). Cada partida vira 272 medidas, projetadas em 80 dimensões aprendidas com o banco, onde a variação entre partidas da mesma conta vale 1. Da média de cada conta sai o log da razão "mesma pessoa ÷ pessoas diferentes" (PLDA, a conta usada para reconhecer vozes). Ele é somado a 50 × a média dos hábitos e levado de volta para 0 a 100%. O modelo é aprendido sem rótulos: as contas conhecidas da mesma pessoa ficam fora do treino. Partidas com eAPM acima de 300 não entram.
+
+| No banco | Nota antiga | Com constância |
+| --- | --- | --- |
+| Pares da mesma pessoa entre os 100 de nota mais alta (estimado) | 59% | 93% |
+| Idem, entre os 200 | 37% | 60% |
+| Outra metade da mesma conta em 1º lugar | 80% | 95% |
+| Contas conhecidas da mesma pessoa em 1º lugar | 51% | 63% |
+| Pares do banco com 70% ou mais | 204 (36% certos) | 119 (90% certos) |
+| Pares do banco com 60% ou mais | 10.478 | 989 |
+
+Como a precisão foi estimada: pelo país das contas, que não entra na nota. Pares ao acaso são do mesmo país em 12,3% das vezes; quanto mais acima disso, mais pares são da mesma pessoa. Limites: o ganho nas contas conhecidas (de 51% para 63%) ainda pode ser sorte, porque são poucas pessoas (intervalo de −3 a +19 pontos); a linha das metades usa contas que também entraram no treino (com metade das contas fora dele, 95% também); e um país com muitos amigos treinando junto infla a estimativa.
+
+**A chance** (`samePersonChance`) é `0,95 ÷ (1 + e^(−0,38 × (soma − 57)))`, ajustada a essas estimativas: perto de 0 até 60%, 47% em 70%, 93% ou mais a partir de 80%. Vale para um par qualquer do banco; se já existe outro motivo para desconfiar, a chance real é maior. Só aparece no Padrão.
+
+**O que não mudou.** Os outros perfis de pesos continuam só com a soma dos hábitos. O Combinado recebe a constância pela parte do Padrão.
+
+**Treinar de novo.** O modelo é fixo (`constancyModel.ts`, gerado por `packages/parser/scripts/constancy-train.py`). Vale repetir o treino quando o parser mudar alguma das medidas da lista em `constancy.ts` ou quando o banco crescer muito.

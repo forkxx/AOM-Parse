@@ -1,5 +1,7 @@
 # Perfis de pesos da % (20/12/2026)
 
+> Desde 22/12/2026 o Padrão soma a constância à média dos hábitos ([smurf-detector.md](smurf-detector.md#constância-e-chance-corrigida-22122026)). A escala dos outros perfis continua ajustada à nota antiga do Padrão: a mesma % no Padrão é um indício mais forte.
+
 O Smurf Detector soma blocos de comparação (grupos de controle, uso dos grupos, mix de comandos, ritmo, filas, ordens e
 cliques, seleção, abertura e deuses) numa média ponderada. Os **perfis de pesos** são cinco maneiras de fazer essa
 soma, cada uma valorizando um tipo de comportamento. As medidas, o desconto por poucos eventos, o alinhamento por modo de

@@ -23,7 +23,8 @@ export interface WeightProfile {
   /**
    * Ajuste linear (a × nota + b, entre 0 e 1) que leva a nota do perfil para a escala do Padrão: a mediana e o 99º
    * percentil das notas de contas de pessoas diferentes ficam iguais às do Padrão, para 60% e 70% quererem dizer a
-   * mesma coisa em todos os perfis (ciclo 10 do estudo).
+   * mesma coisa em todos os perfis (ciclo 10 do estudo). Vale para a soma dos hábitos: desde 22/12/2026 o Padrão junta a
+   * ela a constância (constancy.ts), e a mesma % nele é um indício mais forte.
    */
   scale?: { a: number; b: number }
   /**
@@ -39,7 +40,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
   {
     id: DEFAULT_WEIGHT_PROFILE_ID,
     label: 'Padrão',
-    summary: 'Todos os blocos, com grupos de controle, ritmo e seleção pesando mais. É a nota de sempre.',
+    summary: 'Todos os blocos, com grupos de controle, ritmo e seleção pesando mais. Só ele usa a constância, que separa melhor pessoas diferentes.',
   },
   {
     // Ciclo 3: grupos + uso dos grupos + seleção com 70% do peso. Foi o que mais separou replays de pessoas diferentes (AUC 0,923 contra 0,912 do Padrão),

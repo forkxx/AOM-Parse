@@ -5,13 +5,20 @@
  */
 import { MISSING_GROUP_PRIOR, type Features, type GroupResult, type Level, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 
-/** Limiares da calibração de dez/2026 (docs/smurf-detector.md). */
+/**
+ * Limiares, conferidos no banco inteiro em 22/12/2026 (docs/smurf-detector.md): com 70% ou mais, cerca de 9 em cada 10
+ * pares são da mesma pessoa; entre 60% e 70%, quase todos ainda são de pessoas diferentes.
+ */
 export const STRONG = 0.7
 export const MODERATE = 0.6
 /** Abaixo disto a semelhança está na faixa comum entre pessoas diferentes. */
 export const INCONCLUSIVE = 0.5
-/** Média dos 2.077 pares de pessoas diferentes da calibração. */
-export const UNRELATED_MEAN = 0.42
+/**
+ * Média dos 1,8 milhão de pares de contas diferentes do banco (22/12/2026): com a constância na nota (perfil Padrão) e
+ * só com a soma dos hábitos (os outros perfis).
+ */
+export const UNRELATED_MEAN = 0.3
+export const UNRELATED_MEAN_BASE = 0.37
 /** Partidas mais curtas que isto (em minutos) ficam de fora quando a conta tem partidas mais longas. */
 export const MIN_MINUTES = 3
 /** Replays por conta para a nota ficar estável. */
@@ -116,6 +123,8 @@ export interface VerdictInput {
    * parecido de nenhum dos dois. Pares reais tiveram folga de 8 a 13 pontos; os falsos, quase sempre menos de 4.
    */
   gap?: number | null
+  /** Média da nota entre pessoas diferentes no perfil em uso (padrão: UNRELATED_MEAN). */
+  unrelated?: number
 }
 
 export interface Verdict {
@@ -158,7 +167,7 @@ export function verdictFor(v: VerdictInput): Verdict {
   }
   if (v.score >= STRONG && fewReplays && (top || v.behaviorOnly))
     parts.push(`fica em "moderados" porque uma das contas tem menos de ${STRONG_MIN_REPLAYS} partidas válidas, e com tão pouco a nota oscila demais`)
-  if (level === 'none') parts.push(`a nota fica na faixa comum entre pessoas diferentes (média de ${pct(UNRELATED_MEAN)})`)
+  if (level === 'none') parts.push(`a nota fica na faixa comum entre pessoas diferentes (média de ${pct(v.unrelated ?? UNRELATED_MEAN)})`)
   let reason = parts.join(', e ').replace(', e mas', ', mas')
   reason = reason ? reason.charAt(0).toUpperCase() + reason.slice(1) + '.' : ''
   return { level, cls: level === 'strong' ? 'strong' : level === 'moderate' ? 'moderate' : 'weak', title: titles[level][0], short: titles[level][1], reason }

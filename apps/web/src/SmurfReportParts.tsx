@@ -4,7 +4,7 @@
  * de método. Só mostram o que o algoritmo já calculou (veja smurfInsights.ts).
  */
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
-import { calibratedChance, EARLY_MINUTES, EARLY_SHARE, type GroupResult, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
+import { EARLY_MINUTES, EARLY_SHARE, type GroupResult, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 import {
   GOOD_REPLAYS,
   INCONCLUSIVE,
@@ -117,6 +117,8 @@ export function PairVerdict({
   selfRef,
   compact = false,
   range = null,
+  chance = null,
+  unrelated = UNRELATED_MEAN,
 }: {
   score: number
   verdict: Verdict
@@ -124,6 +126,10 @@ export function PairVerdict({
   compact?: boolean
   /** Faixa provável da nota (tirando uma partida de cada vez). */
   range?: { lo: number; hi: number } | null
+  /** Chance de ser a mesma pessoa (Comparison.chance); null no que não tem a nota de constância. */
+  chance?: number | null
+  /** Média da nota entre pessoas diferentes no perfil em uso. */
+  unrelated?: number
 }) {
   const v = Math.max(0, Math.min(1, score))
   return (
@@ -137,9 +143,10 @@ export function PairVerdict({
         </div>
         <p className="verdict-title">{verdict.title}</p>
         {verdict.reason && <p className="verdict-reason">{verdict.reason}</p>}
-        {calibratedChance(v) !== null && (
-          <p className="muted small pair-chance" title="Curva da calibração semanal com o banco: metades da mesma conta × contas que jogaram na mesma partida">
-            Na calibração com o banco, pares com esta nota eram da mesma conta {pct(calibratedChance(v)!)} das vezes.
+        {chance !== null && (
+          <p className="muted small pair-chance" title="Estimativa de 22/12/2026: todas as contas do banco comparadas entre si, conferidas pelo país de cada conta, que não entra na nota">
+            {chance < 0.01 ? 'Menos de 1%' : `Cerca de ${pct(chance)}`} dos pares do banco com esta nota são da mesma pessoa (estimativa). Se você já tinha
+            outro motivo para desconfiar deste par, a chance é maior.
           </p>
         )}
       </div>
@@ -152,7 +159,7 @@ export function PairVerdict({
             <span className="seg strong" style={{ width: `${(1 - STRONG) * 100}%` }} />
             {range && range.hi - range.lo >= 0.005 && <i className="range-band" style={{ left: `${range.lo * 100}%`, width: `${(range.hi - range.lo) * 100}%` }} />}
             <i className="mark score" style={{ left: `${v * 100}%` }} />
-            <i className="mark ref" style={{ left: `${UNRELATED_MEAN * 100}%` }} />
+            <i className="mark ref" style={{ left: `${unrelated * 100}%` }} />
             {selfRef !== null && <i className="mark self" style={{ left: `${selfRef * 100}%` }} />}
           </div>
           <div className="ruler-labels">
@@ -171,7 +178,7 @@ export function PairVerdict({
               </span>
             )}
             <span>
-              <i className="mark-dot ref" /> pessoas diferentes, em média: {pct(UNRELATED_MEAN)}
+              <i className="mark-dot ref" /> pessoas diferentes, em média: {pct(unrelated)}
             </span>
             {selfRef !== null && (
               <span>
@@ -347,6 +354,7 @@ export function ContributionChart({
   split,
   profileLabel,
   parts,
+  base,
 }: {
   rows: Contribution[]
   groups: GroupResult[]
@@ -355,6 +363,8 @@ export function ContributionChart({
   split?: { full: number; early: number | null; share?: number }
   /** Perfil de pesos em uso, quando não é o Padrão (o nome aparece na explicação). */
   profileLabel?: string
+  /** Soma dos hábitos antes da constância, quando ela entrou na nota (perfil Padrão). */
+  base?: number
   /** Perfil Combinado: a nota de cada perfil que entrou na média. */
   parts?: { id: string; label: string; score: number }[]
   nameA: string
@@ -368,9 +378,15 @@ export function ContributionChart({
   return (
     <div className="pair-viz" id="nota">
       <h3>De onde veio a nota de {pct(score)}</h3>
+      {base !== undefined && (
+        <p className="muted">
+          A soma dos hábitos deu {pct(base)}. A <strong>constância</strong> levou a nota para {pct(score)}: ela vê quais hábitos cada conta repete em todas as
+          partidas e dá mais valor aos que mudam muito de uma pessoa para outra. Com poucas partidas há menos prova disso, e a nota fica mais baixa.
+        </p>
+      )}
       {split && split.early !== null && (
         <p className="muted">
-          A nota junta a partida inteira ({pct(split.full)}, {Math.round((1 - (split.share ?? EARLY_SHARE)) * 100)}%) com os primeiros {EARLY_MINUTES} minutos ({pct(split.early)},{' '}
+          {base !== undefined ? 'A soma dos hábitos' : 'A nota'} junta a partida inteira ({pct(split.full)}, {Math.round((1 - (split.share ?? EARLY_SHARE)) * 100)}%) com os primeiros {EARLY_MINUTES} minutos ({pct(split.early)},{' '}
           {Math.round((split.share ?? EARLY_SHARE) * 100)}%), a parte mais pessoal da partida. Os blocos abaixo são da partida inteira.
         </p>
       )}
@@ -392,8 +408,8 @@ export function ContributionChart({
       )}
       {profileLabel && !parts && (
         <p className="muted">
-          Pesos do perfil <strong>{profileLabel}</strong>. A soma dos blocos é levada para a escala do Padrão, para 60% e 70% quererem dizer a mesma coisa em
-          todos os perfis.
+          Pesos do perfil <strong>{profileLabel}</strong>. Só o Padrão usa a constância, que separa melhor: a mesma % aqui é um indício mais fraco do
+          que no Padrão.
         </p>
       )}
       <div className="contrib-bar" role="img" aria-label={sorted.map((r) => `${r.label}: ${num1(r.points)}`).join(', ')}>
@@ -476,11 +492,19 @@ export function ContributionChart({
           )
         })}
         <div className="contrib-total">
-          <span>Total</span>
+          <span>{base === undefined ? 'Total' : 'Soma dos hábitos'}</span>
           <span />
           <span />
-          <span className="pts">{Math.round(score * 100)}</span>
+          <span className="pts">{Math.round((base ?? score) * 100)}</span>
         </div>
+        {base !== undefined && (
+          <div className="contrib-total">
+            <span>Nota com a constância</span>
+            <span />
+            <span />
+            <span className="pts">{Math.round(score * 100)}</span>
+          </div>
+        )}
       </div>
     </div>
   )
@@ -955,13 +979,13 @@ export function MethodFooter({ replays, base, date, summary, pdfTitle }: { repla
     <Fold id="metodo" title="Como esta nota foi calculada" summary={`9 hábitos com pesos · calibração dez/2026 · ${plural(replays[0] + replays[1], 'partida válida', 'partidas válidas')}`}>
       <dl className="method-grid">
         <dt>Algoritmo</dt>
-        <dd>impressão digital de hábitos, 9 grupos com pesos (média ponderada)</dd>
+        <dd>impressão digital de hábitos, 9 grupos com pesos, e a constância: o que cada conta repete em todas as partidas</dd>
         <dt>Calibração</dt>
-        <dd>40 replays reais, 65 contas, de 1v1 a 4v4 (dez/2026)</dd>
+        <dd>2.043 contas do banco comparadas todas com todas e 6 pessoas com contas confirmadas (22/12/2026, perfil Padrão)</dd>
         <dt>Falso alarme</dt>
-        <dd>1 em 2.077 pares de pessoas diferentes passou de 70%; 95% ficaram abaixo de 60%</dd>
+        <dd>de cada 10 pares do banco com 70% ou mais, cerca de 9 são da mesma pessoa; 95% dos pares ficam abaixo de 46%</dd>
         <dt>Smurfs confirmados</dt>
-        <dd>3 pares: 84%, 75% e 68%</dd>
+        <dd>70% a 92% entre contas confirmadas da mesma pessoa, com 5 ou mais partidas cada</dd>
         <dt>Dados desta análise</dt>
         <dd>
           {plural(replays[0] + replays[1], 'partida válida', 'partidas válidas')} ({replays[0]} + {replays[1]}), {plural(base, 'jogador')} na base

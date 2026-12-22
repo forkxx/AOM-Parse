@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { AOMSTATS, BASE } from './aomstats'
-import { calibratedChance } from '@aom-parse/parser'
 import { MODERATE, STRONG } from './smurfInsights'
 
 interface Pair {
@@ -11,6 +10,8 @@ interface Pair {
   replaysA: number
   replaysB: number
   score: number
+  /** Falta nos cálculos feitos antes de 22/12/2026, cuja nota não tinha a constância. */
+  chance?: number | null
 }
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
@@ -58,7 +59,7 @@ export function SuspiciousPairs() {
               </thead>
               <tbody>
                 {data.pairs.slice(0, all ? 50 : 10).map((p, i) => {
-                  const chance = calibratedChance(p.score)
+                  const chance = p.chance ?? null
                   return (
                     <tr key={`${p.a}-${p.b}`}>
                       <td>{i + 1}</td>

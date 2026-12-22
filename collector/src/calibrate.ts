@@ -12,8 +12,8 @@
  *    replays do projeto o acerto da "outra metade da conta em 1º" caiu de 94% para 85%. A função fica para um cálculo
  *    futuro dentro de cada jogador (o mesmo jogador com deuses diferentes);
  * 2. groupWeights: busca, grupo a grupo, o multiplicador do peso fixo (0,5x a 2x) que mais separa os dois tipos de par
- *    (AUC) nas contas de ajuste; só vale se também separar melhor nas contas de teste, que ficam de fora;
- * 3. logistic: curva nota → chance, nos pares de teste (metade de cada tipo).
+ *    (AUC) nas contas de ajuste; só vale se também separar melhor nas contas de teste, que ficam de fora.
+ * A chance de ser a mesma pessoa não sai destes pares, fáceis demais (samePersonChance, packages/parser/src/constancy.ts).
  * O grupo "deuses" fica com o peso fixo: as metades da mesma conta quase sempre têm os mesmos deuses.
  */
 import {
@@ -91,31 +91,6 @@ export function auc(pos: number[], neg: number[]): number {
   return (sumPos - (pos.length * (pos.length + 1)) / 2) / (pos.length * neg.length)
 }
 
-/** Curva logística (a·nota + b) por gradiente, com os dois tipos de par pesando igual. */
-export function fitLogistic(pos: number[], neg: number[]): { a: number; b: number } {
-  let a = 0
-  let b = 0
-  const wp = 0.5 / Math.max(1, pos.length)
-  const wn = 0.5 / Math.max(1, neg.length)
-  for (let it = 0; it < 3000; it++) {
-    let ga = 0
-    let gb = 0
-    for (const s of pos) {
-      const p = 1 / (1 + Math.exp(-(a * s + b)))
-      ga += wp * (p - 1) * s
-      gb += wp * (p - 1)
-    }
-    for (const s of neg) {
-      const p = 1 / (1 + Math.exp(-(a * s + b)))
-      ga += wn * p * s
-      gb += wn * p
-    }
-    a -= 8 * ga
-    b -= 8 * gb
-  }
-  return { a: Math.round(a * 1000) / 1000, b: Math.round(b * 1000) / 1000 }
-}
-
 /** Conta de teste ou de ajuste, fixo por id (o mesmo toda semana). */
 const isTest = (id: number) => ((id * 2654435761) >>> 0) % 10 < 3
 
@@ -185,10 +160,6 @@ export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays:
   const aucFixed = scoreAuc(fixed, true)
   const aucLearned = scoreAuc(w, true)
   const accepted = aucLearned >= aucFixed + 0.005
-  const weights = accepted ? w : fixed
-  const testPos: number[] = []
-  const testNeg: number[] = []
-  for (const p of pairs) if (p.test) (p.same ? testPos : testNeg).push(pairScore(p, weights))
   const calibration: Calibration = {
     computedAt: new Date().toISOString().slice(0, 10),
     positives: pairs.filter((p) => p.same).length,
@@ -196,9 +167,8 @@ export function calibrate(rows: StoredRow[], opts = { minReplays: 6, maxReplays:
     aucFixed: Math.round(aucFixed * 1000) / 1000,
     aucLearned: Math.round(aucLearned * 1000) / 1000,
     ...(accepted
-      ? { groupWeights: Object.fromEntries(GROUP_IDS.map((id, i) => [id, Math.round(weights[i]! * 100) / 100]).filter(([id]) => id !== 'deuses')) }
+      ? { groupWeights: Object.fromEntries(GROUP_IDS.map((id, i) => [id, Math.round(w[i]! * 100) / 100]).filter(([id]) => id !== 'deuses')) }
       : {}),
-    logistic: testPos.length >= 20 && testNeg.length >= 20 ? fitLogistic(testPos, testNeg) : undefined,
   }
   applyCalibration(calibration)
   return { calibration, accepted, positives: calibration.positives!, negatives, aucFixed, aucLearned, civs: 0 }

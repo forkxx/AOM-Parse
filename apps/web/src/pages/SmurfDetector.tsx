@@ -60,6 +60,8 @@ import {
   SHORT_LABEL,
   STRONG,
   STRONG_MIN_REPLAYS,
+  UNRELATED_MEAN,
+  UNRELATED_MEAN_BASE,
   cleanEntries,
   confidenceFor,
   contributions,
@@ -1331,6 +1333,9 @@ const entryKey = (e: ReplayFingerprint) => (e.profileId != null ? String(e.profi
 /** Deuses de uma conta, do mais jogado para o menos. */
 const godsOf = (p: ProfileFingerprint, civName: (id: number) => string) => [...p.civs].sort((x, y) => y[1] - x[1]).map(([id]) => civName(id))
 
+/** Média da nota entre pessoas diferentes, com ou sem a constância na conta. */
+const unrelatedMean = (c: Comparison) => (c.constancy === null ? UNRELATED_MEAN_BASE : UNRELATED_MEAN)
+
 /** Tudo que o relatório diz sobre um par: nota, veredito em frase e confiança. */
 function pairInsights(
   a: ProfileFingerprint,
@@ -1363,6 +1368,7 @@ function pairInsights(
     replaysA: a.replays.length,
     replaysB: b.replays.length,
     gap,
+    unrelated: unrelatedMean(c),
   })
   const godsA = godsOf(a, civName)
   const godsB = godsOf(b, civName)
@@ -1776,7 +1782,7 @@ function PairBody({
         sections={sections}
         verdict={{ score: c.score, cls: verdict.cls, short: verdict.short, confidence: confidence.level, nameA: a.name, nameB: b.name, replays: [a.replays.length, b.replays.length] }}
       />
-      <PairVerdict score={c.score} verdict={verdict} selfRef={ins.selfRef} range={range} />
+      <PairVerdict score={c.score} verdict={verdict} selfRef={ins.selfRef} range={range} chance={c.chance} unrelated={unrelatedMean(c)} />
       {!a.features.cgAssignKeys && !b.features.cgAssignKeys && (
         <p className="notice warning">
           <strong>Confiança menor:</strong> nenhuma das duas contas usa Ctrl+N. Isso é comum (mais de um terço das contas do banco) e não liga as
@@ -1804,7 +1810,7 @@ function PairBody({
         }}
       />
       <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
-      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={c.parts ? undefined : { full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} parts={c.parts} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
+      <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={c.parts ? undefined : { full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} parts={c.parts} base={c.constancy === null ? undefined : c.baseScore} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
       <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
       {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
       <div id="teclas">
@@ -2090,8 +2096,13 @@ function WhatIsMeasured() {
       <h2>Como funciona</h2>
       <p>
         Para cada jogador de cada replay o site extrai uma "impressão digital" de hábitos e junta os replays da mesma
-        conta. Dois perfis são comparados grupo a grupo; cada grupo vira uma nota de 0% a 100% e a nota final é a média
-        ponderada.
+        conta. Dois perfis são comparados grupo a grupo; cada grupo vira uma nota de 0% a 100%, e a média ponderada
+        delas é a soma dos hábitos.
+      </p>
+      <p>
+        No perfil Padrão entra ainda a <strong>constância</strong>: em vez de só perguntar "são parecidos?", ela pergunta "são parecidos no que cada
+        conta repete em todas as partidas e que muda de pessoa para pessoa?". Um hábito que todo mundo tem, ou que a própria conta muda de um dia para
+        o outro, quase não conta. O site aprendeu isso com as partidas guardadas no banco. Os outros perfis ficam só com a soma dos hábitos.
       </p>
       <ul>
         {GROUP_SPECS.map((g) => (
@@ -2107,15 +2118,15 @@ function WhatIsMeasured() {
       </ul>
       <h3>Como ler o resultado</h3>
       <p>
-        Na calibração com 40 replays reais (65 contas, de 1v1 a 4v4), os pares confirmados de contas da mesma pessoa
-        ficaram 82%, 74% e 65% parecidos, e em todos cada conta era a mais parecida da outra. Com 16 a 20 partidas por
-        conta, tiradas do banco, mais dois pares confirmados chegaram a 85% (também mútuos). Os 2.076 pares de pessoas
-        diferentes ficaram em média 40%, 95% deles abaixo de 57% e nenhum acima de 70%. Por isso o site fala em
-        "indícios fortes" a partir de {pct(STRONG)} (quando o par também é o mais parecido um do outro), em "indícios
-        moderados" a partir de {pct(MODERATE)} e em "inconclusivo" entre 50% e {pct(MODERATE)}. Com poucas partidas a
-        nota cai: uma conta com 2 replays chegou a ficar em 54% com a própria dona, que com 20 partidas deu 85%. Por isso
-        "indícios fortes" exige pelo menos {STRONG_MIN_REPLAYS} partidas em cada conta. Use 12 ou mais replays por conta
-        quando puder. A nota junta a partida inteira com os primeiros 10 minutos (30%), a parte mais pessoal da partida, e
+        Em 22/12/2026 comparamos 2.043 contas do banco, todas com todas (1,8 milhão de pares). Duas pessoas diferentes
+        ficam em média com {pct(UNRELATED_MEAN)}, e 95% dos pares abaixo de 46%. Dos pares com {pct(STRONG)} ou mais, cerca
+        de 9 em cada 10 são da mesma pessoa: por isso o site fala em "indícios fortes" a partir daí, quando o par também é o
+        mais parecido um do outro. Entre {pct(MODERATE)} e {pct(STRONG)} ("indícios moderados") a nota já é rara, 1 par em
+        cada 2.000, mas quase todos ainda são de pessoas diferentes: só vale com outro motivo para desconfiar. Entre 50% e{' '}
+        {pct(MODERATE)} é "inconclusivo". Contas confirmadas da mesma pessoa ficaram entre 70% e 92%, mas, somando as que só
+        o nome liga, 1 em cada 5 pares ficou abaixo de {pct(MODERATE)}: nota baixa não prova que são pessoas diferentes. Com poucas partidas a nota oscila; "indícios fortes" exige pelo
+        menos {STRONG_MIN_REPLAYS} partidas em cada conta. Use 12 ou mais replays por conta
+        quando puder. A soma dos hábitos junta a partida inteira com os primeiros 10 minutos (30%), a parte mais pessoal da partida, e
         as passagens de era e as filas são comparadas entre partidas do mesmo modo (1x1 ou equipe) quando as duas contas
         têm. Um smurf de verdade pode ficar só em "indícios moderados": a nota é um
         indício, não uma prova.

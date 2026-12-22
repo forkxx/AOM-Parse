@@ -1,4 +1,5 @@
 /** Extras do cálculo diário: pares mais suspeitos da base e leitura dos replays por versão do jogo. */
+import { samePersonChance } from '@aom-parse/parser'
 import type { Db } from './db.js'
 import type { computeSimilarity } from './similarity.js'
 
@@ -10,6 +11,8 @@ export interface SuspiciousPair {
   replaysA: number
   replaysB: number
   score: number
+  /** Chance de ser a mesma pessoa (samePersonChance), ou null quando a nota saiu sem constância. */
+  chance: number | null
 }
 
 /**
@@ -19,6 +22,7 @@ export interface SuspiciousPair {
  */
 export function suspiciousPairs(result: ReturnType<typeof computeSimilarity>, n = 50, minReplays = 5): SuspiciousPair[] {
   const prof = new Map(result.profiles.map((p) => [p.profileId, p]))
+  const constancy = new Set(result.behavior.filter((b) => b.data.constancy).map((b) => b.profileId))
   const seen = new Set<string>()
   const out: SuspiciousPair[] = []
   for (const s of [...result.similar].sort((x, y) => y.score - x.score)) {
@@ -29,7 +33,7 @@ export function suspiciousPairs(result: ReturnType<typeof computeSimilarity>, n 
     const a = prof.get(s.profileId)
     const b = prof.get(s.otherId)
     if (!a || !b || a.replays < minReplays || b.replays < minReplays) continue
-    out.push({ a: a.profileId, b: b.profileId, nameA: a.name, nameB: b.name, replaysA: a.replays, replaysB: b.replays, score: Math.round(s.score * 1000) / 1000 })
+    out.push({ a: a.profileId, b: b.profileId, nameA: a.name, nameB: b.name, replaysA: a.replays, replaysB: b.replays, score: Math.round(s.score * 1000) / 1000, chance: constancy.has(a.profileId) && constancy.has(b.profileId) ? Math.round(samePersonChance(s.score) * 1000) / 1000 : null })
     if (out.length >= n) break
   }
   return out

@@ -186,14 +186,14 @@ describe('auditoria de 20/12/2026: primeiros minutos e modo de jogo', () => {
     const gdm = aggregateFingerprints('gdm', [all.find((f) => f.name === 'GDM_Zapata')!])
     const c = compareProfiles(br, gdm)
     expect(c.earlyScore).not.toBeNull()
-    expect(c.score).toBeCloseTo((1 - EARLY_SHARE) * c.fullScore + EARLY_SHARE * c.earlyScore!, 10)
+    expect(c.baseScore).toBeCloseTo((1 - EARLY_SHARE) * c.fullScore + EARLY_SHARE * c.earlyScore!, 10)
     expect(scoreProfiles(br, gdm)).toBeCloseTo(c.score, 10)
     // Impressões guardadas antes do trecho inicial: só a partida inteira.
     const old = (f: (typeof all)[number]) => ({ ...f, early: undefined })
     const brOld = aggregateFingerprints('br', [old(all.find((f) => f.name === 'Zapata_BR')!)])
     const c2 = compareProfiles(brOld, gdm)
     expect(c2.earlyScore).toBeNull()
-    expect(c2.score).toBe(c2.fullScore)
+    expect(c2.baseScore).toBe(c2.fullScore)
   })
 
   it('medidas que mudam com o modo usam as médias do modo em comum', async () => {
