@@ -155,3 +155,46 @@ então coincidir em Ctrl+7 conta muito mais que coincidir em Ctrl+1 (`rarityCosi
 | Macro | 0,938 | 0,934 | 88% | 58 / 2 | todos em 1º |
 | Conta nova | 0,952 | 0,954 | 90% | 58 / 1 | todos em 1º |
 | Combinado | 0,951 | 0,947 | 88% | 42 / 0 | todos em 1º |
+
+## Ciclos 15 a 17: contas sem Ctrl+N, raridade pelo banco e valores típicos (22/12/2026)
+
+Três ajustes propostos a partir da análise das 3.598 contas do banco (`docs/parametros-entre-contas.md`). Regra de
+sempre: fica só o que melhora sem aumentar os pares falsos.
+
+**Ciclo 15: contas sem Ctrl+N.** A bancada tinha só 18 contas assim, então baixei mais 90 replays delas pelo proxy
+(aomstats e World's Edge, sem ler o banco). A bancada grande ficou com 167 replays, 221 jogadores sem Ctrl+N, 24.079
+pares entre eles e 274 pares da mesma conta. Hoje, quando nenhum dos dois usa grupos, os grupos de controle entram com o
+valor típico de pessoas diferentes (0,43) e não sobem a nota. Comparei com os falsos fixos nos 15 da regra atual:
+
+| Regra para "nenhum dos dois usa Ctrl+N" | AUC | Partidas da mesma conta acima do corte |
+| --- | --- | --- |
+| **atual (grupos no valor típico)** | 0,942 | **28,8%** |
+| grupos fora da nota | 0,942 | 28,8% (mas 1,2% dos pares diferentes passam de 60%, contra 0,1%) |
+| grupos com peso 1 + 1 | 0,942 | 28,8% |
+| ritmo com peso 4 | 0,948 | 26,3% |
+| ritmo 4, grupos 1 + 1 | 0,948 | 26,3% |
+| ritmo 4, intervalo entre ações 3, grupos 1 + 1 | 0,950 | 26,6% |
+| ritmo 4, ordens e cliques 3, grupos 1 + 1 | 0,944 | 24,5% |
+
+Dar mais peso ao ritmo sobe a AUC, mas na faixa que importa (acima de 60%) acerta menos partidas da mesma conta com os
+mesmos falsos. A regra atual ficou. O que mudou: o relatório do par agora avisa, em **todos** os perfis, que a confiança
+é menor quando nenhuma das duas contas usa Ctrl+N (antes só no perfil Teclado).
+
+**Ciclo 16: raridade das teclas pelo banco.** No banco, Ctrl+1 é 54% dos Ctrl+N e cada tecla de 6 a 0 fica perto de 1%
+(na bancada iam até 5%). Com a tabela do banco e piso de 0,005, os falsos com 60% ou mais no Padrão foram de 57 para 52 e
+a outra metade da conta em 1º de 86% para 88%; o Combinado ficou igual (42). **Entrou.**
+
+**Ciclo 17: valores típicos valem menos.** O peso de cada medida caía quando o meio dos dois valores ficava perto da
+mediana do banco (fator 1 − k × tipicidade). Testado nas eras, 1ª pesquisa e ordens repetidas, e em todas as 32 medidas
+com quartis no banco, com k de 0,3 a 0,8: os falsos com 60% ou mais subiram em todos os casos (Padrão de 57 para 59 a
+94). Tirar peso de quem coincide num valor comum também tira peso de quem difere nele, então a nota perde informação.
+**Não entrou.**
+
+| Perfil (83 replays, 5 pares reais) | Replay × replay | Contas da mesma pessoa | Metades em 1º | Falsos 60%+ / 70%+ | Pares reais |
+| --- | --- | --- | --- | --- | --- |
+| Padrão | 0,951 | 0,947 | 88% | 52 / 0 | todos em 1º |
+| Teclado | 0,958 | 0,953 | 90% | 52 / 1 | todos em 1º |
+| Mãos | 0,934 | 0,937 | 83% | 55 / 1 | todos em 1º |
+| Macro | 0,939 | 0,935 | 88% | 55 / 2 | todos em 1º |
+| Conta nova | 0,953 | 0,956 | 90% | 57 / 1 | todos em 1º |
+| Combinado | 0,952 | 0,949 | 88% | 42 / 0 | todos em 1º |
