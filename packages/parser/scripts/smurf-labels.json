@@ -15,7 +15,9 @@
     ],
     "Zapata": [
       1073749124,
-      1075892894
+      1075892894,
+      1074941723,
+      1075711479
     ],
     "Oyarzabal/Phantom": [
       1077050477,
@@ -36,7 +38,7 @@
   },
   "naoConfirmados": {
     "_sobre": "Suspeitos sem confirmação: ficam fora do AUC (nem 'mesma pessoa' nem 'diferentes') e aparecem à parte.",
-    "Zapata?": [1077748531, 1074941723, 1075711479],
+    "Zapata?": [1077748531],
     "Oyarzabal/Phantom?": [1076954965],
     "SoniC?": [1077641941],
     "Mosca_/Fly_DoubleAgent?": [1073911744]
