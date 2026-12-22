@@ -326,6 +326,18 @@ Como a precisão foi estimada: pelo país das contas, que não entra na nota. Pa
 
 **Um par confirmado depois.** Em 22/12/2026, com a nota nova já pronta, Max confirmou Mosca_ e Fly_DoubleAgent (30 e 13 partidas). O par deu 79% na nota antiga e 80% na nova, cada conta em 1º lugar na lista da outra. No treino do modelo as duas contavam como pessoas diferentes.
 
+**Mais replays das contas confirmadas (22/12/2026).** Baixamos da World's Edge 892 partidas das 18 contas de 7 pessoas (21 pares); elas ficam só na bancada, não no banco. Com todas as partidas ou com as 60 mais recentes, os 21 pares passaram de 70%, e em 41 das 42 buscas a outra conta ficou acima de todas as contas de outras pessoas (eram 40 com 30 partidas). Nenhum par de pessoas confirmadas diferentes chegou a 60%.
+
+| Partidas por conta | Nota mais baixa entre os 21 pares |
+| --- | --- |
+| 30 mais recentes | 73% |
+| 60 mais recentes | 78% |
+| Todas | 81% |
+
+Por isso o cálculo diário passou a usar 60. Também testamos mudar o modelo (a incerteza `FLOOR` de 0,02 a 0,6, e a variação entre contas da mesma pessoa, medida deixando uma pessoa de fora): nada ganhou de forma clara, então ele ficou como estava. Cuidado: parte desses pares foi confirmada porque a ferramenta apontou, o que deixa o acerto um pouco otimista.
+
+As únicas contas de fora que passaram de 70% deram 70% ou mais com as duas contas da mesma pessoa. Estão em `naoConfirmados` (`smurf-labels.json`), à espera de confirmação.
+
 **A chance** (`samePersonChance`) é `0,95 ÷ (1 + e^(−0,38 × (soma − 57)))`, ajustada a essas estimativas: perto de 0 até 60%, 47% em 70%, 93% ou mais a partir de 80%. Vale para um par qualquer do banco; se já existe outro motivo para desconfiar, a chance real é maior. Só aparece no Padrão.
 
 **O que não mudou.** Os outros perfis de pesos continuam só com a soma dos hábitos. O Combinado recebe a constância pela parte do Padrão.

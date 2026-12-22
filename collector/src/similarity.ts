@@ -58,13 +58,16 @@ export interface SimilarRow {
 export interface SimilarityOptions {
   /** Partidas mínimas para entrar na comparação. */
   minReplays: number
-  /** Partidas mais recentes usadas por conta. */
+  /**
+   * Partidas mais recentes usadas por conta. Eram 30: com 60, a nota mais baixa entre contas confirmadas da mesma pessoa
+   * subiu de 73% para 78%, porque quem joga muito enchia as 30 em poucos dias (docs/smurf-detector.md, 22/12/2026).
+   */
   maxReplays: number
   /** Quantas contas parecidas guardar por conta. */
   top: number
 }
 
-export const SIMILARITY_DEFAULTS: SimilarityOptions = { minReplays: 3, maxReplays: 30, top: 20 }
+export const SIMILARITY_DEFAULTS: SimilarityOptions = { minReplays: 3, maxReplays: 60, top: 20 }
 
 export interface Aggregated {
   id: number
