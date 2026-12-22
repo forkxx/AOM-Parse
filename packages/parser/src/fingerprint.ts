@@ -811,16 +811,17 @@ export function cosineSimilarity(p: number[], q: number[]): number {
 }
 
 /**
- * Parte de cada tecla (1..9, 0) nos Ctrl+N das 92 contas da bancada de 20/12/2026. Coincidir em Ctrl+1 e Ctrl+2, que
- * quase todo mundo usa, diz pouco; coincidir em Ctrl+7 ou Ctrl+9 diz muito.
+ * Parte de cada tecla (1..9, 0) nos Ctrl+N das 3.598 contas do banco (docs/parametros-entre-contas.md, 21/12/2026).
+ * Coincidir em Ctrl+1 e Ctrl+2, que quase todo mundo usa, diz pouco; coincidir em Ctrl+7 ou Ctrl+9 diz muito. A tabela
+ * anterior, de 92 contas da bancada, dava até 5% às teclas 6 a 0; no banco cada uma fica perto de 1% (ciclo 16).
  */
-export const CONTROL_GROUP_KEY_SHARE = [0.469, 0.233, 0.135, 0.05, 0.057, 0.023, 0.01, 0.017, 0.004, 0.001] as const
-/** Peso de cada tecla pela raridade (−log da parte). */
-const KEY_RARITY = CONTROL_GROUP_KEY_SHARE.map((x) => -Math.log(x + 0.01))
+export const CONTROL_GROUP_KEY_SHARE = [0.544, 0.206, 0.109, 0.055, 0.037, 0.012, 0.011, 0.008, 0.008, 0.011] as const
+/** Peso de cada tecla pela raridade (−log da parte, com piso de 0,005). */
+const KEY_RARITY = CONTROL_GROUP_KEY_SHARE.map((x) => -Math.log(x + 0.005))
 
 /**
- * Cosseno com cada tecla pesada pela raridade (KEY_RARITY). Na bancada (ciclo 14 de docs/perfis-de-pesos.md), os pares
- * de pessoas diferentes com 60% ou mais caíram de 80 para 57, sem mexer na posição dos pares reais.
+ * Cosseno com cada tecla pesada pela raridade (KEY_RARITY). Na bancada (ciclos 14 e 16 de docs/perfis-de-pesos.md), os pares
+ * de pessoas diferentes com 60% ou mais caíram de 80 para 52, sem mexer na posição dos pares reais.
  */
 export function rarityCosineSimilarity(p: number[], q: number[]): number {
   let dot = 0

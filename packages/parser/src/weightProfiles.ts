@@ -48,7 +48,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     label: 'Teclado',
     summary: 'Valoriza os atalhos: teclas do Ctrl+N, o que vai em cada grupo, uso dos grupos e seleção.',
     groupWeights: { grupos: 3, 'uso-grupos': 2, selecao: 2, ritmo: 0.75, micro: 0.75, mix: 0.4, filas: 0.4, abertura: 0.4, deuses: 0.4 },
-    scale: { a: 0.799, b: 0.109 },
+    scale: { a: 0.788, b: 0.114 },
   },
   {
     // Ciclo 4: ritmo + ordens e cliques com metade do peso. Mais que isso, as duas metades da mesma conta deixavam de
@@ -76,7 +76,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     summary: 'Para smurfs: ignora os deuses e a abertura e dá 70% da nota aos hábitos dos primeiros 10 minutos.',
     groupWeights: { deuses: 0, abertura: 0, mix: 0.5 },
     earlyShare: 0.7,
-    scale: { a: 0.891, b: 0.03 },
+    scale: { a: 0.88, b: 0.034 },
   },
   {
     // Ciclo 11: a média dos 5 empatou com o Padrão em AUC (0,913 contra 0,912), mas pôs a outra metade da conta em 1º

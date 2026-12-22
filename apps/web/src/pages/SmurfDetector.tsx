@@ -1777,9 +1777,11 @@ function PairBody({
         verdict={{ score: c.score, cls: verdict.cls, short: verdict.short, confidence: confidence.level, nameA: a.name, nameB: b.name, replays: [a.replays.length, b.replays.length] }}
       />
       <PairVerdict score={c.score} verdict={verdict} selfRef={ins.selfRef} range={range} />
-      {weights?.id === 'teclado' && !a.features.cgAssignKeys && !b.features.cgAssignKeys && (
+      {!a.features.cgAssignKeys && !b.features.cgAssignKeys && (
         <p className="notice warning">
-          Nenhuma das duas contas usa Ctrl+N, e o perfil Teclado se apoia nos grupos de controle: aqui a nota diz pouco. Prefira Padrão ou Mãos.
+          <strong>Confiança menor:</strong> nenhuma das duas contas usa Ctrl+N. Isso é comum (mais de um terço das contas do banco) e não liga as
+          duas; os grupos de controle, o sinal mais forte, ficam de fora, e a nota se apoia no ritmo, nos cliques e na abertura.
+          {weights?.id === 'teclado' ? ' O perfil Teclado se apoia nos grupos de controle, então aqui ele diz ainda menos: prefira Padrão ou Mãos.' : ''}
         </p>
       )}
       <PairKpis
