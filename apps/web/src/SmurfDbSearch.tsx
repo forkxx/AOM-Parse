@@ -234,7 +234,7 @@ function DbResult({
           </ul>
           <p className="muted small">
             "Jogaram juntos" conta contra serem a mesma pessoa. A nota usa os mesmos limiares da calibração: 70% ou mais é
-            muito parecido, 60% a 70% é parecido em parte.
+            muito parecido; de 60% a 70%, quase todos os pares ainda são de pessoas diferentes.
           </p>
         </>
       )}

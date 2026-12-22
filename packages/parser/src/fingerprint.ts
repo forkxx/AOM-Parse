@@ -1,7 +1,8 @@
-import { WEIGHT_PROFILES, type WeightGroupId, type WeightProfile } from './weightProfiles.js'
+import { DEFAULT_WEIGHT_PROFILE_ID, WEIGHT_PROFILES, type WeightGroupId, type WeightProfile } from './weightProfiles.js'
 import { TICKS_PER_SECOND, type CommandLog, type GameCommand } from './commands.js'
 import type { PlayerSetup } from './setup.js'
 import { CALIBRATION } from './calibration.js'
+import { constancyEvidence, constancyProfile, samePersonChance, withConstancy } from './constancy.js'
 
 /**
  * "Impressão digital" de comportamento de um jogador, extraída dos comandos de um replay, e comparação entre
@@ -159,6 +160,8 @@ export interface Features {
   stopPerMin?: number | null
   /** Só no perfil agregado: total de eventos por trás das distribuições (para dar menos peso a poucos eventos). */
   events?: { cgAssign?: number }
+  /** Só no perfil agregado: perfil de constância da conta (veja constancy.ts). null sem partida aproveitável. */
+  constancy?: number[] | null
 }
 
 /** Medidas que dependem do deus e são descontadas pela calibração (veja civAdjusted). */
@@ -761,6 +764,7 @@ export function aggregateFingerprints(key: string, replays: ReplayFingerprint[])
       povRecallKeys: avgDist(f.map((x) => x.povRecallKeys ?? null), ws),
       ...Object.fromEntries(V3_SCALARS.map((k) => [k, avgScalar(f.map((x) => x[k] ?? null), ws)])),
       events: { cgAssign: sum(replays.map(assignCount)) },
+      constancy: constancyProfile(replays),
     },
     early: earlyProfile(key, replays),
     modes: modeStats(replays, f, ws),
@@ -871,10 +875,19 @@ export interface GroupResult {
 
 export interface Comparison {
   /**
-   * Nota final, 0..1: média ponderada das similaridades dos grupos na partida inteira, misturada com EARLY_SHARE da nota
-   * dos primeiros minutos quando os dois perfis têm esse trecho.
+   * Nota final, 0..1. No perfil Padrão, a média dos blocos (baseScore) somada à evidência de constância; nos outros, só a
+   * média dos blocos.
    */
   score: number
+  /**
+   * Média ponderada das similaridades dos grupos na partida inteira, misturada com EARLY_SHARE da nota dos primeiros
+   * minutos quando os dois perfis têm esse trecho.
+   */
+  baseScore: number
+  /** Evidência de constância (log da razão, constancy.ts), ou null quando não entrou na nota. */
+  constancy: number | null
+  /** Chance de ser a mesma pessoa (samePersonChance), só quando a nota tem constância e não é média de perfis. */
+  chance: number | null
   /** Nota só da partida inteira (a média ponderada de `groups`). */
   fullScore: number
   /** Nota só dos primeiros EARLY_MINUTES minutos, ou null quando algum perfil não tem esse trecho. */
@@ -1207,7 +1220,8 @@ export function compareProfiles(
   if (opts.profile?.combine) {
     const parts = combinedParts(opts.profile).map((p) => ({ p, c: compareProfiles(a, b, civName, { ...opts, profile: p }) }))
     const base = parts[0]!.c
-    return { ...base, score: meanOf(parts.map((x) => x.c.score)), parts: parts.map(({ p, c }) => ({ id: p.id, label: p.label, score: c.score })) }
+    const score = meanOf(parts.map((x) => x.c.score))
+    return { ...base, score, baseScore: score, constancy: null, chance: null, parts: parts.map(({ p, c }) => ({ id: p.id, label: p.label, score: c.score })) }
   }
   // Nenhum dos dois usa Ctrl+N: "0 por minuto" dos dois lados dava 100% nos grupos de controle, o sinal de maior peso.
   // Não usar grupos é comum (metade dos jogadores de 4v4 da calibração), então isso não liga duas contas.
@@ -1244,7 +1258,18 @@ export function compareProfiles(
   if (!opts.behaviorOnly) groups.push({ ...civGroup(a, b, civName), weight: profileGroupWeight(profile, GROUP_SPECS.length) })
   const fullScore = profileScale(profile, weightedScore(groups))
   const earlyScore = a.early && b.early ? profileScale(profile, coreScore(a.early, b.early, opts)) : null
-  return { score: mixEarly(fullScore, earlyScore, profileEarlyShare(profile)), fullScore, earlyScore, groups }
+  const baseScore = mixEarly(fullScore, earlyScore, profileEarlyShare(profile))
+  const constancy = pairConstancy(a, b, profile)
+  const score = constancy === null ? baseScore : withConstancy(baseScore, constancy)
+  return { score, baseScore, constancy, chance: constancy === null ? null : samePersonChance(score), fullScore, earlyScore, groups }
+}
+
+/** Evidência de constância do par, ou null fora do perfil Padrão ou sem o perfil de constância dos dois lados. */
+function pairConstancy(a: ProfileFingerprint, b: ProfileFingerprint, profile: WeightProfile | undefined): number | null {
+  if (profile && profile.id !== DEFAULT_WEIGHT_PROFILE_ID) return null
+  const ca = a.features.constancy
+  const cb = b.features.constancy
+  return ca && cb ? constancyEvidence(ca, cb) : null
 }
 
 /** Peso do grupo: o aprendido pela calibração semanal (CALIBRATION.groupWeights) ou o fixo do GROUP_SPECS. */
@@ -1291,11 +1316,13 @@ export const GROUP_IDS = [...GROUP_SPECS.map((g) => g.id), 'deuses']
 export function scoreProfiles(a: ProfileFingerprint, b: ProfileFingerprint, opts: CompareOptions = {}): number {
   if (opts.profile?.combine) return meanOf(combinedParts(opts.profile).map((p) => scoreProfiles(a, b, { ...opts, profile: p })))
   const p = opts.profile
-  return mixEarly(
+  const base = mixEarly(
     profileScale(p, coreScore(a, b, opts)),
     a.early && b.early ? profileScale(p, coreScore(a.early, b.early, opts)) : null,
     profileEarlyShare(p),
   )
+  const constancy = pairConstancy(a, b, p)
+  return constancy === null ? base : withConstancy(base, constancy)
 }
 
 /** Nota de um par de perfis sem o trecho inicial (a média ponderada dos grupos). */
@@ -1330,16 +1357,6 @@ export function combineGroups(sims: (number | null)[], weights: number[]): numbe
 
 /** Pesos atuais dos grupos, na ordem de GROUP_IDS. */
 export const currentGroupWeights = (profile?: WeightProfile) => GROUP_IDS.map((_, i) => profileGroupWeight(profile, i))
-
-/**
- * Chance de ser a mesma pessoa para uma nota, pela curva logística da calibração semanal (pares da mesma conta
- * divididos em metades × contas que estiveram na mesma partida). null sem calibração.
- */
-export function calibratedChance(score: number): number | null {
-  const l = CALIBRATION.logistic
-  if (!l) return null
-  return 1 / (1 + Math.exp(-(l.a * score + l.b)))
-}
 
 function civSimilarity(a: ProfileFingerprint, b: ProfileFingerprint): number {
   const ids = [...new Set([...a.civs.keys(), ...b.civs.keys()])]

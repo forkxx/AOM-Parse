@@ -896,14 +896,14 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
 .pf-row { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-top: 0.5rem; }
 .pf-label { width: 4.5rem; font-size: 0.8rem; color: var(--muted); }
 /* 5 e 28: veredito com faixa provável, compacto no celular */
-.verdict-head { grid-template-areas: 'ring title' 'ring reason'; grid-template-rows: auto auto; row-gap: 0.35rem; }
+.verdict-head { grid-template-areas: 'ring title' 'ring reason' 'ring chance'; grid-template-rows: auto auto auto; row-gap: 0.35rem; }
 .verdict-head .score-ring { grid-area: ring; }
 .verdict-head .verdict-title { grid-area: title; align-self: end; margin: 0 !important; }
 .verdict-head .verdict-reason { grid-area: reason; align-self: start; }
 .ruler-track .range-band { position: absolute; top: -6px; height: 22px; border: 2px solid #fff; border-radius: 6px; background: rgba(255, 255, 255, 0.12); box-sizing: border-box; }
 .mark-dot.band { background: transparent; border: 2px solid #fff; box-sizing: border-box; }
 @media (max-width: 600px) {
-  .verdict-head { grid-template-columns: 64px minmax(0, 1fr); grid-template-areas: 'ring title' 'reason reason'; gap: 0.5rem 0.75rem; align-items: center; }
+  .verdict-head { grid-template-columns: 64px minmax(0, 1fr); grid-template-areas: 'ring title' 'reason reason' 'chance chance'; gap: 0.5rem 0.75rem; align-items: center; }
   .verdict-head .score-ring { width: 64px; height: 64px; }
   .verdict-head .score-ring > div { width: 50px; height: 50px; }
   .verdict-head .score-ring strong { font-size: 1.1rem; }
@@ -1087,7 +1087,7 @@ td.bad, span.bad { color: var(--loss); }
 .watch-items .spacer { flex: 1; }
 .watch-new { margin: 0.4rem 0 0 1rem; padding: 0; }
 .pill.warn { background: var(--warn); color: #1a1405; border-radius: 99px; padding: 0 0.5rem; font-size: 0.8rem; font-weight: 600; }
-.pair-chance { margin-top: 0.25rem; }
+.verdict-head .pair-chance { grid-area: chance; margin: 0; }
 /* Andamento da análise, recolhível: resumo com círculos e % geral sempre à vista */
 @property --p { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
 .analysis-panel { margin: 0.75rem 0 1rem; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); padding: 0.55rem 0.8rem 0.7rem; }

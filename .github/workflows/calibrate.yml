@@ -1,5 +1,5 @@
 # Calibra o Smurf Detector com o próprio banco, uma vez por semana (collector/src/calibrate.ts): desconto do efeito do
-# deus, pesos dos grupos (só se separarem melhor que os fixos nos pares de teste) e curva nota → chance. Grava
+# deus e pesos dos grupos (só se separarem melhor que os fixos nos pares de teste). Grava
 # packages/parser/src/calibration.ts e faz o commit na main; o deploy do site e o cálculo diário passam a usar.
 name: Calibrar comparação
 
