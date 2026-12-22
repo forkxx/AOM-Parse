@@ -214,9 +214,20 @@ const q = (v: string | number | null) => (v === null ? 'NULL' : typeof v === 'nu
 const r4 = (x: number | null) => (x === null || !Number.isFinite(x) ? null : Math.round(x * 10000) / 10000)
 const r2 = (x: number) => Math.round(x * 100) / 100
 
+/** A lista de cada conta em uma linha: JSON [[outra conta, nota, partidas juntas], ...], da mais parecida para a menos. */
+function similarLists(result: ReturnType<typeof computeSimilarity>): [number, string][] {
+  const lists = new Map<number, [number, number, number][]>()
+  for (const s of result.similar) {
+    const list = lists.get(s.profileId) ?? []
+    list.push([s.otherId, r2(s.score), s.together])
+    lists.set(s.profileId, list)
+  }
+  return [...lists].map(([id, list]) => [id, JSON.stringify(list.sort((a, b) => b[1] - a[1] || a[0] - b[0]))])
+}
+
 /** Comandos SQL que trocam o conteúdo de `profiles` e `similar` (cada um com até ~50 KB, para a API do D1). */
 export function similaritySql(result: ReturnType<typeof computeSimilarity>, now: number): string[] {
-  const out = ['DELETE FROM similar_pairs;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;', 'DELETE FROM behavior;']
+  const out = ['DELETE FROM similar_lists;', 'DELETE FROM profiles;', 'DELETE FROM hotkeys;', 'DELETE FROM behavior;']
   for (let i = 0; i < result.profiles.length; i += 200) {
     const chunk = result.profiles.slice(i, i + 200)
     out.push(
@@ -225,13 +236,10 @@ export function similaritySql(result: ReturnType<typeof computeSimilarity>, now:
         .join(',\n')};`,
     )
   }
-  for (let i = 0; i < result.similar.length; i += 500) {
-    const chunk = result.similar.slice(i, i + 500)
-    out.push(
-      `INSERT INTO similar_pairs (profile_id, other_id, score, together) VALUES\n${chunk
-        .map((s) => `(${[s.profileId, s.otherId, q(r2(s.score)), s.together].join(', ')})`)
-        .join(',\n')};`,
-    )
+  const lists = similarLists(result)
+  for (let i = 0; i < lists.length; i += 80) {
+    const chunk = lists.slice(i, i + 80)
+    out.push(`INSERT INTO similar_lists (profile_id, data) VALUES\n${chunk.map(([id, data]) => `(${id}, ${q(data)})`).join(',\n')};`)
   }
   for (let i = 0; i < result.hotkeys.length; i += 60) {
     const chunk = result.hotkeys.slice(i, i + 60)
@@ -336,13 +344,12 @@ export function similarityTables(result: ReturnType<typeof computeSimilarity>, n
       rows: result.profiles.map((p) => [p.profileId, p.name, p.replays, p.uploads, p.lastMatch, JSON.stringify(p.civs), r4(p.selfScore)]),
     },
     {
-      // Por par, não por posição: com (conta, posição) como chave, uma conta nova em 3º regravava todas as linhas de
-      // baixo, e a tabela inteira (~72 mil linhas × 3 escritas) não cabia mais na cota (18 e 19/12/2026). Com a nota em
-      // passos de 0,01, só entra no diff quem entrou, saiu ou mudou de verdade. A posição sai do ORDER BY na leitura.
-      table: 'similar_pairs',
-      cols: ['profile_id', 'other_id', 'score', 'together'],
-      pk: 2,
-      rows: result.similar.map((s) => [s.profileId, s.otherId, r2(s.score), s.together]),
+      // Uma linha por conta, com a lista inteira. Por par (similar_pairs) eram ~87 mil linhas, que não cabiam na cota
+      // de um dia: em 22/12/2026 o banco só tinha ~11 mil delas, e muitas contas ficavam com a lista incompleta.
+      table: 'similar_lists',
+      cols: ['profile_id', 'data'],
+      pk: 1,
+      rows: similarLists(result),
     },
     {
       table: 'hotkeys',

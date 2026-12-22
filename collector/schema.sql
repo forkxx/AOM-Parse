@@ -149,6 +149,13 @@ CREATE TABLE IF NOT EXISTS similar_pairs (
   PRIMARY KEY (profile_id, other_id)
 ) WITHOUT ROWID;
 
+-- Mais parecidas de cada conta, uma linha por conta (substitui similar_pairs, que fica de reserva até o primeiro cálculo).
+-- data: JSON [[outra conta, nota, partidas juntas], ...], da mais parecida para a menos.
+CREATE TABLE IF NOT EXISTS similar_lists (
+  profile_id INTEGER PRIMARY KEY,
+  data TEXT NOT NULL
+);
+
 -- Arquivos gerados pelo cálculo diário, em pedaços de texto (base64) que cabem num comando da API do D1. Hoje: o índice
 -- de comportamento em binário (name = 'behavior'), servido pelo Worker em /history/behavior.bin.
 CREATE TABLE IF NOT EXISTS blobs (
