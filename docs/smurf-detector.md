@@ -336,6 +336,8 @@ Como a precisão foi estimada: pelo país das contas, que não entra na nota. Pa
 
 Por isso o cálculo diário passou a usar 60. Também testamos mudar o modelo (a incerteza `FLOOR` de 0,02 a 0,6, e a variação entre contas da mesma pessoa, medida deixando uma pessoa de fora): nada ganhou de forma clara, então ele ficou como estava. Cuidado: parte desses pares foi confirmada porque a ferramenta apontou, o que deixa o acerto um pouco otimista.
 
+No mesmo dia Max confirmou duas das contas que a nota tinha apontado: Zapata e Zapata_PE são do Zapata. Com 8 e 3 partidas elas davam de 71% a 76% com as outras duas contas dele; com mais 120 replays, os 6 pares do Zapata ficaram de 79% a 82% (60 partidas por conta). Agora são 20 contas de 7 pessoas e 26 pares, todos acima de 70%.
+
 As únicas contas de fora que passaram de 70% deram 70% ou mais com as duas contas da mesma pessoa. Estão em `naoConfirmados` (`smurf-labels.json`), à espera de confirmação.
 
 **A chance** (`samePersonChance`) é `0,95 ÷ (1 + e^(−0,38 × (soma − 57)))`, ajustada a essas estimativas: perto de 0 até 60%, 47% em 70%, 93% ou mais a partir de 80%. Vale para um par qualquer do banco; se já existe outro motivo para desconfiar, a chance real é maior. Só aparece no Padrão.
