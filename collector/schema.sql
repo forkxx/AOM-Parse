@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS meta (
 
 -- Uma linha por partida já processada.
 -- status: 'parsed' (impressões digitais guardadas), 'no_replay' (o aomstats não tem o replay) ou 'error'.
+-- summary: JSON comprimido (collector/src/pack.ts); em texto nas linhas antigas.
 -- players: JSON [{profileId, name, god, team, win}] como o aomstats lista.
 CREATE TABLE IF NOT EXISTS matches (
   match_id INTEGER PRIMARY KEY,
@@ -50,6 +51,7 @@ CREATE INDEX IF NOT EXISTS matches_error ON matches (collected_at) WHERE status 
 CREATE INDEX IF NOT EXISTS matches_no_replay_old ON matches (start) WHERE status = 'no_replay' AND error IS NULL;
 
 -- Impressão digital de cada jogador de cada partida (ReplayFingerprint em JSON, na versão FINGERPRINT_VERSION).
+-- data: BLOB comprimido (proxy/pack.js); em texto nas linhas antigas.
 CREATE TABLE IF NOT EXISTS fingerprints (
   match_id INTEGER NOT NULL,
   slot INTEGER NOT NULL,

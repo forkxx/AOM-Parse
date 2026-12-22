@@ -29,6 +29,8 @@
 //   POST /reports?kind=replay|smurf&title=...   corpo = o relatório já calculado (JSON); devolve { id }
 //   GET  /reports/{id}                          o relatório
 //   GET  /reports?before=<unix>                 os 50 mais recentes (sem o conteúdo)
+import { packText, unpackText } from './pack.js'
+
 const ALLOWED = [/^\/api\/[\w\-/]+$/, /^\/static\/replays\/[^/]+$/]
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -39,7 +41,7 @@ const CORS = {
 }
 /** O D1 aceita até 2 MB por linha. */
 const MAX_REPORT_BYTES = 1_800_000
-/** Limite total de relatórios, para ninguém encher o banco grátis (~5 GB). */
+/** Limite total de relatórios, para ninguém encher o banco grátis (500 MB). */
 const MAX_REPORTS = 20000
 const B32 = 'abcdefghijkmnpqrstuvwxyz23456789'
 /** Limite de partidas enviadas pelo site, e tamanho máximo de um envio. */
@@ -272,7 +274,7 @@ async function history(request, url, env) {
            WHERE f.profile_id = ? ORDER BY m.start DESC LIMIT ? OFFSET ?`,
         ).bind(id, Math.max(0, matches.length - ids.length), ids.length),
       ])
-      fingerprints = [...all.results, ...own.results].map((f) => ({ ...f, data: decodeFingerprint(f.data) }))
+      fingerprints = [...all.results, ...own.results].map((f) => ({ ...f, data: decodeFingerprint(unpackText(f.data)) }))
     }
     const tracked = await env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first()
     const region = await regionOf(env, id)
@@ -629,7 +631,7 @@ async function history(request, url, env) {
           Number.isInteger(f.data.civId) ? f.data.civId : null,
           Number.isFinite(f.data.minutes) ? f.data.minutes : null,
           body.version,
-          encodeFingerprint(f.data),
+          packText(encodeFingerprint(f.data)),
         ),
       ),
     ]

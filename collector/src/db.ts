@@ -53,15 +53,27 @@ export async function d1Size(token: string, accountId: string, databaseId: strin
   }
 }
 
+/** Erro 7429 (banco sobrecarregado por alguns segundos): o comando não rodou, então espera e tenta de novo. */
+async function retryOverload<T>(run: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await run()
+    } catch (err) {
+      if (attempt >= 4 || !/\b7429\b/.test(String(err))) throw err
+      await new Promise((r) => setTimeout(r, 10_000 * attempt))
+    }
+  }
+}
+
 export function d1(token: string, accountId: string, databaseId: string): Db {
   const spent = { rowsRead: 0, rowsWritten: 0 }
   return {
     async query(sql, params = []) {
-      const result = await cf<{ results: Row[]; meta?: { rows_read?: number; rows_written?: number } }[]>(
+      const result = await retryOverload(() => cf<{ results: Row[]; meta?: { rows_read?: number; rows_written?: number } }[]>(
         token,
         `/accounts/${accountId}/d1/database/${databaseId}/query`,
         { method: 'POST', body: JSON.stringify({ sql, params }) },
-      )
+      ))
       // Cada resposta diz quantas linhas o comando leu e escreveu: a soma mostra o custo da execução no log.
       for (const r of result) {
         spent.rowsRead += r.meta?.rows_read ?? 0
@@ -95,18 +107,23 @@ export function runBudget(usage: D1Usage | null): { rowsRead: number; rowsWritte
 /**
  * INSERT de várias linhas, em lotes que respeitam o limite de parâmetros do D1.
  * `head` é o começo do comando até VALUES, ex.: "INSERT OR REPLACE INTO t (a, b) VALUES"; `tail`, o que vem depois das
- * linhas (ex.: ON CONFLICT ... DO UPDATE).
+ * linhas (ex.: ON CONFLICT ... DO UPDATE); `tuple`, os parâmetros de uma linha (padrão: um ? por coluna).
  */
-export async function insertMany(db: Db, head: string, rows: Param[][], tail = ''): Promise<void> {
+export async function insertMany(db: Db, head: string, rows: Param[][], tail = '', tuple?: string): Promise<void> {
   if (!rows.length) return
   const width = rows[0]!.length
   const per = Math.max(1, Math.floor(MAX_PARAMS / width))
-  const tuple = `(${new Array(width).fill('?').join(', ')})`
+  const one = tuple ?? `(${new Array(width).fill('?').join(', ')})`
   for (let i = 0; i < rows.length; i += per) {
     const chunk = rows.slice(i, i + per)
-    await db.query(`${head} ${chunk.map(() => tuple).join(', ')}${tail ? ` ${tail}` : ''}`, chunk.flat())
+    await db.query(`${head} ${chunk.map(() => one).join(', ')}${tail ? ` ${tail}` : ''}`, chunk.flat())
   }
 }
+
+/** Tamanho máximo de um banco no plano grátis (acima disso: 7500 Exceeded maximum DB size). */
+export const D1_MAX_BYTES = 500_000_000
+/** A coleta para aqui: o que sobra fica para o cálculo diário, os relatórios e os envios do site. */
+export const DB_FULL_BYTES = 480_000_000
 
 /** Limites diários do plano grátis do D1 (somados entre todos os bancos da conta). */
 export const D1_FREE = { rowsWritten: 100_000, rowsRead: 5_000_000 }

@@ -12,9 +12,10 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { gunzipSync, gzipSync } from 'node:zlib'
 import { decodeFingerprint, FINGERPRINT_VERSION } from '@aom-parse/parser'
 import type { Db } from './db.js'
+import { unpackText } from './pack.js'
 import type { StoredRow } from './similarity.js'
 
-/** [rowid, match_id, slot, profile_id, start, upload (0/1), data (texto como no banco)] */
+/** [rowid, match_id, slot, profile_id, start, upload (0/1), data (texto, já descomprimido)] */
 type CachedRow = [number, number, number, number, number, number, string]
 interface CacheFile {
   format: 1
@@ -54,7 +55,7 @@ const toCached = (r: Record<string, unknown>): CachedRow => [
   Number(r.profile_id),
   Number(r.start),
   r.replay_file === 'upload' ? 1 : 0,
-  String(r.data),
+  unpackText(r.data as string | number[]),
 ]
 
 export async function loadRows(db: Db, cachePath: string | undefined, now = Math.floor(Date.now() / 1000), forceFull = false): Promise<LoadResult> {
