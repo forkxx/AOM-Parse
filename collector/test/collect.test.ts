@@ -170,6 +170,17 @@ describe('coletor', () => {
     expect((db.raw.prepare('SELECT status FROM matches').get() as { status: string }).status).toBe('error')
   })
 
+  it('tenta de novo as partidas que falharam porque o banco estava cheio ou sem cota', async () => {
+    const db = memoryDb()
+    const m = await fakeMatch(61, 'oasis-odi-vs-fux.mythrec')
+    db.raw
+      .prepare("INSERT INTO matches (match_id, start, map, duration, leaderboard, players, replay_file, status, error, collected_at) VALUES (61, ?, 'x', 900, 1, ?, 'worldsedge', 'error', 'Cloudflare /accounts/***/d1/database/***/query: 7500 Exceeded maximum DB size', 1)")
+      .run(m.start, JSON.stringify(m.players))
+    const r = await collect(db, fakeClient({}), { ...opts([]), worldsEdge: fakeWe({ 61: 'oasis-odi-vs-fux.mythrec' }) })
+    expect(r).toMatchObject({ parsed: 1, errors: 0 })
+    expect(db.raw.prepare('SELECT status, error FROM matches WHERE match_id = 61').get()).toEqual({ status: 'parsed', error: null })
+  })
+
   it('tenta de novo as partidas de 2024 que o parser antigo recusava (nó raiz BG)', async () => {
     const db = memoryDb()
     const file = 'marsh-1v1-build490745-envelope5.mythrec.gz'
