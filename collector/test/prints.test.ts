@@ -65,6 +65,8 @@ describe('impressões digitais em bancos separados', () => {
           .run(id, k + 1, f.profileId, f.name, f.civId, i % 2 ? packHex(text) : text)
       })
     }
+    // Sobra de uma coleta interrompida: impressão digital sem a linha em matches. Ninguém lê, e a mudança passa por cima.
+    main.raw.exec("INSERT INTO fingerprints (match_id, slot, profile_id, version, data) VALUES (5000, 1, 1, 1, '{}')")
     const env = () => ({ DB: main.binding, P1: p1.binding, P2: p2.binding })
     const pid = prints[0]!.profileId!
     type Print = { match_id: number; slot: number }
@@ -88,7 +90,7 @@ describe('impressões digitais em bancos separados', () => {
     expect(part).toMatchObject({ matches: 4, prints: 16, done: false })
     expect(await site()).toEqual(before)
     expect(await calc()).toEqual(rowsBefore)
-    expect((await countPrints(main.db, shards)).fingerprints).toBe(36)
+    expect((await countPrints(main.db, shards)).fingerprints).toBe(36 + 1) // a sobra conta até o cursor passar dela
     await expect(finishMove(main.db, shards)).rejects.toThrow(/por mover/)
 
     // O coletor grava no segundo banco enquanto a mudança continua, e reprocessa a partida 7 antes de ela ser movida.
@@ -96,7 +98,7 @@ describe('impressões digitais em bancos separados', () => {
     await removePrints(main.db, shards, 7)
     const players = prints.map((f, k) => ({ slot: k + 1, profileId: f.profileId, god: 'Odin', text: encodeFingerprint({ ...f, minutes: 8 }) }))
     await savePrints(p2.db, { matchId: 7, start: 1_797_000_008, upload: false, version: 1, savedAt: 5, players })
-    expect((await movePrints(main.db, p1.db, 1000, { batch: 4 })).done).toBe(true)
+    expect(await movePrints(main.db, p1.db, 1000, { batch: 4 })).toMatchObject({ done: true, orphans: [5000] })
     expect(await site()).toEqual(before)
     expect(await calc()).toEqual(rowsBefore)
 
@@ -104,8 +106,8 @@ describe('impressões digitais em bancos separados', () => {
     p1.raw.exec('CREATE TABLE guarda AS SELECT * FROM prints WHERE match_id = 3; DELETE FROM prints WHERE match_id = 3')
     await expect(finishMove(main.db, shards)).rejects.toThrow(/nada foi apagado/)
     p1.raw.exec('INSERT INTO prints SELECT * FROM guarda')
-    expect(await finishMove(main.db, shards)).toEqual({ checked: 8 })
-    expect(main.raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 0 })
+    expect(await finishMove(main.db, shards)).toEqual({ checked: 8, kept: 1 })
+    expect(main.raw.prepare('SELECT COUNT(*) AS n FROM fingerprints').get()).toEqual({ n: 1 })
     expect(await site()).toEqual(before)
     expect(await calc()).toEqual(rowsBefore)
     expect((await countPrints(main.db, shards)).profiles.size).toBe(4)
