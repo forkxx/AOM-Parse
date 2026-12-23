@@ -34,7 +34,8 @@ async function cf<T>(token: string, path: string, init: RequestInit = {}): Promi
   const body = (await res.json().catch(() => null)) as CfResponse<T> | null
   if (!res.ok || !body?.success) {
     const msg = body?.errors?.map((e) => `${e.code} ${e.message}`).join('; ') || `HTTP ${res.status}`
-    throw new Error(`Cloudflare ${path}: ${msg}`)
+    // Sem o id da conta nem o do banco: a mensagem pode ficar em matches.error, que o site mostra.
+    throw new Error(`Cloudflare ${path.replace(/[0-9a-f-]{32,36}/g, '***')}: ${msg}`)
   }
   return body.result
 }

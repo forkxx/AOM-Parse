@@ -444,12 +444,13 @@ export async function collect(db: Db, client: AomstatsClient, opts: CollectOptio
     }
   }
 
-  // Partidas de 2024 (envelope 5) que o parser recusava com 'Esperado nó raiz "BG"': desde a versão 4 do parser ele lê
+  // Falhas do banco ('Cloudflare ...': cota ou espaço esgotado), que nada dizem do replay: em 22/12/2026 o banco cheio
+  // marcou ~270 partidas boas como erro. E partidas de 2024 (envelope 5) que o parser recusava com 'Esperado nó raiz "BG"': desde a versão 4 do parser ele lê
   // esse formato, então baixa e processa de novo.
   if (reparseLimit > 0) {
     const rows = await db.query(
       `SELECT match_id, start, map, duration, leaderboard, players, replay_file FROM matches
-       WHERE status = 'error' AND error LIKE 'Esperado nó raiz%' ORDER BY start DESC LIMIT ?`,
+       WHERE status = 'error' AND (error LIKE 'Esperado nó raiz%' OR error LIKE 'Cloudflare /%') ORDER BY start DESC LIMIT ?`,
       [reparseLimit],
     )
     for (const r of rows) {
