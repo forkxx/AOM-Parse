@@ -13,11 +13,13 @@ export interface MoveResult {
   /** Linhas escritas estimadas (1 por partida e 1 por jogador). */
   written: number
   done: boolean
+  /** Partidas sem a linha em matches (coleta interrompida no meio): nada as lê, e continuam na tabela antiga. */
+  orphans: number[]
 }
 
 export async function movePrints(db: Db, shard: Db, maxWrites: number, opts: { batch?: number; deadline?: number; log?: (l: string) => void } = {}): Promise<MoveResult> {
   const batch = opts.batch ?? 150
-  const r: MoveResult = { matches: 0, prints: 0, written: 0, done: false }
+  const r: MoveResult = { matches: 0, prints: 0, written: 0, done: false, orphans: [] }
   const [saved] = await db.query('SELECT value FROM meta WHERE key = ?', [CURSOR_KEY])
   let cursor = saved ? Number(saved.value) : -Number.MAX_SAFE_INTEGER
   while (r.written < maxWrites && Date.now() < (opts.deadline ?? Infinity)) {
@@ -33,7 +35,10 @@ export async function movePrints(db: Db, shard: Db, maxWrites: number, opts: { b
     const players: [number, number, number, string | null][] = []
     for (const x of rows) {
       const id = Number(x.match_id)
-      if (x.start == null) throw new Error(`Partida ${id}: impressão digital sem a linha em matches`)
+      if (x.start == null) {
+        if (r.orphans[r.orphans.length - 1] !== id) r.orphans.push(id)
+        continue
+      }
       const upload = x.replay_file === 'upload' ? 1 : 0
       const m = matches.get(id) ?? { start: Number(x.start), upload, version: Number(x.version), players: [] }
       if (m.version !== Number(x.version)) throw new Error(`Partida ${id}: versões misturadas`)
@@ -74,9 +79,10 @@ export async function movePrints(db: Db, shard: Db, maxWrites: number, opts: { b
 
 /**
  * Depois de mover tudo: confere que cada partida da tabela antiga existe num banco novo e troca a tabela por uma vazia, o
- * que libera o espaço do banco principal (apagar linha por linha gastaria 3 escritas cada).
+ * que libera o espaço do banco principal (apagar linha por linha gastaria 3 escritas cada). As partidas sem a linha em
+ * matches não foram movidas e ficam na tabela.
  */
-export async function finishMove(db: Db, shards: Db[]): Promise<{ checked: number }> {
+export async function finishMove(db: Db, shards: Db[]): Promise<{ checked: number; kept: number }> {
   const [saved] = await db.query('SELECT value FROM meta WHERE key = ?', [CURSOR_KEY])
   if (!saved) throw new Error('A mudança ainda não começou')
   const [left] = await db.query('SELECT COUNT(*) AS n FROM fingerprints WHERE match_id > ?', [Number(saved.value)])
@@ -90,11 +96,17 @@ export async function finishMove(db: Db, shards: Db[]): Promise<{ checked: numbe
       last = ids[ids.length - 1]!
     }
   }
-  const old = await page(db, 'fingerprints')
+  const orphan = 'match_id NOT IN (SELECT match_id FROM matches)'
+  const orphans = new Set((await db.query(`SELECT DISTINCT match_id FROM fingerprints WHERE ${orphan}`)).map((r) => Number(r.match_id)))
+  const old = (await page(db, 'fingerprints')).filter((id) => !orphans.has(id))
   const moved = new Set((await Promise.all(shards.map((s) => page(s, 'prints')))).flat())
   const missing = old.filter((id) => !moved.has(id))
   if (missing.length) throw new Error(`${missing.length} partidas não estão no banco novo (ex.: ${missing.slice(0, 5).join(', ')}): nada foi apagado`)
   const [{ sql } = { sql: null }] = await db.query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'fingerprints'")
-  await db.query(`DROP TABLE fingerprints; ${String(sql)};`)
-  return { checked: old.length }
+  // Vários comandos num pedido só: o D1 roda tudo numa transação.
+  await db.query(
+    `DROP TABLE IF EXISTS fingerprints_kept; CREATE TABLE fingerprints_kept AS SELECT * FROM fingerprints WHERE ${orphan};
+     DROP TABLE fingerprints; ${String(sql)}; INSERT INTO fingerprints SELECT * FROM fingerprints_kept; DROP TABLE fingerprints_kept;`,
+  )
+  return { checked: old.length, kept: orphans.size }
 }
