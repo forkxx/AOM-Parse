@@ -361,14 +361,14 @@ Mais 20 ciclos, agora só sobre os parâmetros da comparação: 42 mil partidas 
 
 | Contas que o ajuste não viu (330) | Antes | Agora |
 | --- | --- | --- |
-| Outra parte da conta em 1º lugar, 1 partida de cada lado | 64% | 70% |
+| Outra parte da conta em 1º lugar, 1 partida de cada lado | 64% | 68% |
 | Idem, 3 partidas | 92% | 95% |
 | Idem, com deuses diferentes | 92% | 95% |
-| Reconhecida com 1 alarme falso em mil, 1 partida | 55% | 66% |
+| Reconhecida com 1 alarme falso em mil, 1 partida | 55% | 62% |
 | Idem, 3 partidas | 91% | 95% |
 | Idem, com deuses diferentes | 89% | 94% |
 
-Nas contas confirmadas não há diferença clara com 5 partidas ou mais: já ficavam quase sempre em 1º. Elas são só 7 pessoas.
+Com 1 alarme falso em 10 mil o resultado é misto: sobe com 1 e 3 partidas e cai de 50% para 46% com deuses diferentes. Nas contas confirmadas não há diferença clara com 5 partidas ou mais: já ficavam quase sempre em 1º. Elas são só 7 pessoas.
 
 **O que não ajudou:** descontar o deus, a duração ou o tamanho do time; juntar a curva de APM; normalizar pela lista de contas mais parecidas; e usar a configuração do PC (texturas, treino automático, controle), que melhora o reconhecimento da mesma conta mas não o de contas diferentes da mesma pessoa. Pôr os 10 primeiros minutos na constância deu resultado misto, e só metade das partidas do banco tem esse trecho: vale repetir quando a coleta terminar de relê-las.
 
