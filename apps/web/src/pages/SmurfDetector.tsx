@@ -99,6 +99,8 @@ import {
   type PairFilter,
 } from '../SmurfPairStats'
 import { useSaveReport, type SaveState } from '../reports'
+import { mergeNames, nameUse, shownName, useAccountNames, type AccountNames } from '../accountNames'
+import { NamesPanel, type NamesSide } from '../NamesPanel'
 import { SavedReportLink } from '../SavedReportLink'
 import { SmurfDbSearch } from '../SmurfDbSearch'
 import { useWeightProfile, WeightProfilePicker } from '../weightProfile'
@@ -153,6 +155,10 @@ export interface SmurfReportData {
   histories: Record<string, HistoryMatch[]>
   countries: Record<string, string>
   regions?: Record<string, RegionInfo | null>
+  /** Todos os nomes de cada conta (por profileId). */
+  names?: Record<string, AccountNames>
+  /** Nome escolhido para identificar a conta, quando não é o atual. */
+  chosenNames?: Record<string, string>
   /** Id do relatório salvo que esta análise continuou (mais contas ou mais replays), se houver. */
   parent?: string
 }
@@ -160,7 +166,7 @@ export interface SmurfReportData {
 export function smurfReportTitle(d: SmurfReportData): string {
   const names = d.suspects.map((key) => {
     const e = d.entries.find((x) => (x.profileId != null ? String(x.profileId) : `nome:${x.name}`) === key)
-    return e?.name ?? key
+    return shownName(d.names?.[key], d.chosenNames?.[key]) ?? e?.name ?? key
   })
   const list = names.length ? names : [...new Set(d.entries.map((e) => e.name))].slice(0, 4)
   return `Smurf Detector · ${list.join(', ')}`
@@ -178,13 +184,19 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const [countries, setCountries] = useState<Record<string, string>>(saved?.countries ?? {})
   /** Região estimada pelo servidor de cada conta (do banco), por profileId. */
   const [regions, setRegions] = useState<Record<string, RegionInfo | null>>(saved?.regions ?? {})
+  /** Contas cujos nomes são buscados: as pedidas e as do par aberto (que pode ter um adversário). */
+  const [pair, setPair] = useState<[string, string] | null>(null)
+  const { names: accountNames, setCurrent: setCurrentName } = useAccountNames(
+    [...new Set([...suspects, ...(pair ?? [])])].filter((k) => /^\d+$/.test(k)).map(Number),
+    saved?.names,
+  )
+  const [chosenNames, setChosenNames] = useState<Record<string, string>>(saved?.chosenNames ?? {})
   /** Pede para salvar o resultado assim que a análise terminar e o estado estiver atualizado. */
   const [pendingSave, setPendingSave] = useState(false)
   const [toSave, setToSave] = useState<SmurfReportData | null>(null)
   const [log, setLog] = useState<Status[]>([])
   const [busy, setBusy] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [pair, setPair] = useState<[string, string] | null>(null)
   /** Andamento da análise ao vivo (some no fim). */
   const [progress, setProgress] = useState<{ text: string; done: number; total: number } | null>(null)
   /** Andamento de cada conta pedida (para o resumo com os círculos e a % geral). */
@@ -234,7 +246,15 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
 
   /** Sem replays repetidos nem partidas curtas demais (que ficam listadas em "Partidas usadas"). */
   const cleaned = useMemo(() => cleanEntries(entries), [entries])
-  const allProfiles = useMemo(() => groupByProfile(cleaned.used), [cleaned])
+  const grouped = useMemo(() => groupByProfile(cleaned.used), [cleaned])
+  const allProfiles = useMemo(
+    () =>
+      grouped.map((p) => {
+        const name = shownName(accountNames[p.key], chosenNames[p.key])
+        return name && name !== p.name ? { ...p, name } : p
+      }),
+    [grouped, accountNames, chosenNames],
+  )
   /** Contas com pouco dado (saíram cedo, quase sem ações) ou com um valor fora do comum. */
   const flags = useMemo(() => dataFlags(allProfiles), [allProfiles])
   const [hideWeak, setHideWeak] = useState(false)
@@ -270,9 +290,19 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     setPendingSave(false)
     // Sem replays de alguma conta pedida, o relatório ficaria incompleto: espera o jogador enviar replays dela.
     if (entries.length && !missing.length)
-      setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries, regions, ...(parentId ? { parent: parentId } : {}) })
+      setToSave({ kind: 'smurf', v: 1, inputs, perProfile, entries, suspects, civNames, histories, countries, regions, names: accountNames, chosenNames, ...(parentId ? { parent: parentId } : {}) })
   }, [pendingSave, busy, entries, inputs, perProfile, suspects, civNames, histories, countries, regions]) // eslint-disable-line react-hooks/exhaustive-deps
   const saveState = useSaveReport(toSave, smurfReportTitle)
+  // A lista de nomes chegou depois da análise: entra no relatório que ainda não foi gravado.
+  useEffect(() => {
+    if (saveState.status === 'ready') setToSave((d) => (d && d.names !== accountNames ? { ...d, names: accountNames } : d))
+  }, [accountNames, saveState.status])
+  /** Troca o nome que identifica a conta. O link criado antes tem o nome antigo: o relatório volta a pedir um link. */
+  const pickName = (key: string, name: string) => {
+    const next = { ...chosenNames, [key]: name }
+    setChosenNames(next)
+    setToSave((d) => d && { ...d, names: accountNames, chosenNames: next })
+  }
   /** O relatório aberto (se veio de um link) vira o "anterior" de uma continuação. */
   const parentId = savedId ?? saved?.parent
   /** Contas pedidas que ainda não têm nenhum replay analisado. */
@@ -371,6 +401,8 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         const country = rows.find((r) => r.profile_id === id && typeof r.country === 'string' && r.country)?.country
         if (typeof country === 'string') setCountries((c) => ({ ...c, [String(id)]: country.toUpperCase() }))
         const all = groupMatches(rows)
+        const current = all.flatMap((m) => m.players).find((p) => p.profileId === id)?.name
+        if (current && current !== String(id)) setCurrentName(id, current)
         setHistories((h) => ({
           ...h,
           [String(id)]: all.map((m) => ({
@@ -689,6 +721,12 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     return new Map([...m].map(([k, v]) => [k, v.size]))
   }, [entries])
   const playersOf = (r: ReplayFingerprint & { source?: string }) => (r.source ? (playersBySource.get(r.source) ?? null) : null)
+  /** Todos os nomes da conta para o par aberto: os do banco e os das partidas desta análise. */
+  const namesSide = (p: ProfileFingerprint): NamesSide => ({
+    list: mergeNames(accountNames[p.key], entries.filter((e) => entryKey(e) === p.key).map((e) => ({ name: e.name, start: startOf(e) }))),
+    shown: p.name,
+    onPick: (name) => pickName(p.key, name),
+  })
   /** Anterior e próximo par na ordem da nota. */
   const pairIndex = shownPair ? pairScores.findIndex((x) => (x.a.key === shownPair[0] && x.b.key === shownPair[1]) || (x.a.key === shownPair[1] && x.b.key === shownPair[0])) : -1
   const pairLabel = (i: number) => (pairScores[i] ? `${pairScores[i].a.name} × ${pairScores[i].b.name}, ${pct(pairScores[i].score)}` : undefined)
@@ -955,6 +993,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               reportId={reportId}
               date={reportDate}
               day={reportDay}
+              names={[namesSide(pairA), namesSide(pairB)]}
               onFetchHistory={busy ? undefined : (ids) => void analyzeProfiles(ids)}
             />
           )}
@@ -995,7 +1034,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       )}
 
     </>
-  ), [profiles, allProfiles, flags, hideWeak, weakCount, targetsKey, shownPair?.join('|'), weights, histories, countries, regions, civNames, cleaned, suspects, perProfile, busy, missing.length, saveState, toSave, savedId]) // eslint-disable-line react-hooks/exhaustive-deps
+  ), [profiles, allProfiles, flags, hideWeak, weakCount, targetsKey, shownPair?.join('|'), weights, histories, countries, regions, civNames, cleaned, suspects, perProfile, busy, missing.length, saveState, toSave, savedId, accountNames, chosenNames]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (saved)
     return (
@@ -1824,6 +1863,7 @@ export function PairDetail(props: PairDetailProps) {
           </button>
         )}
       </div>
+      {props.names && <NamesPanel sides={props.names} />}
       <PairFilters
         a={a0}
         b={b0}
@@ -1869,6 +1909,8 @@ interface PairDetailProps {
   onFetchHistory?: (ids: number[]) => void
   /** Jogadores na partida de um replay (2 = 1v1), para o filtro de modo. */
   playersOf?: (r: ReplayFingerprint) => number | null
+  /** Todos os nomes de cada conta, com a escolha do nome mostrado. */
+  names?: [NamesSide, NamesSide]
   /** Posição do par na lista ordenada pela nota, com anterior e próximo. */
   nav?: { index: number; total: number; prev?: () => void; next?: () => void; prevLabel?: string; nextLabel?: string }
 }
@@ -1908,6 +1950,7 @@ function PairBody({
   day,
   onFetchHistory,
   nav,
+  names,
 }: PairDetailProps) {
   const weights = useWeightProfile()
   const opts: CompareOptions = { behaviorOnly, profile: weights }
@@ -2056,6 +2099,7 @@ function PairBody({
             link={link}
             day={today}
             noCommonGods={!common.length}
+            names={names}
           />
           </div>
         </>
@@ -2083,6 +2127,7 @@ function PairShare({
   link,
   day,
   noCommonGods,
+  names,
 }: {
   a: ProfileFingerprint
   b: ProfileFingerprint
@@ -2098,6 +2143,7 @@ function PairShare({
   link: string | null
   day: string
   noCommonGods: boolean
+  names?: [NamesSide, NamesSide]
 }) {
   const habits = habitRows(a, b, profiles)
   const setup = behaviorOnly ? [] : compareSetup(a, b)
@@ -2109,7 +2155,11 @@ function PairShare({
   const shownGroups = [...groups]
     .filter((g) => g.similarity != null && !(g.id === 'deuses' && noCommonGods))
     .sort((x, y) => (y.similarity ?? 0) - (x.similarity ?? 0))
-  const key = JSON.stringify([a.key, b.key, a.replays.length, b.replays.length, score, verdict, confidence, reasons, shownGroups.map((g) => [g.id, g.similarity]), habits, setup, godEapm, link, day])
+  // Só vira imagem quando alguma das contas já trocou de nome.
+  const nameLists = names?.some((s) => s.list.names.length > 1)
+    ? names.map((s) => s.list.names.map((n) => ({ name: n.name, use: nameUse(n), current: n.name === s.list.current })))
+    : null
+  const key = JSON.stringify([a.name, b.name, nameLists, a.key, b.key, a.replays.length, b.replays.length, score, verdict, confidence, reasons, shownGroups.map((g) => [g.id, g.similarity]), habits, setup, godEapm, link, day])
   const load = useMemo<() => Promise<ReportPage[]>>(
     () => {
       const data: SmurfPairData = {
@@ -2135,9 +2185,10 @@ function PairShare({
         levels: shownGroups.map((g) => ({ label: SHORT_LABEL[g.id] ?? g.label, similarity: g.similarity, level: LEVEL_LABEL[g.level] })),
         setup: setup.map((r) => ({ ...r, label: r.label.replace(/\s*\(.*\)$/, '') })),
         godEapm: noCommonGods ? [] : godEapm,
+        names: nameLists ? { a: nameLists[0]!, b: nameLists[1]! } : undefined,
       }
       const withGods = !noCommonGods && godEapm.length > 0
-      const n = withGods ? 4 : 3
+      const n = 3 + Number(withGods) + Number(!!nameLists)
       // O desenho dos cartões (e o QR code) só é baixado quando a pessoa abre as imagens.
       return () =>
         Promise.all([import('../share/smurfReport'), import('../share/smurfPairPages')]).then(([r, p]): ReportPage[] => {
@@ -2145,11 +2196,13 @@ function PairShare({
       const draw2: ReportDrawer = (ctx, f, assets) => p.drawSmurfSignature(ctx, f, data, extras, assets, `2/${n}`)
       const draw3: ReportDrawer = (ctx, f, assets) => p.drawSmurfDetails(ctx, f, data, extras, assets, `3/${n}`)
       const draw4: ReportDrawer = (ctx, f, assets) => p.drawSmurfGodEapm(ctx, f, data, extras, assets, `4/${n}`)
+      const drawNames: ReportDrawer = (ctx, f, assets) => p.drawSmurfNames(ctx, f, data, extras, assets, `${n}/${n}`)
       return [
         { label: 'veredito e confiança', draw: draw1 },
         { label: 'hábitos lado a lado', draw: draw2 },
         { label: behaviorOnly ? 'teclas e hábitos' : 'teclas, hábitos e conexão', draw: draw3 },
         ...(withGods ? [{ label: 'eAPM por deus', draw: draw4 }] : []),
+        ...(nameLists ? [{ label: 'nomes das contas', draw: drawNames }] : []),
       ]
         })
     },

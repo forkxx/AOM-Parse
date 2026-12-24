@@ -486,6 +486,33 @@ async function history(request, url, env) {
       300,
     )
   }
+  // Todos os nomes que a conta usou nas partidas guardadas: o replay traz o nome do dia da partida.
+  const names = url.pathname.match(/^\/history\/names\/(\d{1,12})$/)
+  if (names && request.method === 'GET') {
+    const id = Number(names[1])
+    const [list, tracked] = await Promise.all([
+      recentPrints(env, id, MAX_PROFILE_MATCHES),
+      env.DB.prepare('SELECT name FROM tracked WHERE profile_id = ?').bind(id).first(),
+    ])
+    const starts = new Map(list.map((m) => [m.id, m.start]))
+    const found = new Map()
+    for (const { match_id, name } of list.length ? await readPrints(env, list, (pid) => pid === id) : []) {
+      if (!name) continue
+      const start = starts.get(match_id) || null
+      const n = found.get(name) ?? { name, matches: 0, first: start, last: start }
+      n.matches++
+      if (start) {
+        n.first = Math.min(n.first ?? start, start)
+        n.last = Math.max(n.last ?? start, start)
+      }
+      found.set(name, n)
+    }
+    return json(
+      { profileId: id, current: tracked?.name ?? null, names: [...found.values()].sort((a, b) => (b.last ?? 0) - (a.last ?? 0)) },
+      200,
+      found.size ? 3600 : 300,
+    )
+  }
   if (url.pathname === '/history/stats' && request.method === 'GET') {
     // Totais guardados pelo coletor no fim de cada execução (sem varrer as tabelas a cada visita).
     const saved = await savedTotals(env)
@@ -1089,7 +1116,7 @@ async function lastGood(url, res, ctx) {
 /** Caminhos guardados na borda, pelo tempo do Cache-Control de cada um. */
 const EDGE_CACHED = [
   /^\/history\/(behavior|hotkeys|stats|collector|search|health)$/,
-  /^\/history\/(similar|profile)\/\d+$/,
+  /^\/history\/(similar|profile|names)\/\d+$/,
   /^\/history\/we\/(replays|replay\/\d+|matches\/\d+)$/,
   /^\/reports\/[a-z0-9]{12}$/,
 ]

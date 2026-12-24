@@ -106,6 +106,30 @@ describe('Worker /history', () => {
     expect((await worker.fetch(new Request('https://x/history/profile/abc'), env)).status).toBe(404)
     expect((await worker.fetch(new Request('https://x/history/stats'), {})).status).toBe(503)
   })
+  it('lista todos os nomes que a conta usou, do mais recente para o mais antigo', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    raw.prepare("INSERT INTO tracked (profile_id, name, source, added_at) VALUES (7, 'Atual', 'site', 1)").run()
+    const games: [number, number, string][] = [[1, 1000, 'Antigo'], [2, 2000, 'Novo'], [3, 3000, 'Novo'], [4, 1500, 'Antigo']]
+    for (const [id, start, name] of games) {
+      raw.prepare("INSERT INTO matches (match_id, start, players, status, collected_at) VALUES (?, ?, '[]', 'parsed', 1)").run(id, start)
+      const print = raw.prepare('INSERT INTO fingerprints (match_id, slot, profile_id, name, version, data) VALUES (?, ?, ?, ?, 1, ?)')
+      print.run(id, 1, 7, name, JSON.stringify({ profileId: 7, name, civId: 1 }))
+      print.run(id, 2, 8, 'Outro', JSON.stringify({ profileId: 8, name: 'Outro', civId: 1 }))
+    }
+    const res = await worker.fetch(new Request('https://x/history/names/7'), { DB: d1Binding(raw) })
+    expect(await res.json()).toEqual({
+      profileId: 7,
+      current: 'Atual',
+      names: [
+        { name: 'Novo', matches: 2, first: 2000, last: 3000 },
+        { name: 'Antigo', matches: 2, first: 1000, last: 1500 },
+      ],
+    })
+    const empty = await worker.fetch(new Request('https://x/history/names/99'), { DB: d1Binding(raw) })
+    expect(await empty.json()).toEqual({ profileId: 99, current: null, names: [] })
+  })
+
   it('salva relatórios com id pelo conteúdo e devolve o mesmo link', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)
