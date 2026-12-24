@@ -89,12 +89,16 @@ O proxy ganhou o binding `DB` e três rotas:
 
 - `GET /history/profile/{id}?limit=N`: as N partidas guardadas mais recentes da conta (até 50), com a impressão digital
   de todos os jogadores de cada uma;
+- `GET /history/profile/{id}?limit=N&after=<unix>`: só as partidas depois dessa data, mais `ids` com todas as guardadas,
+  para o site completar a cópia que tem no aparelho.
+- `GET /history/we/replays?profile={id}&ids=...`: até 60 partidas procuradas na World's Edge de uma vez. As que têm mais de
+  7 dias e não têm replay ficam na tabela `we_absent` e voltam em `absent` no `/history/profile`, para não perguntar de novo.
 - `GET /history/stats`: tamanho do banco;
 - `POST /history/track/{id}`: passa a acompanhar a conta (o Smurf Detector chama ao analisar; até 3.000 contas).
 
 E os relatórios salvos:
 
-- `POST /reports?kind=replay|smurf&title=...`: grava o relatório já calculado (JSON no corpo, até 1,8 MB) e devolve o
+- `POST /reports?kind=replay|smurf&title=...`: grava o relatório já calculado (JSON no corpo; com gzip, até 6 MB de texto se couber em 1,8 MB comprimido) e devolve o
   `id` (12 caracteres do SHA-256 do conteúdo: o mesmo relatório sempre ganha o mesmo link). Até 20.000 relatórios.
 - `GET /reports/{id}`: o relatório;
 - `GET /reports?before=<unix>`: os 50 mais recentes, sem o conteúdo.

@@ -145,7 +145,7 @@ describe('Worker /history', () => {
     // O mesmo relatório sem gzip tem o mesmo id (o id vem do conteúdo).
     expect((await (await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: text }), env)).json()).id).toBe(id)
     // Bomba de descompressão: recusada.
-    const bomb = new Uint8Array(await new Response(new Blob(['0'.repeat(3_000_000)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+    const bomb = new Uint8Array(await new Response(new Blob(['0'.repeat(7_000_000)]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
     expect((await worker.fetch(new Request('https://x/reports?kind=smurf&gz=1', { method: 'POST', body: bomb }), env)).status).toBe(413)
   })
   it('busca, semelhantes e envio de replay pelo site', async () => {
@@ -284,6 +284,65 @@ describe('Worker /history', () => {
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it("lembra as partidas antigas sem replay na World's Edge e completa o histórico a partir de uma data", async () => {
+    const asked: string[] = []
+    vi.stubGlobal('fetch', async (u: string) => {
+      const ids = JSON.parse(decodeURIComponent(String(u).split('matchIDs=')[1]!)) as number[]
+      asked.push(ids.join())
+      if (ids.includes(130)) return new Response('não', { status: 400 })
+      return new Response(JSON.stringify({ replayFiles: ids.filter((i) => i === 105).map((i) => ({ matchhistory_id: i, url: 'https://abc.blob.core.windows.net/a', size: 20000 })) }))
+    })
+    try {
+      const raw = new DatabaseSync(':memory:')
+      raw.exec(schema)
+      const now = Math.floor(Date.now() / 1000)
+      const match = raw.prepare("INSERT INTO matches (match_id, start, players, status, collected_at) VALUES (?, ?, '[]', 'parsed', 1)")
+      match.run(150, now - 8 * 86400)
+      match.run(200, now - 86400)
+      const env = { DB: d1Binding(raw) }
+      // 101 a 130: 105 tem replay, e o último lote (121 a 130) falha. 180 é recente demais para lembrar.
+      const ids = [180, ...Array.from({ length: 30 }, (_, i) => 101 + i)]
+      const ask = async (profile: number) => (await worker.fetch(new Request(`https://x/history/we/replays?profile=${profile}&ids=${ids}`), env)).json()
+      expect((await ask(7)).available).toEqual({ 105: 20000 })
+      // Conta que ninguém acompanha: responde, mas não grava.
+      expect(raw.prepare('SELECT COUNT(*) AS n FROM we_absent').get()).toEqual({ n: 0 })
+      raw.prepare("INSERT INTO tracked (profile_id, source, added_at) VALUES (7, 'site', 1)").run()
+      const { failed } = await ask(7)
+      expect(failed).toEqual([130])
+      const profile = await (await worker.fetch(new Request('https://x/history/profile/7?limit=1000'), env)).json()
+      expect(profile.absent).toHaveLength(28)
+      expect(profile.absent).not.toContain(105)
+      expect(profile.absent).not.toContain(130)
+      expect(profile.absent).not.toContain(180)
+      expect(asked).toHaveLength(8)
+      expect((await worker.fetch(new Request(`https://x/history/we/replays?ids=${ids}`), env)).status).toBe(400)
+
+      // after: só as partidas novas, com a lista de todas as guardadas.
+      const player = raw.prepare('INSERT INTO players (profile_id, start, match_id) VALUES (7, ?, ?)')
+      player.run(now - 8 * 86400, 150)
+      player.run(now - 86400, 200)
+      const part = await (await worker.fetch(new Request(`https://x/history/profile/7?limit=1000&after=${now - 2 * 86400}`), { ...env, P1: env.DB })).json()
+      expect(part.matches.map((m: { match_id: number }) => m.match_id)).toEqual([200])
+      expect(part.ids).toEqual([200, 150])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('aceita relatório maior que 1,8 MB quando ele cabe comprimido', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const env = { DB: d1Binding(raw) }
+    const text = JSON.stringify({ kind: 'smurf', nome: 'Zé', entries: Array.from({ length: 60_000 }, (_, i) => ({ i, name: 'jogador', x: 'aaaaaa' })) })
+    expect(text.length).toBeGreaterThan(2_000_000)
+    const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
+    const { id } = await (await worker.fetch(new Request('https://x/reports?kind=smurf&gz=1', { method: 'POST', body: gz }), env)).json()
+    const got = await (await worker.fetch(new Request(`https://x/reports/${id}`), env)).json()
+    expect(got.data).toEqual(JSON.parse(text))
+    // Sem gzip continua o limite da linha do banco.
+    expect((await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: text }), env)).status).toBe(413)
   })
 
   it("responde 502 com o motivo quando a World's Edge falha, depois de tentar de novo", async () => {
