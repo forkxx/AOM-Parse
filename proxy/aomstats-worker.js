@@ -8,12 +8,16 @@
 //                                       os jogadores das 50 mais recentes e só a da conta nas outras (para comparar mesmo
 //                                       depois que o aomstats apagar o replay). Partidas enviadas pelo site trazem real_id,
 //                                       o id da partida no jogo, quando o site informou.
+//        com &after=<unix>, só as partidas depois dessa data, mais `ids` (todas as partidas guardadas), para o site
+//        completar a cópia que tem no aparelho.
 //   GET  /history/stats                 tamanho do banco
 //   GET  /history/collector             situação das coletas (aba "Coletas" do site)
 //   GET  /history/search?q=             contas do banco por nome ou id
 // Replays da World's Edge, a API oficial do jogo (a mesma do botão de download do aom.gg). O navegador não fala com ela
 // direto: os arquivos ficam num Azure Blob sem CORS.
 //   GET  /history/we/replays?ids=1,2,3          quais dessas partidas (até 10) têm replay lá: { available: { "<id>": bytes } }
+//        com &profile={id}, até 60 ids: as que não têm ficam lembradas para a conta (tabela we_absent), e voltam em
+//        `absent` no /history/profile, para a próxima análise não perguntar de novo. `failed` = ids sem resposta.
 //   GET  /history/we/replay/{matchId}           o arquivo do replay (o maior enviado pelos jogadores)
 //   GET  /history/we/matches/{profileId}        partidas recentes da conta (getRecentMatchHistory, a lista do aom.gg),
 //                                               uma linha por jogador no formato das linhas do aomstats
@@ -39,8 +43,10 @@ const CORS = {
   // O site lê X-Last-Good para avisar que está vendo a última cópia boa (banco fora do ar ou sem cota).
   'Access-Control-Expose-Headers': 'X-Last-Good',
 }
-/** O D1 aceita até 2 MB por linha. */
+/** O D1 aceita até 2 MB por linha: vale para o que é guardado (o gzip em base64, ou o texto dos relatórios sem gzip). */
 const MAX_REPORT_BYTES = 1_800_000
+/** Tamanho máximo do relatório aberto. */
+const MAX_REPORT_TEXT = 6_000_000
 /** Limite total de relatórios, para ninguém encher o banco grátis (500 MB). */
 const MAX_REPORTS = 20000
 const B32 = 'abcdefghijkmnpqrstuvwxyz23456789'
@@ -63,6 +69,12 @@ const VITALS = [
 
 const WE_API = 'https://athens-live-api.worldsedgelink.com/community/leaderboard'
 const WE_BATCH = 10
+/** Com a conta informada, até 6 lotes num pedido só, ao mesmo tempo. */
+const WE_PROFILE_BATCH = 60
+/** Linhas de we_absent por conta (60 partidas cada). */
+const WE_ABSENT_ROWS = 100
+/** Só partidas com mais de 7 dias são lembradas como "sem replay": o envio do jogo pode atrasar. */
+const WE_ABSENT_AGE = 7 * 86400
 /** Abaixo disso o arquivo é um envio do jogo que falhou (24 bytes com o gzip de 4 bytes vazios), não um replay. */
 const WE_MIN_REPLAY = 1024
 const WE_BLOB = /^https:\/\/[a-z0-9]+\.blob\.core\.windows\.net\//
@@ -160,6 +172,8 @@ const encodeFingerprint = (fp) =>
   })
 const decodeFingerprint = (text) =>
   JSON.parse(text, (_k, v) => {
+    // As gravadas antes do formato compacto têm até 17 dígitos por número: 45% da resposta do histórico era isso.
+    if (typeof v === 'number') return round4(v)
     if (v && typeof v === 'object' && !Array.isArray(v) && '$s' in v) {
       const out = new Array(v.$s).fill(0)
       v.i.forEach((k, j) => (out[k] = v.v[j]))
@@ -188,13 +202,13 @@ async function regionOf(env, id) {
  * Corpo do POST como texto. Com ?gz=1 o site manda gzip (CompressionStream): descompacta aqui, com o descompressor
  * nativo. Devolve também os bytes comprimidos, para guardar assim. `max` limita o texto descompactado.
  */
-async function readBody(request, url, max) {
+async function readBody(request, url, max, maxGz = max) {
   if (url.searchParams.get('gz') !== '1') {
     const text = await request.text()
     return { text: text.length > max ? null : text, gz: null }
   }
   const gz = new Uint8Array(await request.arrayBuffer())
-  if (gz.length > max) return { text: null, gz: null }
+  if (gz.length > maxGz) return { text: null, gz: null }
   const reader = new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip')).getReader()
   const parts = []
   let size = 0
@@ -221,11 +235,24 @@ const toBase64 = (bytes) => {
   return btoa(bin)
 }
 
-/** Relatório guardado comprimido ('gz:' + base64 do gzip) ou em texto (relatórios antigos). */
-async function reportText(data) {
-  if (!data.startsWith('gz:')) return data
+/**
+ * Corpo da resposta de um relatório: o cabeçalho e o conteúdo, guardado comprimido ('gz:' + base64 do gzip) ou em texto
+ * (relatórios antigos). O comprimido é aberto enquanto é enviado, sem montar o texto inteiro na memória.
+ */
+function reportBody(head, data) {
+  const open = `${head.slice(0, -1)},"data":`
+  if (!data.startsWith('gz:')) return `${open}${data}}`
   const bytes = Uint8Array.from(atob(data.slice(3)), (c) => c.charCodeAt(0))
-  return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+  const text = new TextEncoder()
+  return new Blob([bytes])
+    .stream()
+    .pipeThrough(new DecompressionStream('gzip'))
+    .pipeThrough(
+      new TransformStream({
+        start: (c) => c.enqueue(text.encode(open)),
+        flush: (c) => c.enqueue(text.encode('}')),
+      }),
+    )
 }
 
 /** Totais da aba Coletas guardados pelo coletor (meta 'collector_totals'), ou null em bancos antigos. */
@@ -352,13 +379,74 @@ async function removePrints(env, matchId) {
   await env.DB.prepare('DELETE FROM fingerprints WHERE match_id = ?').bind(matchId).run()
 }
 
+/** Partidas da conta que a World's Edge já respondeu que não têm replay. Sem a tabela (deploy no meio), nenhuma. */
+async function absentOf(env, profileId) {
+  try {
+    const { results } = await env.DB.prepare('SELECT ids FROM we_absent WHERE profile_id = ?').bind(profileId).all()
+    return results.flatMap((r) => JSON.parse(r.ids))
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Até 60 partidas de uma conta procuradas na World's Edge, 6 lotes ao mesmo tempo. As antigas sem replay ficam lembradas,
+ * numa linha só por pedido. Quem decide o que é lembrado é a resposta da World's Edge, não o site.
+ */
+async function weProfileReplays(env, profileId, ids) {
+  const batches = []
+  for (let i = 0; i < ids.length; i += WE_BATCH) batches.push(ids.slice(i, i + WE_BATCH))
+  const available = {}
+  const failed = []
+  let error = ''
+  await Promise.all(
+    batches.map(async (batch) => {
+      try {
+        for (const [id, f] of await weReplayFiles(batch)) available[id] = f.size
+      } catch (err) {
+        error = err instanceof Error ? err.message : String(err)
+        failed.push(...batch)
+      }
+    }),
+  )
+  if (failed.length === ids.length) return json({ error }, 502)
+  try {
+    await rememberAbsent(env, profileId, ids.filter((id) => !(id in available) && !failed.includes(id)))
+  } catch {
+    // Cota de gravação do dia ou tabela ainda não criada: só não lembra.
+  }
+  return json({ available, failed }, 200, failed.length ? 0 : 300)
+}
+
+async function rememberAbsent(env, profileId, ids) {
+  if (!ids.length) return
+  // Os ids das partidas crescem com o tempo: a mais nova com mais de 7 dias dá o corte, sem confiar na data do site.
+  const [old, tracked, rows] = await Promise.all([
+    env.DB.prepare("SELECT match_id AS id FROM matches WHERE start < ? AND match_id > 0 ORDER BY start DESC LIMIT 1").bind(Math.floor(Date.now() / 1000) - WE_ABSENT_AGE).first(),
+    env.DB.prepare('SELECT 1 AS ok FROM tracked WHERE profile_id = ?').bind(profileId).first(),
+    env.DB.prepare('SELECT COUNT(*) AS n FROM we_absent WHERE profile_id = ?').bind(profileId).first(),
+  ])
+  if (!old || !tracked || rows.n >= WE_ABSENT_ROWS) return
+  const keep = ids.filter((id) => id <= old.id)
+  if (!keep.length) return
+  await env.DB.prepare('INSERT OR REPLACE INTO we_absent (profile_id, first_id, ids) VALUES (?, ?, ?)').bind(profileId, keep[0], JSON.stringify(keep)).run()
+}
+
 async function history(request, url, env) {
   if (!env.DB) return json({ error: 'banco de histórico não configurado' }, 503)
   const profile = url.pathname.match(/^\/history\/profile\/(\d{1,12})$/)
   if (profile && request.method === 'GET') {
     const id = Number(profile[1])
     const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 20, 1), MAX_PROFILE_MATCHES)
-    const recent = await recentPrints(env, id, limit)
+    const after = Number(url.searchParams.get('after')) || 0
+    // A situação e a região da conta vão junto com a primeira consulta (antes eram duas idas a mais ao banco, em fila).
+    const [all, tracked, region, absent] = await Promise.all([
+      recentPrints(env, id, limit),
+      env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first(),
+      regionOf(env, id),
+      limit > FULL_PROFILE_MATCHES ? absentOf(env, id) : undefined,
+    ])
+    const recent = after ? all.filter((m) => m.start > after) : all
     const ids = recent.map((m) => m.id)
     // Todos os jogadores das 50 mais recentes; nas mais antigas, só a conta pedida (para a resposta não pesar).
     const full = new Set(ids.slice(0, FULL_PROFILE_MATCHES))
@@ -371,9 +459,19 @@ async function history(request, url, env) {
         .all(),
       ids.length ? readPrints(env, recent, (pid, matchId) => pid === id || full.has(matchId)) : [],
     ])
-    const tracked = await env.DB.prepare('SELECT source, last_checked FROM tracked WHERE profile_id = ?').bind(id).first()
-    const region = await regionOf(env, id)
-    return json({ profileId: id, tracked, region, matches: matches.map((m) => ({ ...m, players: JSON.parse(m.players) })), fingerprints }, 200, 300)
+    return json(
+      {
+        profileId: id,
+        tracked,
+        region,
+        matches: matches.map((m) => ({ ...m, players: JSON.parse(m.players) })),
+        fingerprints,
+        ...(absent ? { absent } : {}),
+        ...(after ? { ids: all.map((m) => m.id) } : {}),
+      },
+      200,
+      300,
+    )
   }
   if (url.pathname === '/history/stats' && request.method === 'GET') {
     // Totais guardados pelo coletor no fim de cada execução (sem varrer as tabelas a cada visita).
@@ -511,7 +609,10 @@ async function history(request, url, env) {
   }
   if (url.pathname === '/history/we/replays' && request.method === 'GET') {
     const ids = (url.searchParams.get('ids') || '').split(',').map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
-    if (!ids.length || ids.length > WE_BATCH) return json({ error: `de 1 a ${WE_BATCH} ids` }, 400)
+    const profile = Number(url.searchParams.get('profile')) || 0
+    const max = profile ? WE_PROFILE_BATCH : WE_BATCH
+    if (!ids.length || ids.length > max) return json({ error: `de 1 a ${max} ids` }, 400)
+    if (profile) return weProfileReplays(env, profile, ids)
     let files
     try {
       files = await weReplayFiles(ids)
@@ -836,7 +937,7 @@ async function reports(request, url, env) {
     if (!r) return json({ error: 'relatório não encontrado' }, 404)
     // O conteúdo já é JSON: monta a resposta sem fazer parse (economiza CPU do plano grátis). Os novos ficam em gzip.
     const head = JSON.stringify({ id: r.id, kind: r.kind, title: r.title, created_at: r.created_at })
-    return new Response(`${head.slice(0, -1)},"data":${await reportText(r.data)}}`, {
+    return new Response(reportBody(head, r.data), {
       headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400, immutable' },
     })
   }
@@ -854,7 +955,13 @@ async function reports(request, url, env) {
     const kind = url.searchParams.get('kind')
     if (kind !== 'replay' && kind !== 'smurf') return json({ error: 'tipo de relatório inválido' }, 400)
     const title = (url.searchParams.get('title') || '').slice(0, 200) || 'Relatório'
-    const { text, gz } = await readBody(request, url, MAX_REPORT_BYTES)
+    const { text, gz } = await readBody(
+      request,
+      url,
+      url.searchParams.get('gz') === '1' ? MAX_REPORT_TEXT : MAX_REPORT_BYTES,
+      // Em base64 o gzip cresce 4/3.
+      Math.floor((MAX_REPORT_BYTES * 3) / 4),
+    )
     if (text === null) return json({ error: 'relatório grande demais' }, 413)
     if (!/^\{[\s\S]*\}$/.test(text.trim())) return json({ error: 'o relatório deve ser um objeto JSON' }, 400)
     const id = await reportId(kind, text)
