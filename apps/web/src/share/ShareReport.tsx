@@ -1,8 +1,8 @@
 import { PageBoundary } from '../PageBoundary'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import type { Assets, Ctx, Format } from './canvas'
+import type { Ctx, Format } from './canvas'
 
-export type ReportDrawer = (ctx: Ctx, format: Format, assets: Assets) => void
+export type ReportDrawer = (ctx: Ctx, format: Format) => void
 
 /** Uma imagem de uma sequência (por exemplo "Nota e veredito", "Impressão digital"). */
 export interface ReportPage {

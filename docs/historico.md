@@ -103,15 +103,26 @@ E os relatórios salvos:
 - `POST /reports?kind=replay|smurf&title=...`: grava o relatório já calculado (JSON no corpo; com gzip, até 6 MB de texto se couber em 1,8 MB comprimido) e devolve o
   `id` (12 caracteres do SHA-256 do conteúdo: o mesmo relatório sempre ganha o mesmo link). Até 20.000 relatórios.
 - `GET /reports/{id}`: o relatório;
-- `GET /reports?before=<unix>`: os 50 mais recentes, sem o conteúdo.
+- `GET /reports?before=<unix>`: os 50 mais recentes, sem o conteúdo;
+- `GET /reports/check`: `{ ok: true }` se a senha confere.
+
+Os três `GET` exigem `Authorization: Bearer <chave>`, com a chave = SHA-256 (hex) de `relatorios:` + senha. Sem ela, ou com
+a senha errada, a resposta é 401; mais de 30 leituras por minuto do mesmo IP, 429. Salvar continua aberto.
+
+### Trocar a senha dos relatórios
+
+Há uma senha só para todos os relatórios. O código guarda apenas o hash da senha inicial, que foi sorteada (80 bits). Para
+trocar, crie o secret `REPORTS_PASSWORD` em Settings > Secrets and variables > Actions e rode o workflow "Deploy proxy". O
+hash dela não aparece em lugar nenhum, mas use uma senha longa mesmo assim. Quem já tinha desbloqueado precisa digitar a nova.
 
 ## Relatórios salvos (links permanentes)
 
-Toda análise de replay (páginas Analisar e Perfil) e todo resultado do Smurf Detector são salvos automaticamente assim
-que ficam prontos. Aparece "Salvo. Link permanente: …/#/relatorio/<id>" com um botão de copiar. O link abre o
-relatório já calculado, sem baixar o replay, então continua funcionando depois de um patch. A página
+Uma análise de replay (páginas Analisar e Perfil) ou um resultado do Smurf Detector é salvo quando a pessoa pede o link
+permanente (`…/relatorio.html#/relatorio/<id>`; os links antigos, `…/#/relatorio/<id>`, continuam valendo). O link abre o
+relatório já calculado, sem baixar o replay, então continua funcionando depois de um patch, e pede a senha. O relatório na
+tela, o PDF, as imagens e a prévia do link não mostram o nome do site (o endereço, sim). A página
 [`#/relatorios`](https://forkxx.github.io/AOM-Parse/#/relatorios) lista os salvos neste aparelho (localStorage) e os
-mais recentes de todo mundo. O arquivo do replay continua sem sair do navegador: só o resultado é enviado.
+mais recentes de todo mundo, também com a senha. O arquivo do replay continua sem sair do navegador: só o resultado é enviado.
 
 ## No Smurf Detector
 

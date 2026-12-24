@@ -2,14 +2,12 @@
 import {
   BODY,
   DISPLAY,
-  FOOTER_H,
   GOLD,
   MUTED,
   SOFT,
   TEAM_COLORS,
   TEXT,
   circleImage,
-  drawFooter,
   drawHeader,
   ellipsis,
   fitSize,
@@ -20,7 +18,6 @@ import {
   roundedImage,
   shadowText,
   sparkline,
-  type Assets,
   type Ctx,
   type Format,
 } from './canvas'
@@ -187,7 +184,7 @@ function teamStack(ctx: Ctx, team: ReplayCardPlayer[], color: string, x: number,
   return ph * team.length + gap * (team.length - 1)
 }
 
-export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, assets: Assets) {
+export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData) {
   const W = f.width
   const H = f.height
   const pad = f.id === 'wide' ? 84 : 64
@@ -196,7 +193,7 @@ export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, asse
   paintBackground(ctx, W, H)
 
   const mode = modeLabel(data.players)
-  drawHeader(ctx, assets, pad, top, contentW, 'ANÁLISE DE REPLAY', mode)
+  drawHeader(ctx, pad, top, contentW, 'ANÁLISE DE REPLAY', mode)
 
   // Título: nome do mapa, grande, e a linha de detalhes.
   const title = prettyMap(data.map).toUpperCase()
@@ -220,7 +217,7 @@ export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, asse
   y += f.id === 'stories' ? 70 : 40
   if (minimap) y = Math.max(y, top + 84 + mapSize + 28)
 
-  const bottom = H - (f.id === 'stories' ? 120 : 44) - FOOTER_H - 48
+  const bottom = H - (f.id === 'stories' ? 120 : 44) - 48
   const areaH = bottom - y
   const teams = teamsOf(data.players)
   const mention = f.id === 'stories'
@@ -262,6 +259,4 @@ export function drawReplayReport(ctx: Ctx, f: Format, data: ReplayCardData, asse
     ctx.textBaseline = 'alphabetic'
     ctx.fillText(ellipsis(ctx, 'eAPM: ações efetivas por minuto (curva ao fundo). Eras: quando o avanço foi pedido.', contentW), pad, bottom + 32)
   }
-
-  drawFooter(ctx, assets, pad, H - (f.id === 'stories' ? 120 : 44), contentW)
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { describe, expect, it, vi } from 'vitest'
@@ -29,6 +30,11 @@ function d1Binding(raw: DatabaseSync) {
     },
   }
 }
+
+const PASSWORD = 'senha de teste'
+const sha = (t: string) => createHash('sha256').update(t).digest('hex')
+/** Leitura de relatório com a senha certa. */
+const read = (url: string, password = PASSWORD) => new Request(url, { headers: { Authorization: `Bearer ${sha(`relatorios:${password}`)}` } })
 
 describe('Worker /history', () => {
   it('devolve as impressões digitais guardadas e aceita pedidos de acompanhamento', async () => {
@@ -133,7 +139,7 @@ describe('Worker /history', () => {
   it('salva relatórios com id pelo conteúdo e devolve o mesmo link', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)
-    const env = { DB: d1Binding(raw) }
+    const env = { DB: d1Binding(raw), REPORTS_PASSWORD: PASSWORD }
     const body = JSON.stringify({ kind: 'replay', v: 1, map: 'rm_oasis', players: [{ name: 'Zé' }] })
     const post = () =>
       worker.fetch(new Request('https://x/reports?kind=replay&title=Oasis%20%C2%B7%20Z%C3%A9', { method: 'POST', body }), env)
@@ -141,20 +147,46 @@ describe('Worker /history', () => {
     const b = await (await post()).json()
     expect(a.id).toMatch(/^[a-z0-9]{12}$/)
     expect(b.id).toBe(a.id)
-    const got = await worker.fetch(new Request(`https://x/reports/${a.id}`), env)
+    const got = await worker.fetch(read(`https://x/reports/${a.id}`), env)
     const report = await got.json()
     expect(report).toMatchObject({ id: a.id, kind: 'replay', title: 'Oasis · Zé', data: JSON.parse(body) })
-    const list = await (await worker.fetch(new Request('https://x/reports'), env)).json()
+    const list = await (await worker.fetch(read('https://x/reports'), env)).json()
     expect(list.reports).toHaveLength(1)
     expect(list.reports[0].data).toBeUndefined()
-    expect((await worker.fetch(new Request('https://x/reports/aaaaaaaaaaaa'), env)).status).toBe(404)
+    expect((await worker.fetch(read('https://x/reports/aaaaaaaaaaaa'), env)).status).toBe(404)
     expect((await worker.fetch(new Request('https://x/reports?kind=x', { method: 'POST', body }), env)).status).toBe(400)
     expect((await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: 'oi' }), env)).status).toBe(400)
+  })
+  it('só abre e lista relatórios com a senha', async () => {
+    const raw = new DatabaseSync(':memory:')
+    raw.exec(schema)
+    const env = { DB: d1Binding(raw), REPORTS_PASSWORD: PASSWORD }
+    const { id } = await (await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: '{"segredo":1}' }), env)).json()
+    for (const path of [`/reports/${id}`, '/reports', '/reports/check', '/reports/aaaaaaaaaaaa']) {
+      for (const req of [new Request(`https://x${path}`), read(`https://x${path}`, 'outra')]) {
+        const res = await worker.fetch(req, env)
+        expect(res.status).toBe(401)
+        expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*')
+        expect(await res.text()).not.toContain('segredo')
+      }
+    }
+    expect((await worker.fetch(read('https://x/reports/check'), env)).status).toBe(200)
+    const ok = await worker.fetch(read(`https://x/reports/${id}`), env)
+    expect(ok.status).toBe(200)
+    expect(ok.headers.get('Cache-Control')).toBe('private, no-store')
+    // Sem o secret vale a senha inicial, e não uma porta aberta.
+    expect((await worker.fetch(read(`https://x/reports/${id}`), { DB: env.DB })).status).toBe(401)
+    // Limite de tentativas: nem a senha certa passa.
+    const limited = { ...env, REPORTS_LIMIT: { limit: async () => ({ success: false }) } }
+    expect((await worker.fetch(read(`https://x/reports/${id}`), limited)).status).toBe(429)
+    // O navegador pergunta antes se pode mandar o cabeçalho.
+    const pre = await worker.fetch(new Request('https://x/reports', { method: 'OPTIONS' }), env)
+    expect(pre.headers.get('Access-Control-Allow-Headers')).toContain('Authorization')
   })
   it('aceita relatório e envio em gzip, guarda comprimido e devolve o mesmo conteúdo', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)
-    const env = { DB: d1Binding(raw) }
+    const env = { DB: d1Binding(raw), REPORTS_PASSWORD: PASSWORD }
     const report = { kind: 'smurf', v: 1, entries: Array.from({ length: 200 }, (_, i) => ({ i, name: 'jogador' })) }
     const text = JSON.stringify(report)
     const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
@@ -164,7 +196,7 @@ describe('Worker /history', () => {
     expect(stored.data.startsWith('gz:')).toBe(true)
     expect(stored.data.length).toBeLessThan(text.length / 3)
     expect(stored.size).toBe(text.length)
-    const got = await (await worker.fetch(new Request(`https://x/reports/${id}`), env)).json()
+    const got = await (await worker.fetch(read(`https://x/reports/${id}`), env)).json()
     expect(got.data).toEqual(report)
     // O mesmo relatório sem gzip tem o mesmo id (o id vem do conteúdo).
     expect((await (await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: text }), env)).json()).id).toBe(id)
@@ -358,12 +390,12 @@ describe('Worker /history', () => {
   it('aceita relatório maior que 1,8 MB quando ele cabe comprimido', async () => {
     const raw = new DatabaseSync(':memory:')
     raw.exec(schema)
-    const env = { DB: d1Binding(raw) }
+    const env = { DB: d1Binding(raw), REPORTS_PASSWORD: PASSWORD }
     const text = JSON.stringify({ kind: 'smurf', nome: 'Zé', entries: Array.from({ length: 60_000 }, (_, i) => ({ i, name: 'jogador', x: 'aaaaaa' })) })
     expect(text.length).toBeGreaterThan(2_000_000)
     const gz = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer())
     const { id } = await (await worker.fetch(new Request('https://x/reports?kind=smurf&gz=1', { method: 'POST', body: gz }), env)).json()
-    const got = await (await worker.fetch(new Request(`https://x/reports/${id}`), env)).json()
+    const got = await (await worker.fetch(read(`https://x/reports/${id}`), env)).json()
     expect(got.data).toEqual(JSON.parse(text))
     // Sem gzip continua o limite da linha do banco.
     expect((await worker.fetch(new Request('https://x/reports?kind=smurf', { method: 'POST', body: text }), env)).status).toBe(413)

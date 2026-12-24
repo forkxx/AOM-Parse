@@ -1,6 +1,6 @@
-import { lazy, useEffect, useState } from 'react'
+import { lazy, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import type { ReplayReportData } from '../MatchReport'
-import { listReports, loadReport, localReports, type ReportMeta, type SavedReport } from '../reports'
+import { ReportsLocked, listReports, loadReport, localReports, lockReports, reportKey, reportUrl, unlockReports, type ReportMeta, type SavedReport } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
 import { loadConstancyModel } from '../constancyModel'
 import type { SmurfReportData } from './SmurfDetector'
@@ -18,7 +18,7 @@ function ReportList({ reports }: { reports: ReportMeta[] }) {
     <ul className="report-list">
       {reports.map((r) => (
         <li key={r.id}>
-          <a href={`#/relatorio/${r.id}`}>{r.title}</a>
+          <a href={reportUrl(r.id)}>{r.title}</a>
           <span className="muted">
             {KIND_LABEL[r.kind]} · {when(r.created_at)}
           </span>
@@ -28,8 +28,66 @@ function ReportList({ reports }: { reports: ReportMeta[] }) {
   )
 }
 
+/** Pede a senha antes de mostrar os relatórios. Quem confere é o servidor; aqui só fica a chave, para não pedir toda vez. */
+function ReportsGate({ children }: { children: (onLocked: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(() => reportKey() !== null)
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  if (open)
+    return children(() => {
+      lockReports()
+      setOpen(false)
+    })
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await unlockReports(password)
+      setPassword('')
+      setOpen(true)
+    } catch (err) {
+      setError(err instanceof ReportsLocked ? err.message : `Não deu para conferir a senha: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="report-lock" onSubmit={(e) => void submit(e)}>
+      <h1>Relatório privado</h1>
+      <p className="muted">Digite a senha para abrir. Ela fica lembrada neste aparelho.</p>
+      <label htmlFor="senha-relatorio">Senha</label>
+      <input
+        id="senha-relatorio"
+        className="text"
+        type="password"
+        autoComplete="current-password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        aria-invalid={error ? true : undefined}
+        required
+      />
+      <button className="button" disabled={busy || !password.trim()}>
+        {busy ? 'Conferindo…' : 'Desbloquear'}
+      </button>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  )
+}
+
+export const Reports = () => <ReportsGate>{(onLocked) => <SavedReports onLocked={onLocked} />}</ReportsGate>
+export const ReportView = ({ id }: { id: string }) => <ReportsGate>{(onLocked) => <OneReport id={id} onLocked={onLocked} />}</ReportsGate>
+
 /** Lista dos relatórios salvos: os deste aparelho e os mais recentes de todo mundo. */
-export function Reports() {
+function SavedReports({ onLocked }: { onLocked: () => void }) {
   const [mine] = useState(localReports)
   const [all, setAll] = useState<ReportMeta[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -41,6 +99,7 @@ export function Reports() {
       setAll((old) => [...(before ? (old ?? []) : []), ...page])
       setMore(page.length >= 50)
     } catch (err) {
+      if (err instanceof ReportsLocked) return onLocked()
       setError(err instanceof Error ? err.message : String(err))
     }
   }
@@ -52,8 +111,11 @@ export function Reports() {
     <>
       <h1>Relatórios salvos</h1>
       <p>
-        Toda análise de replay e todo resultado do Smurf Detector ficam salvos já calculados, com um link permanente.
-        O link continua abrindo mesmo depois que o aomstats apagar o replay.
+        Os relatórios com link permanente ficam aqui, já calculados. O link continua abrindo mesmo depois que o aomstats
+        apagar o replay, e só abre com a senha.{' '}
+        <button className="linklike" onClick={onLocked}>
+          Bloquear neste aparelho
+        </button>
       </p>
 
       <h2>Salvos neste aparelho</h2>
@@ -73,15 +135,18 @@ export function Reports() {
 }
 
 /** Um relatório salvo (#/relatorio/<id>). */
-export function ReportView({ id }: { id: string }) {
+function OneReport({ id, onLocked }: { id: string; onLocked: () => void }) {
   const [report, setReport] = useState<SavedReport | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     setReport(null)
     setError(null)
-    loadReport(id).then(setReport, (err: unknown) => setError(err instanceof Error ? err.message : String(err)))
-  }, [id])
+    loadReport(id).then(setReport, (err: unknown) => {
+      if (err instanceof ReportsLocked) onLocked()
+      else setError(err instanceof Error ? err.message : String(err))
+    })
+  }, [id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error)
     return (

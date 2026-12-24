@@ -579,3 +579,7 @@ td.bad, span.bad { color: var(--loss); }
 .pill.warn { background: var(--warn); color: #1a1405; border-radius: 99px; padding: 0 0.5rem; font-size: 0.8rem; font-weight: 600; }
 /* Andamento da análise, recolhível: resumo com círculos e % geral sempre à vista */
 @property --p { syntax: "<percentage>"; inherits: false; initial-value: 0%; }
+
+/* Senha dos relatórios. */
+.report-lock { max-width: 360px; margin: 3rem auto; display: grid; gap: 0.6rem; }
+.report-lock p { margin: 0; }

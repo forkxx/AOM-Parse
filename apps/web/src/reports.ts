@@ -1,7 +1,7 @@
 /**
  * Relatórios salvos: cada análise (replay ou Smurf Detector) é gravada já calculada no banco D1, atrás do proxy, e
  * ganha um link permanente `#/relatorio/<id>`. O id vem do conteúdo, então salvar o mesmo relatório de novo devolve o
- * mesmo link. Os ids salvos neste aparelho ficam também no localStorage, para a lista "Salvos neste aparelho".
+ * mesmo link. Para abrir ou listar é preciso a senha, conferida no servidor. Os ids salvos neste aparelho ficam também no localStorage, para a lista "Salvos neste aparelho".
  */
 import { useEffect, useState } from 'react'
 import { AOMSTATS, BASE } from './api'
@@ -33,7 +33,52 @@ export const MAX_REPORT_TEXT = 6_000_000
 export const MAX_REPORT_BYTES = 1_800_000
 const MAX_REPORT_GZ = Math.floor((MAX_REPORT_BYTES * 3) / 4)
 
-export const reportUrl = (id: string) => `${location.origin}${location.pathname}#/relatorio/${id}`
+/** Página própria dos relatórios (vite.config.ts): a mesma do site, sem o nome dele no título e na prévia do link. */
+export const reportUrl = (id: string) => `${location.origin}${import.meta.env.BASE_URL}relatorio.html#/relatorio/${id}`
+
+const ACCESS_KEY = 'aom-parse:chave-relatorios'
+/** Na memória também, para o modo privado (sem localStorage). */
+let accessKey: string | null = null
+
+/** A chave (não a senha) guardada neste aparelho, ou null. */
+export function reportKey(): string | null {
+  try {
+    return accessKey ?? localStorage.getItem(ACCESS_KEY)
+  } catch {
+    return accessKey
+  }
+}
+
+function setReportKey(key: string | null) {
+  accessKey = key
+  try {
+    if (key) localStorage.setItem(ACCESS_KEY, key)
+    else localStorage.removeItem(ACCESS_KEY)
+  } catch {
+    // Sem localStorage: vale até fechar a aba.
+  }
+}
+
+export const lockReports = () => setReportKey(null)
+
+/** O servidor recusou a chave: falta a senha, ou ela mudou. */
+export class ReportsLocked extends Error {}
+
+async function getReports(path: string, key = reportKey()): Promise<Response> {
+  const res = await fetch(`${BASE}/reports${path}`, key ? { headers: { Authorization: `Bearer ${key}` } } : undefined)
+  if (res.status === 401) throw new ReportsLocked('Senha incorreta.')
+  if (res.status === 429) throw new Error('Muitas tentativas. Espere um minuto e tente de novo.')
+  return res
+}
+
+/** Confere a senha no servidor e guarda a chave neste aparelho. */
+export async function unlockReports(password: string): Promise<void> {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`relatorios:${password.trim()}`))
+  const key = [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  const res = await getReports('/check', key)
+  if (!res.ok) throw new Error(`O servidor respondeu ${res.status}.`)
+  setReportKey(key)
+}
 
 export function localReports(): ReportMeta[] {
   try {
@@ -84,7 +129,7 @@ export async function saveReport(kind: ReportKind, title: string, data: unknown)
 }
 
 export async function loadReport<T = unknown>(id: string): Promise<SavedReport<T>> {
-  const res = await fetch(`${BASE}/reports/${encodeURIComponent(id)}`)
+  const res = await getReports(`/${encodeURIComponent(id)}`)
   if (res.status === 404) throw new Error('Relatório não encontrado.')
   if (!res.ok) throw new Error(`O servidor respondeu ${res.status}.`)
   return (await res.json()) as SavedReport<T>
@@ -92,7 +137,7 @@ export async function loadReport<T = unknown>(id: string): Promise<SavedReport<T
 
 export async function listReports(before?: number): Promise<ReportMeta[]> {
   const q = before ? `?before=${before}` : ''
-  const res = await fetch(`${BASE}/reports${q}`)
+  const res = await getReports(q)
   if (!res.ok) throw new Error(`O servidor respondeu ${res.status}.`)
   return ((await res.json()) as { reports: ReportMeta[] }).reports
 }

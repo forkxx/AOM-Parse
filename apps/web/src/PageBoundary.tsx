@@ -21,7 +21,7 @@ function reloadOnce(): boolean {
 /** A página publicada agora usa outros arquivos? (O site foi atualizado com esta aba aberta.) */
 async function newVersion(): Promise<boolean> {
   try {
-    const html = await (await fetch(import.meta.env.BASE_URL, { cache: 'no-cache' })).text()
+    const html = await (await fetch(location.pathname, { cache: 'no-cache' })).text()
     const main = [...document.querySelectorAll<HTMLScriptElement>('script[type=module][src]')].map((s) => s.getAttribute('src')!)
     return main.length > 0 && main.some((src) => !html.includes(src))
   } catch {

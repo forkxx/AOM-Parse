@@ -9,3 +9,10 @@ workers_dev = true
 # Dispara a coleta de hora em hora (veja dispatchCollector no Worker). Precisa do secret GITHUB_DISPATCH_TOKEN.
 [triggers]
 crons = ["17 * * * *"]
+
+# Tentativas de senha dos relatórios: 30 leituras por minuto por IP (reportsDenied no Worker).
+[[unsafe.bindings]]
+name = "REPORTS_LIMIT"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 30, period = 60 }

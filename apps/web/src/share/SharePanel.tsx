@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { preloadImage } from '../ui/gameArt'
-import { FORMATS, canvasToBlob, loadAssets, renderToCanvas, slug, type Assets, type Ctx, type Format } from './canvas'
+import { FORMATS, canvasToBlob, loadFonts, renderToCanvas, slug, type Ctx, type Format } from './canvas'
 import type { ReportPage } from './ShareReport'
 
 type Rendered = { page: number; format: Format; url: string; blob: Blob; name: string }
@@ -12,18 +12,18 @@ export function SharePanel({ pages, fileName, art }: { pages: ReportPage[]; file
   const pagesRef = useRef(pages)
   pagesRef.current = pages
   const many = pages.length > 1
-  const base = `aom-parse-${slug(fileName)}`
+  const base = `relatorio-${slug(fileName)}`
 
   useEffect(() => {
     let alive = true
     const urls: string[] = []
     ;(async () => {
       try {
-        const [assets] = await Promise.all([loadAssets(), Promise.all(artKey.split('|').filter(Boolean).map(preloadImage))])
+        await Promise.all([loadFonts(), Promise.all(artKey.split('|').filter(Boolean).map(preloadImage))])
         const out: Rendered[] = []
         for (const [i, page] of pagesRef.current.entries()) {
           for (const format of FORMATS) {
-            const canvas = renderToCanvas(format, (ctx, f) => page.draw(ctx, f, assets))
+            const canvas = renderToCanvas(format, page.draw)
             const blob = await canvasToBlob(canvas)
             const url = URL.createObjectURL(blob)
             urls.push(url)
@@ -64,7 +64,7 @@ export function SharePanel({ pages, fileName, art }: { pages: ReportPage[]; file
 
   async function share(list: Rendered[]) {
     try {
-      await navigator.share({ files: list.map((r) => new File([r.blob], r.name, { type: 'image/png' })), title: 'AOM Parse' })
+      await navigator.share({ files: list.map((r) => new File([r.blob], r.name, { type: 'image/png' })), title: 'Relatório' })
     } catch {
       // Cancelado pelo usuário.
     }

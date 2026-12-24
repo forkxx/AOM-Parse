@@ -8,13 +8,11 @@ import { heat } from '../ui/charts'
 import {
   BODY,
   DISPLAY,
-  FOOTER_H,
   GOLD,
   MUTED,
   SOFT,
   TEXT,
   bar,
-  drawFooter,
   drawHeader,
   ellipsis,
   font,
@@ -25,7 +23,6 @@ import {
   rgba,
   todayLabel,
   wrap,
-  type Assets,
   type Ctx,
   type Format,
 } from './canvas'
@@ -62,7 +59,7 @@ const LEVEL_COLORS: Record<string, [string, string]> = {
 }
 
 /** Moldura comum: fundo, cabeçalho com a página, nomes, título da seção, aviso e rodapé. Devolve a área livre. */
-function frame(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page: string, section: string) {
+function frame(ctx: Ctx, f: Format, d: SmurfPairData, page: string, section: string) {
   const W = f.width
   const H = f.height
   const pad = f.id === 'wide' ? 84 : 64
@@ -70,7 +67,7 @@ function frame(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page: stri
   const footBottom = H - (f.id === 'stories' ? 120 : 44)
   const cw = W - pad * 2
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', `${page}  ·  ${d.date ?? todayLabel()}`)
+  drawHeader(ctx, pad, top, cw, 'SMURF DETECTOR', `${page}  ·  ${d.date ?? todayLabel()}`)
   const base = f.id === 'stories' ? 92 : f.id === 'wide' ? 96 : 76
   const nameY = top + 68 + 26 + base * 0.85
   const size = namesLine(ctx, d.a, d.b, pad, nameY, cw, base)
@@ -81,9 +78,8 @@ function frame(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page: stri
   ctx.textBaseline = 'alphabetic'
   ctx.fillText(section, pad, y + 8)
   y += f.id === 'square' ? 30 : 44
-  const caveatY = footBottom - FOOTER_H - 26
+  const caveatY = footBottom - 26
   caveat(ctx, pad, caveatY, f.id === 'square' ? 22 : 24)
-  drawFooter(ctx, assets, pad, footBottom, cw)
   return { x: pad, y, w: cw, bottom: caveatY - 40 }
 }
 
@@ -225,8 +221,8 @@ function dumbbells(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number, y:
   return cy - y
 }
 
-export function drawSmurfSignature(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '2/3') {
-  const area = frame(ctx, f, d, assets, page, 'HÁBITOS LADO A LADO')
+export function drawSmurfSignature(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, page = '2/3') {
+  const area = frame(ctx, f, d, page, 'HÁBITOS LADO A LADO')
   const { x, w, bottom } = area
   let y = area.y
   const note = 'Valor real de cada conta. Em vermelho, as diferenças grandes.'
@@ -414,8 +410,8 @@ function setupTable(ctx: Ctx, d: SmurfPairData, e: SmurfPairExtras, x: number, y
   return h
 }
 
-export function drawSmurfDetails(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '3/3') {
-  const area = frame(ctx, f, d, assets, page, 'O QUE BATEU E O QUE NÃO BATEU')
+export function drawSmurfDetails(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, page = '3/3') {
+  const area = frame(ctx, f, d, page, 'O QUE BATEU E O QUE NÃO BATEU')
   const { x, w, bottom } = area
   let y = area.y
   if (f.id === 'stories') {
@@ -441,8 +437,8 @@ export function drawSmurfDetails(ctx: Ctx, f: Format, d: SmurfPairData, e: Smurf
 }
 
 /** Página 4: eAPM médio de cada conta por deus, em barras agrupadas (mesma escala), com o nº de replays. */
-export function drawSmurfGodEapm(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '4/4') {
-  const area = frame(ctx, f, d, assets, page, 'eAPM POR DEUS')
+export function drawSmurfGodEapm(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, page = '4/4') {
+  const area = frame(ctx, f, d, page, 'eAPM POR DEUS')
   const { x, w, bottom } = area
   let y = area.y
   const rows = e.godEapm ?? []
@@ -514,8 +510,8 @@ export function drawSmurfGodEapm(ctx: Ctx, f: Format, d: SmurfPairData, e: Smurf
 }
 
 /** Última página: todos os nomes que cada conta já usou. Os que não couberem são contados na última linha. */
-export function drawSmurfNames(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '5/5') {
-  const { x, y, w, bottom } = frame(ctx, f, d, assets, page, 'NOMES QUE CADA CONTA JÁ USOU')
+export function drawSmurfNames(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, page = '5/5') {
+  const { x, y, w, bottom } = frame(ctx, f, d, page, 'NOMES QUE CADA CONTA JÁ USOU')
   if (!e.names) return
   const lists = [
     { shown: d.a, names: e.names.a, color: COLOR_A },

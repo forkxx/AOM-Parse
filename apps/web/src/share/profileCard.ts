@@ -6,13 +6,11 @@ import {
   circleImage,
   BODY,
   DISPLAY,
-  FOOTER_H,
   GOLD,
   MUTED,
   SOFT,
   TEXT,
   bar,
-  drawFooter,
   drawHeader,
   ellipsis,
   fitSize,
@@ -24,7 +22,6 @@ import {
   shadowText,
   sparkline,
   todayLabel,
-  type Assets,
   type Ctx,
   type Format,
 } from './canvas'
@@ -245,7 +242,7 @@ function identity(ctx: Ctx, d: ProfileCardData, x: number, y: number, w: number,
   return h
 }
 
-export function drawProfileCard(ctx: Ctx, f: Format, d: ProfileCardData, assets: Assets) {
+export function drawProfileCard(ctx: Ctx, f: Format, d: ProfileCardData) {
   const W = f.width
   const H = f.height
   paintBackground(ctx, W, H)
@@ -253,33 +250,31 @@ export function drawProfileCard(ctx: Ctx, f: Format, d: ProfileCardData, assets:
     const pad = 64
     const cw = W - pad * 2
     const footBottom = H - 120
-    drawHeader(ctx, assets, pad, 110, cw, 'PERFIL DO JOGADOR', todayLabel())
+    drawHeader(ctx, pad, 110, cw, 'PERFIL DO JOGADOR', todayLabel())
     let y = 110 + 68 + 50
     y += identity(ctx, d, pad, y, cw, 104, 1) + 34
     y += keysPanel(ctx, d, pad, y, cw, 1) + 28
     y += habitsPanel(ctx, d, pad, y, cw, 1) + 28
     y += numbersRow(ctx, d, pad, y, cw, 1, 2) + 28
-    const left = footBottom - FOOTER_H - 30 - y
+    const left = footBottom - 30 - y
     if (left > 150) apmPanel(ctx, d, pad, y, cw, Math.min(320, left), 1)
-    drawFooter(ctx, assets, pad, footBottom, cw)
   } else if (f.id === 'square') {
     const pad = 56
     const s = 0.8
     const cw = W - pad * 2
     const footBottom = H - 40
-    drawHeader(ctx, assets, pad, 48, cw, 'PERFIL DO JOGADOR', todayLabel(), 0.85)
+    drawHeader(ctx, pad, 48, cw, 'PERFIL DO JOGADOR', todayLabel(), 0.85)
     let y = 48 + 58 + 30
     y += identity(ctx, d, pad, y, cw, 78, s) + 22
     y += keysPanel(ctx, d, pad, y, cw, s, 78) + 20
     y += habitsPanel(ctx, d, pad, y, cw, s, 2) + 20
-    if (footBottom - FOOTER_H * 0.85 - 20 - y >= 118 * 0.7) numbersRow(ctx, d, pad, y, cw, 0.7)
-    drawFooter(ctx, assets, pad, footBottom, cw, undefined, 0.85)
+    if (footBottom - 20 - y >= 118 * 0.7) numbersRow(ctx, d, pad, y, cw, 0.7)
   } else {
     const pad = 80
     const cw = W - pad * 2
     const footBottom = H - 40
     const s = 0.9
-    drawHeader(ctx, assets, pad, 52, cw, 'PERFIL DO JOGADOR', todayLabel())
+    drawHeader(ctx, pad, 52, cw, 'PERFIL DO JOGADOR', todayLabel())
     const top = 52 + 68 + 36
     const gap = 40
     const lw = cw * 0.52
@@ -290,8 +285,7 @@ export function drawProfileCard(ctx: Ctx, f: Format, d: ProfileCardData, assets:
     numbersRow(ctx, d, pad, y, lw, 0.78)
     const rx = pad + lw + gap
     const hh = habitsPanel(ctx, d, rx, top, rw, s)
-    const left = footBottom - FOOTER_H - 28 - (top + hh + 24)
+    const left = footBottom - 28 - (top + hh + 24)
     if (left > 160) apmPanel(ctx, d, rx, top + hh + 24, rw, Math.min(300, left), s)
-    drawFooter(ctx, assets, pad, footBottom, cw)
   }
 }
