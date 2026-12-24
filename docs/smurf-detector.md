@@ -373,3 +373,22 @@ Com 1 alarme falso em 10 mil o resultado é misto: sobe com 1 e 3 partidas e cai
 **O que não ajudou:** descontar o deus, a duração ou o tamanho do time; juntar a curva de APM; normalizar pela lista de contas mais parecidas; e usar a configuração do PC (texturas, treino automático, controle), que melhora o reconhecimento da mesma conta mas não o de contas diferentes da mesma pessoa. Pôr os 10 primeiros minutos na constância deu resultado misto, e só metade das partidas do banco tem esse trecho: vale repetir quando a coleta terminar de relê-las.
 
 **Troca de modelo.** O índice do banco só ganha as 120 dimensões no cálculo diário seguinte. Até lá, `isCurrentConstancy` percebe que são modelos diferentes, e a comparação com o banco usa só a soma dos hábitos.
+
+## As 7 contas do Balerion (24/12/2026)
+
+Max confirmou mais cinco contas do Balerion/Caraxes: 手紙を手放す, CaOK_Medeiros, Dreaming Tree, SoltaACartaJadinho e Piroca Roxa. Nenhuma tinha entrado no treino do modelo nem na escolha dos parâmetros. Agora são 25 contas de 7 pessoas e 46 pares (`smurf-labels.json`). Nos históricos das 7 contas não há partida em comum nem partidas ao mesmo tempo.
+
+**O que elas mostraram.** Cada conta já ficava à frente de todas as 1.327 outras do banco de teste, mas 10 dos 21 pares davam de 64% a 70%, com chance baixa. As contas foram jogadas em épocas diferentes, e a constância tratava os hábitos como mais fixos do que são.
+
+**Ajuste.** `FLOOR`, a incerteza que não some com mais partidas, passou de 0,1 para 0,2. A escala da nota e a curva da chance foram refeitas para 60% e 70% quererem dizer o mesmo no banco.
+
+| Medida | Antes | Agora |
+| --- | --- | --- |
+| Nota mais baixa entre os 21 pares do Balerion | 64% | 67% |
+| Pares do Balerion com 70% ou mais | 11 de 21 | 14 de 21 |
+| Pares confirmados acima de 1 alarme falso em 10 mil, 60 partidas (média por pessoa) | 99,3% | 100% |
+| Idem, 10 partidas por conta | 92% | 97% |
+| Contas fora do treino (630), outra metade reconhecida com 1 alarme falso em 10 mil | 78% | 75% |
+| Idem, 1 alarme falso em mil | 99,5% | 99,5% |
+
+**O que não entrou:** dar mais peso à soma dos hábitos (50 para 100) ajudava os pares confirmados, mas piorava o reconhecimento com 1 partida (de 58% para 54%). `FLOOR` de 0,3 ou mais não trouxe ganho claro sobre 0,2. Cuidado: o ajuste foi escolhido com os mesmos pares da tabela, e só 7 pessoas estão confirmadas.

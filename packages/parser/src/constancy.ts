@@ -67,8 +67,11 @@ const MAX_EAPM = 300
 const CLIP = 1.75
 /** Ações com que uma partida chega à metade do valor: 60 ações dizem menos que 1.500. */
 const HALF_ACTIONS = 100
-/** Incerteza que não some com mais partidas (as da mesma época se parecem mais do que deveriam). */
-const FLOOR = 0.1
+/**
+ * Incerteza que não some com mais partidas: as da mesma conta e época se parecem mais do que as da mesma pessoa em outra
+ * conta. Subiu de 0,1 para 0,2 com as 7 contas do Balerion, jogadas em épocas diferentes (24/12/2026).
+ */
+const FLOOR = 0.2
 
 const TRANSFORMS: Record<Transform, (x: number) => number> = {
   id: (x) => x,
@@ -190,17 +193,17 @@ const BASE_WEIGHT = 50
  */
 const SCALE: readonly (readonly [number, number])[] = [
   [-1000, 0],
-  [-330, 0.1],
-  [-102, 0.3],
-  [-22, 0.42],
-  [-6, 0.46],
-  [14, 0.53],
-  [37, 0.6],
+  [-191, 0.1],
+  [-59, 0.3],
+  [-5, 0.42],
+  [7, 0.46],
+  [22, 0.53],
+  [41, 0.6],
   [62, 0.7],
-  [95, 0.8],
-  [150, 0.9],
-  [230, 0.97],
-  [400, 1],
+  [85, 0.8],
+  [130, 0.9],
+  [195, 0.97],
+  [340, 1],
 ]
 
 function interpolate(x: number, from: 0 | 1): number {
@@ -224,5 +227,5 @@ export const withConstancy = (base: number, evidence: number) => interpolate(evi
  * nota. Só vale para notas com constância (perfil Padrão). Nunca passa de 95%: a semelhança é um indício, não uma prova.
  */
 export function samePersonChance(score: number): number {
-  return 0.95 / (1 + Math.exp(-0.16 * (interpolate(score, 1) - 62)))
+  return 0.95 / (1 + Math.exp(-0.17 * (interpolate(score, 1) - 62)))
 }
