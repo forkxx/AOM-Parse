@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { compareProfiles, hotkeyFeatures, hotkeySimilarity, type GroupResult, type ProfileFingerprint } from '@aom-parse/parser'
+import { compareProfiles, scoreProfiles, hotkeyFeatures, hotkeySimilarity, type GroupResult, type ProfileFingerprint } from '@aom-parse/parser'
 import { MODERATE, SHORT_LABEL, STRONG, godLabel, plural } from './smurfInsights'
 import { fetchBehaviorIndex, fetchHotkeyIndex, similarInDb } from './aomstats'
 import { KeysCard } from './SmurfVisuals'
@@ -8,7 +8,7 @@ import { ShareReport } from './share/ShareReport'
 import { HABITS } from './habits'
 import type { ReportDrawer } from './share/ShareReport'
 import { prettyMap } from './share/names'
-import { duration } from './pages/Analyze'
+import { duration } from './duration'
 import { GodPortrait } from './ui/gods'
 import { godImage } from './ui/gameArt'
 import { useWeightProfile } from './weightProfile'
@@ -116,7 +116,7 @@ const FEW = 3
 /** Filtro "5+ replays". */
 const ENOUGH = 5
 
-type Similar = { id: number; name: string; replays: number | null; score: number; country?: string | null; why?: string }
+type Similar = { id: number; name: string; replays: number | null; score: number; country?: string | null; why?: string; other?: ProfileFingerprint }
 type CountryFilter = 'all' | 'same' | 'other'
 type Source = 'behavior' | 'db' | 'hotkeys'
 const cc = (c: string | null | undefined) => (c ? c.toUpperCase() : null)
@@ -207,8 +207,8 @@ export function SimilarAccounts({
             continue
           }
           const other: ProfileFingerprint = { key: String(id), profileId: id, name: accName, replays: [], civs: new Map(), features }
-          const cmp = compareProfiles(profile, other, undefined, { behaviorOnly: true, profile: weights })
-          list.push({ id, name: accName, replays, country: cc(c), score: cmp.score, why: whyAlike(cmp.groups) })
+          // Só a nota aqui (~3x mais rápido); o motivo é calculado para as contas que aparecem.
+          list.push({ id, name: accName, replays, country: cc(c), score: scoreProfiles(profile, other, { behaviorOnly: true, profile: weights }), other })
         }
         list.sort((a, b) => b.score - a.score)
         // A lista inteira fica guardada: os filtros escolhem as 25 (até 50) depois.
@@ -243,6 +243,7 @@ export function SimilarAccounts({
           .slice(0, TOP_MAX)
       : []
   const shown = all ? pool : pool.slice(0, TOP)
+  const whyOf = (o: ProfileFingerprint) => whyAlike(compareProfiles(profile, o, undefined, { behaviorOnly: true, profile: weights }).groups) ?? ''
   const scope = filter === 'same' ? ` de ${own}` : filter === 'other' ? ` de fora de ${own}` : ''
   return (
     <div className="pair-viz similar-accounts">
@@ -339,7 +340,7 @@ export function SimilarAccounts({
                         {s.country ? `${s.country} · ` : ''}
                         {s.replays == null ? '? replays' : plural(s.replays, 'replay')}
                       </span>
-                      <div className="muted small">{k === 'few' ? `só ${plural(s.replays ?? 0, 'replay')}: nota pouco confiável` : (s.why ?? '')}</div>
+                      <div className="muted small">{k === 'few' ? `só ${plural(s.replays ?? 0, 'replay')}: nota pouco confiável` : (s.why ?? (s.other ? whyOf(s.other) : ''))}</div>
                     </div>
                     <span className="bar">
                       <span className={`fill ${k === 'few' ? 'weak' : k}`} style={{ width: `${Math.round(s.score * 100)}%` }} />

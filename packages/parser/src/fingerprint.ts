@@ -1192,6 +1192,8 @@ const CIV_WEIGHT = 1
 export type CivNamer = (civId: number) => string
 
 export interface CompareOptions {
+  /** Máximo de partidas usadas na constância de uma conta com ela mesma (selfSimilarity). Sem valor, todas. */
+  selfSample?: number
   /**
    * Só padrões de comportamento (grupos de controle, comandos, ritmo, filas, cliques, abertura): sem os deuses escolhidos.
    * Usado para comparar o jogador de um replay com uma conta, onde o deus daquela partida não diz nada.
@@ -1439,7 +1441,11 @@ export function rankAgainst(target: ProfileFingerprint, others: ProfileFingerpri
 
 export function selfSimilarity(p: ProfileFingerprint, civName?: CivNamer, opts?: CompareOptions): number | null {
   if (p.replays.length < 2) return null
-  const singles = p.replays.map((r, i) => aggregateFingerprints(`${p.key}#${i}`, [r]))
+  // `selfSample`: no navegador, no máximo este número de partidas, espalhadas pela conta. A conta cresce com o quadrado.
+  const max = opts?.selfSample ?? Infinity
+  const n = p.replays.length
+  const replays = n <= max ? p.replays : Array.from({ length: max }, (_, i) => p.replays[Math.floor((i * n) / max)]!)
+  const singles = replays.map((r, i) => aggregateFingerprints(`${p.key}#${i}`, [r]))
   const scores: number[] = []
   for (let i = 0; i < singles.length; i++)
     for (let j = i + 1; j < singles.length; j++) scores.push(scoreProfiles(singles[i]!, singles[j]!, opts))

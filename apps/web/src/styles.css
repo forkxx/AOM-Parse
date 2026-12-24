@@ -126,7 +126,7 @@ main { max-width: 1000px; margin: 0 auto; padding: 2rem; }
 
 /* Sugestão 18: cada aba e cada resultado entram com fade e um leve deslize. */
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.page { animation: rise 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+.page { min-height: calc(100vh - var(--header-h)); animation: rise 0.4s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 .result, .pair, .match, .charts > * { animation: rise 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -1035,7 +1035,10 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
 .results-skeleton .sk-row i { height: 84px; border-radius: 12px; }
 .results-skeleton .sk-card { margin-top: 1rem; padding: 1.2rem; border-radius: 12px; border: 1px solid var(--border); display: grid; gap: 0.7rem; }
 .results-skeleton .sk-card b { height: 14px; border-radius: 6px; }
-.results-skeleton i, .results-skeleton b { display: block; background: linear-gradient(90deg, var(--panel), var(--panel-2), var(--panel)); background-size: 200% 100%; animation: sk-shine 1.4s ease-in-out infinite; }
+.results-skeleton i, .results-skeleton b { display: block; background: var(--panel-2); }
+/* Só opacidade no bloco inteiro: a placa de vídeo anima sozinha. O brilho que corria repintava 7 blocos por quadro. */
+.results-skeleton { animation: sk-pulse 1.6s ease-in-out infinite alternate; }
+@keyframes sk-pulse { from { opacity: 0.55; } to { opacity: 1; } }
 @keyframes sk-shine { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 @media (prefers-reduced-motion: reduce) { .analysis-steps li.step-now i, .results-skeleton i, .results-skeleton b { animation: none; } .sn-progress i { transition: none; } }
 /* 29: matriz */
@@ -1144,3 +1147,12 @@ td.bad, span.bad { color: var(--loss); }
 .weight-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; margin: 0.6rem 0 0.9rem; }
 .weight-picker .weight-summary { flex-basis: 100%; }
 @media print { .weight-picker .view-toggle { display: none; } }
+
+/* Relatório do par: o que está fora da tela não é medido nem pintado até chegar perto (só na tela; na impressão, tudo). */
+@media screen {
+  .pair > *:not(.section-nav):not(.pair-head):not(#veredito), .smurf-rankings > .card, .measured { content-visibility: auto; contain-intrinsic-size: auto 420px; }
+}
+@media (max-width: 720px) {
+  .topbar, .bottom-nav { backdrop-filter: none; -webkit-backdrop-filter: none; background: var(--bg-deep); }
+  body::before { display: none; }
+}

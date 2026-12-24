@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect, useState, type ComponentType } from 'react'
 import { Home } from './pages/Home'
 const Analyze = lazy(() => import('./pages/Analyze').then((m) => ({ default: m.Analyze })))
-const Profile = lazy(() => import('./pages/Profile').then((m) => ({ default: m.Profile })))
+const Profile = lazy(() => Promise.all([import('./pages/Profile'), loadConstancyModel()]).then(([m]) => ({ default: m.Profile })))
 const Docs = lazy(() => import('./pages/Docs').then((m) => ({ default: m.Docs })))
-const SmurfDetector = lazy(() => import('./pages/SmurfDetector').then((m) => ({ default: m.SmurfDetector })))
+const SmurfDetector = lazy(() => Promise.all([import('./pages/SmurfDetector'), loadConstancyModel()]).then(([m]) => ({ default: m.SmurfDetector })))
 const Reports = lazy(() => import('./pages/Reports').then((m) => ({ default: m.Reports })))
 const ReportView = lazy(() => import('./pages/Reports').then((m) => ({ default: m.ReportView })))
 const Collections = lazy(() => import('./pages/Collections').then((m) => ({ default: m.Collections })))
+import { loadConstancyModel } from './constancyModel'
 import { InstallButton } from './InstallButton'
 import { ToastProvider } from './ui/Toast'
 import { DbFullNotice } from './DbFullNotice'

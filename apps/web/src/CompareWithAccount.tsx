@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { loadConstancyModel } from './constancyModel'
 import { KNOWN_CIVS, aggregateFingerprints, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 import type { ReplayLite } from './replayLite'
 import { parseProfileId } from './profileId'
@@ -33,6 +34,7 @@ export function CompareWithAccount({ replay }: { replay: Pick<ReplayLite, 'print
     setBusy(true)
     setResult(null)
     try {
+      await loadConstancyModel()
       const acc = await loadAccountPrints(id, count, { skip: (f) => sameGame(f, mine), onProgress: (text) => setStatus({ text }) })
       if (!acc.prints.length) {
         setStatus({ text: `Nenhum replay da conta ${id} pôde ser lido (aomstats, World's Edge e banco).`, error: true })

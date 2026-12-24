@@ -45,7 +45,9 @@ self.addEventListener('fetch', (event) => {
   // A página (index.html) é revalidada no servidor: o GitHub Pages manda cache de 10 min, e o navegador abria a
   // versão anterior do site por até 10 min depois de uma publicação. Os outros arquivos têm hash no nome.
   const network = request.mode === 'navigate' ? fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(request)
-  event.respondWith(
+  // Sinal ruim: depois de 2,5 s sem resposta, abre a última versão guardada; a nova fica para a próxima visita.
+  const patience = request.mode === 'navigate' ? new Promise((ok) => setTimeout(ok, 2500)).then(() => caches.match(request)) : null
+  const answer = 
     network
       .then((response) => {
         if (response.ok) {
@@ -62,6 +64,7 @@ self.addEventListener('fetch', (event) => {
           if (shell) return shell
         }
         return Response.error()
-      }),
-  )
+      })
+  event.respondWith(patience ? Promise.race([answer, patience.then((hit) => hit ?? answer)]) : answer)
+  if (patience) event.waitUntil(answer.catch(() => {}))
 })
