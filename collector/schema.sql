@@ -127,31 +127,13 @@ CREATE TABLE IF NOT EXISTS profiles (
 );
 CREATE INDEX IF NOT EXISTS profiles_name ON profiles (name);
 
--- As contas mais parecidas com cada conta (só contas com pelo menos 3 partidas). together = partidas em que as duas
--- estavam juntas (contra ou no mesmo time), o que pesa contra serem a mesma pessoa.
-CREATE TABLE IF NOT EXISTS similar (
-  profile_id INTEGER NOT NULL,
-  rank INTEGER NOT NULL,
-  other_id INTEGER NOT NULL,
-  score REAL NOT NULL,
-  together INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (profile_id, rank)
-);
-
 -- Região estimada de cada conta pelo servidor das partidas e o país dos outros jogadores (docs/regiao-pelo-servidor.md).
 -- Calculada junto com as semelhanças. votes: JSON {continente: votos fortes}.
--- Mais parecidas de cada conta, por par (substitui `similar`, que tinha a posição na chave e regravava a lista inteira
--- quando uma conta subia). WITHOUT ROWID: a chave é a própria tabela, então cada linha gravada conta uma vez só.
-CREATE TABLE IF NOT EXISTS similar_pairs (
-  profile_id INTEGER NOT NULL,
-  other_id INTEGER NOT NULL,
-  score REAL NOT NULL,
-  together INTEGER NOT NULL DEFAULT 0,
-  PRIMARY KEY (profile_id, other_id)
-) WITHOUT ROWID;
-
--- Mais parecidas de cada conta, uma linha por conta (substitui similar_pairs, que fica de reserva até o primeiro cálculo).
+-- Mais parecidas de cada conta, uma linha por conta (só contas com pelo menos 3 partidas).
+-- As tabelas antigas, por posição e por par, tinham até 87 mil linhas e não cabiam na cota de escrita do dia.
 -- data: JSON [[outra conta, nota, partidas juntas], ...], da mais parecida para a menos.
+DROP TABLE IF EXISTS similar;
+DROP TABLE IF EXISTS similar_pairs;
 CREATE TABLE IF NOT EXISTS similar_lists (
   profile_id INTEGER PRIMARY KEY,
   data TEXT NOT NULL
