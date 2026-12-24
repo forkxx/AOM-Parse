@@ -65,6 +65,8 @@ const VITALS = [
   ['inp', 25, 5000],
   ['fcp', 100, 20000],
   ['cls', 10, 1000],
+  // Tempo com a tela travada na visita inteira (soma do que passa de 50 ms em cada tarefa longa).
+  ['blocked', 100, 60000],
 ]
 
 const WE_API = 'https://athens-live-api.worldsedgelink.com/community/leaderboard'
@@ -820,7 +822,7 @@ async function history(request, url, env) {
     return json({ status: replace ? 'replaced' : 'saved', matchId })
   }
   if (url.pathname === '/history/vitals' && request.method === 'POST') {
-    // Web Vitals e erros mandados pelo site (amostra de 10% das visitas; erros de todas, até 3 por visita).
+    // Web Vitals e erros mandados pelo site (erros: até 3 por visita).
     const text = await request.text()
     if (text.length > 2000) return json({ error: 'grande demais' }, 413)
     let b

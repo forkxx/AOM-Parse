@@ -31,7 +31,7 @@ export { SYNC_CATEGORIES } from './envelope.js'
 
 import { decompressReplay, type Container } from './decompress.js'
 import { parseEnvelope, type Envelope } from './envelope.js'
-import { parseHeaderTree, type HeaderNode } from './header.js'
+import { findNode, nodeEnd, parseHeaderTree, type HeaderNode } from './header.js'
 import { parseBuild, parseProfileKeys, type ProfileValue } from './metadata.js'
 import { parseCommandLog, TICKS_PER_SECOND, type CommandLog } from './commands.js'
 import { EARLY_MINUTES, fingerprintPlayer, type ReplayFingerprint } from './fingerprint.js'
@@ -165,11 +165,26 @@ export interface Replay extends ReplayOverview {
   trailer?: SyncTrailer | null
 }
 
-/** Lê o replay inteiro: cabeçalho e log de comandos. */
-export async function readReplay(file: Uint8Array): Promise<Replay> {
-  const { layers, raw, data, headerOffset } = await decompressReplay(file)
+/** O começo do cabeçalho já tem tudo o que a impressão digital usa (até BG/J1/PL, os jogadores do snapshot)? */
+export function hasFingerprintNodes(data: Uint8Array): boolean {
+  try {
+    const pl = findNode(parseHeaderTree(data), 'BG/J1/PL')
+    return !!pl && nodeEnd(pl) <= data.length
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Lê o replay inteiro: cabeçalho e log de comandos. Com `printsOnly` (Smurf Detector), no navegador, o cabeçalho é
+ * descompactado só até onde a impressão digital precisa; `header`, `headerExtras` e `snapshot.entities` ficam incompletos.
+ */
+export async function readReplay(file: Uint8Array, opts: { printsOnly?: boolean } = {}): Promise<Replay> {
+  const { layers, raw, data, headerOffset } = await decompressReplay(file, opts.printsOnly ? hasFingerprintNodes : undefined)
   const overview = overviewFrom(file, layers, raw, data, headerOffset)
   const { envelope } = overview
+  // Sem o número de quem gravou no envelope, ele só aparece no fim do cabeçalho.
+  if (opts.printsOnly && !envelope.recorderPlayer) return readReplay(file)
   const commands = parseCommandLog(raw, envelope.commandLogOffset, envelope.ticks, overview.build?.number, envelope.version)
   // Envelope 5 não grava o número de lotes: vale o que foi lido.
   if (!envelope.ticks) {

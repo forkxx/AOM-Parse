@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { prefetchInOrder } from '../src/prefetch'
+import { limiter, prefetchInOrder } from '../src/prefetch'
 
 describe('prefetchInOrder', () => {
   it('entrega em ordem, com no máximo `ahead` buscas adiantadas', async () => {
@@ -27,5 +27,29 @@ describe('prefetchInOrder', () => {
       if (x.item === 2) stop = true
     }
     expect(fetched.length).toBeLessThan(6)
+  })
+})
+
+describe('limiter', () => {
+  it('roda no máximo `max` tarefas ao mesmo tempo, em ordem, mesmo quando uma falha', async () => {
+    const slot = limiter(2)
+    let running = 0
+    let peak = 0
+    const order: number[] = []
+    const out = await Promise.allSettled(
+      [0, 1, 2, 3, 4, 5].map((n) =>
+        slot(async () => {
+          order.push(n)
+          peak = Math.max(peak, ++running)
+          await new Promise((r) => setTimeout(r, 2))
+          running--
+          if (n === 1) throw new Error('falhou')
+          return n
+        }),
+      ),
+    )
+    expect(peak).toBe(2)
+    expect(order).toEqual([0, 1, 2, 3, 4, 5])
+    expect(out.map((o) => o.status === 'fulfilled')).toEqual([true, false, true, true, true, true])
   })
 })

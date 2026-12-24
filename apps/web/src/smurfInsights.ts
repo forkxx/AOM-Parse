@@ -37,6 +37,9 @@ export function plural(n: number, one: string, many = `${one}s`) {
   return `${n.toLocaleString('pt-BR')} ${n === 1 ? one : many}`
 }
 
+/** Pares de partidas sorteados para medir a constância de uma conta: com 300 partidas, todos seriam 45 mil. */
+export const SELF_PAIRS = 2000
+
 /** Nome de deus com a primeira letra maiúscula ("gaia" → "Gaia"). */
 export function godLabel(name: string) {
   return name.replace(/(^|[\s-])(\p{L})/gu, (_, sep: string, c: string) => sep + c.toUpperCase())

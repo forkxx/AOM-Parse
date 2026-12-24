@@ -9,6 +9,7 @@ const ReportView = lazy(() => import('./pages/Reports').then((m) => ({ default: 
 const Collections = lazy(() => import('./pages/Collections').then((m) => ({ default: m.Collections })))
 import { loadConstancyModel } from './constancyModel'
 import { InstallButton } from './InstallButton'
+import { PageBoundary } from './PageBoundary'
 import { ToastProvider } from './ui/Toast'
 import { DbFullNotice } from './DbFullNotice'
 import { IconDatabase, IconEye, IconHome, IconUpload, IconUser } from './ui/icons'
@@ -100,7 +101,9 @@ export function App() {
       <main>
         {/* A key faz a página entrar com a animação a cada troca de aba (sugestão 18). */}
         <div className="page" key={reportId ?? route}>
-          <Suspense fallback={<p className="muted">Carregando…</p>}>{reportId ? <ReportView id={reportId} /> : <Page />}</Suspense>
+          <PageBoundary>
+            <Suspense fallback={<p className="muted">Carregando…</p>}>{reportId ? <ReportView id={reportId} /> : <Page />}</Suspense>
+          </PageBoundary>
         </div>
       </main>
 

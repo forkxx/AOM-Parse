@@ -24,3 +24,21 @@ export async function* prefetchInOrder<T, R>(
     yield { item: items[i]!, ...out }
   }
 }
+
+/** No máximo `max` tarefas ao mesmo tempo; as outras esperam a vez na ordem em que chegaram. */
+export function limiter(max: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let running = 0
+  const waiting: (() => void)[] = []
+  return async (task) => {
+    if (running >= max) await new Promise<void>((next) => waiting.push(next))
+    else running++
+    try {
+      return await task()
+    } finally {
+      // Quem espera fica com a vez de quem saiu.
+      const next = waiting.shift()
+      if (next) next()
+      else running--
+    }
+  }
+}

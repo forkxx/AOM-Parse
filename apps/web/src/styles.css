@@ -231,6 +231,8 @@ button.button.secondary { margin-top: 1rem; }
 .notice.error { --c: var(--error); color: var(--text) !important; }
 .notice.error::before { --icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><circle cx='12' cy='12' r='9'/><path d='M9 9l6 6M15 9l-6 6'/></svg>"); }
 
+.notice-actions { margin-top: 0.75rem; }
+.notice-actions .button { margin-top: 0; }
 /* Toasts (sugestão 10). */
 .toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 50; display: flex; flex-direction: column; gap: 0.6rem; width: min(400px, calc(100vw - 2rem)); pointer-events: none; }
 @media (max-width: 720px) { .toasts { bottom: calc(76px + env(safe-area-inset-bottom)); } }

@@ -10,6 +10,7 @@ import { parseProfileId } from '../profileId'
 import {
   BlockedError,
   downloadMatchReplay,
+  cutWarning,
   fetchAllMatchRows,
   fetchLeaderboardRows,
   fetchStoredHistory,
@@ -141,9 +142,10 @@ export function Profile() {
       const targets = LEADERBOARDS.filter((lb) => !more || cursors[lb.id] != null)
       // "Todos": a lista inteira do aomstats de uma vez (sem "Carregar mais antigas").
       const everything = !more && limit === ALL
+      let cut: number[] = []
       const aomstats = (
         everything
-          ? fetchAllMatchRows(id, { onPage: (n) => setPaging(n) }).then((rows) => [rows])
+          ? fetchAllMatchRows(id, { onPage: (n) => setPaging(n), onCut: (l) => (cut = l) }).then((rows) => [rows])
           : Promise.all(targets.map((lb) => fetchLeaderboardRows(id, lb.id, more ? (cursors[lb.id] ?? undefined) : undefined)))
       ).then(
         (pages) => ({ pages, error: null as unknown }),
@@ -162,6 +164,7 @@ export function Profile() {
       const notes: string[] = []
       if (a.error) notes.push(`O aomstats não respondeu (${describe(a.error)}). Mostrando só as partidas da World's Edge (aom.gg).`)
       if (w.error) notes.push(`A World's Edge (aom.gg) não respondeu (${describe(w.error)}). Mostrando só as partidas do aomstats.`)
+      if (cut.length) notes.push(cutWarning(cut))
       setWarnings(more ? warnings : notes)
 
       const next: Record<number, number | null> = more ? { ...cursors } : {}
@@ -211,12 +214,15 @@ export function Profile() {
 
       // Partidas sem replay no aomstats: procura na World's Edge (as 30 mais recentes, de 10 em 10).
       const want = limit === ALL ? Number.POSITIVE_INFINITY : limit
-      const missing = list.filter((m) => !m.replays.length).slice(0, limit === ALL ? undefined : 30)
+      const absent = new Set(db?.absent)
+      const missing = list.filter((m) => !m.replays.length && !absent.has(m.id)).slice(0, limit === ALL ? undefined : 30)
       let available = new Set<number>()
       if (missing.length) {
         try {
-          available = await worldsEdgeAvailable(missing.map((m) => m.id), (n) =>
-            setWarnings((x) => [...x, `A World's Edge não respondeu para ${n} partidas; elas ficaram de fora.`]),
+          available = await worldsEdgeAvailable(
+            missing.map((m) => m.id),
+            (n) => setWarnings((x) => [...x, `A World's Edge não respondeu para ${n} partidas; elas ficaram de fora.`]),
+            id,
           )
         } catch (err) {
           setWarnings((x) => [...x, `Não deu para procurar replays na World's Edge (${describe(err)}).`])

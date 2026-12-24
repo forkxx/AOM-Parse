@@ -1,3 +1,4 @@
+import { PageBoundary } from '../PageBoundary'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import type { Assets, Ctx, Format } from './canvas'
 
@@ -60,9 +61,11 @@ export function ShareReport({
       </button>
       {open && error && <p className="error">Não deu para carregar o gerador de imagens: {error}</p>}
       {open && !error && (
-        <Suspense fallback={<p className="muted">Preparando as imagens…</p>}>
-          {list ? <SharePanel pages={list} fileName={fileName} art={art} /> : <p className="muted">Preparando as imagens…</p>}
-        </Suspense>
+        <PageBoundary what="as imagens">
+          <Suspense fallback={<p className="muted">Preparando as imagens…</p>}>
+            {list ? <SharePanel pages={list} fileName={fileName} art={art} /> : <p className="muted">Preparando as imagens…</p>}
+          </Suspense>
+        </PageBoundary>
       )}
     </div>
   )

@@ -104,3 +104,14 @@ export const rankInDbAsync = (query: RankRequest, opts: { signal: AbortSignal; p
     opts,
   )
 }
+
+/** Já baixa o índice do banco no Worker, para a lista de parecidos sair logo que o perfil estiver pronto. */
+export function warmBehaviorIndex() {
+  void loadConstancyModel().then(
+    () => {
+      start()?.postMessage({ kind: 'warm' } satisfies CompareRequest)
+      stopWhenIdle()
+    },
+    () => {},
+  )
+}

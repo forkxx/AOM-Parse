@@ -1,11 +1,12 @@
 /**
- * Saúde do site medida nos aparelhos das pessoas: LCP, FCP, CLS e INP (aproximado pela interação mais lenta) de 10%
- * das visitas, e mensagens de erro de JavaScript (até 3 por visita). Vai para o Worker (/history/vitals) quando a
+ * Saúde do site medida nos aparelhos das pessoas: LCP, FCP, CLS, INP (aproximado pela interação mais lenta) e tempo com a
+ * tela travada, em todas as visitas, e mensagens de erro de JavaScript (até 3 por visita). Vai para o Worker (/history/vitals) quando a
  * página fica oculta, com sendBeacon. Nenhum dado pessoal: só números, o tipo de aparelho e a mensagem do erro.
  */
 const DEFAULT_PROXY = 'https://aom-parse-proxy.smurfdoforkao.workers.dev'
 const BASE = ((import.meta.env.VITE_AOMSTATS_PROXY as string | undefined) || DEFAULT_PROXY).replace(/\/$/, '')
-const SAMPLE = 0.1
+/** Parte das visitas medida. São ~10 gravações no banco por visita: com mais de ~1.000 visitas por dia, diminuir. */
+const SAMPLE = 1
 
 function send(body: Record<string, unknown>) {
   const data = JSON.stringify({ ...body, device: matchMedia('(pointer: coarse)').matches ? 'mobile' : 'desktop' })
@@ -31,7 +32,7 @@ export function startVitals() {
   addEventListener('unhandledrejection', (e) => onError(`Promise: ${e.reason instanceof Error ? e.reason.message : String(e.reason)}`))
 
   if (Math.random() >= SAMPLE) return
-  const m: { lcp?: number; fcp?: number; cls: number; inp?: number } = { cls: 0 }
+  const m: { lcp?: number; fcp?: number; cls: number; inp?: number; blocked?: number } = { cls: 0 }
   const observe = (type: string, fn: (e: PerformanceEntry) => void, extra: Record<string, unknown> = {}) => {
     try {
       new PerformanceObserver((list) => list.getEntries().forEach(fn)).observe({ type, buffered: true, ...extra } as PerformanceObserverInit)
@@ -48,10 +49,15 @@ export function startVitals() {
     if (!shift.hadRecentInput) m.cls += shift.value
   })
   observe('event', (e) => (m.inp = Math.max(m.inp ?? 0, e.duration)), { durationThreshold: 40 })
+  // Tempo travado: o que passa de 50 ms em cada tarefa longa, somado na visita. O Safari não mede (fica sem amostra).
+  if (PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
+    m.blocked = 0
+    observe('longtask', (e) => (m.blocked! += e.duration - 50))
+  }
   let sent = false
   addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'hidden' || sent) return
     sent = true
-    send({ lcp: m.lcp, fcp: m.fcp, inp: m.inp, cls: Math.round(m.cls * 1000) })
+    send({ lcp: m.lcp, fcp: m.fcp, inp: m.inp, cls: Math.round(m.cls * 1000), blocked: m.blocked })
   })
 }
