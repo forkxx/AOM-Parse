@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AOMSTATS, BASE } from './aomstats'
+import { AOMSTATS, BASE } from './api'
 
 /** Resposta de GET /history/health (Worker). */
 interface Health {

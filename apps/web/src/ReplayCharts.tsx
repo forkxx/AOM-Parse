@@ -1,7 +1,7 @@
 import { useMemo, useState, type ComponentType, type CSSProperties } from 'react'
 import type { HotkeyFeatures, MatchSummary, ReplayPlayer } from '@aom-parse/parser'
 import { HotkeyMatches } from './HotkeyMatches'
-import { duration } from './pages/Analyze'
+import { duration } from './duration'
 import type { EventKind, PlayerStats, TimelineEvent } from './replayStats'
 import { ERA_COLORS, KeyHeat, LineChart, type EraRow } from './ui/charts'
 import { IconBuilding, IconPower, IconTech, IconUnit } from './ui/icons'

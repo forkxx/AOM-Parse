@@ -3,6 +3,7 @@ import { KNOWN_CIVS, walk } from '@aom-parse/parser'
 import { readReplayLite } from '../readReplay'
 import type { ReplayLite } from '../replayLite'
 import { MatchReport } from '../MatchReport'
+import { duration } from '../duration'
 import { useToast } from '../ui/Toast'
 import { IconFile, IconUpload } from '../ui/icons'
 
@@ -11,11 +12,6 @@ type Result = { file: string; size: number; status: 'waiting' | 'reading' | 'don
 const kb = (n: number) => `${(n / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} KB`
 const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} MB` : kb(n))
 
-export function duration(secs: number) {
-  const m = Math.floor(secs / 60)
-  const s = Math.floor(secs % 60)
-  return `${m}:${String(s).padStart(2, '0')}`
-}
 
 const STATE_LABEL: Record<Result['status'], string> = { waiting: 'Na fila', reading: 'Lendo…', done: 'Pronto', failed: 'Erro' }
 

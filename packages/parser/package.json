@@ -3,12 +3,17 @@
   "version": "0.0.1",
   "description": "Parser de replays (.mythrec) de Age of Mythology: Retold",
   "type": "module",
+  "sideEffects": false,
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./constancyModel": {
+      "types": "./dist/constancyModel.d.ts",
+      "import": "./dist/constancyModel.js"
     }
   },
   "files": [
