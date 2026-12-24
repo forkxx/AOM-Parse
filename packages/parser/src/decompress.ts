@@ -50,6 +50,44 @@ function unzlibSized(stream: Uint8Array, declared: number): Uint8Array {
   return unzlibSync(stream)
 }
 
+/** Tamanho inicial da leitura parcial: tabelas do jogo (~13 MB), terreno e jogadores ficam quase sempre dentro disto. */
+const PARTIAL_START = 24 * 1024 * 1024
+const PARTIAL_STEP = 4 * 1024 * 1024
+
+/**
+ * Descompacta só até `enough` aceitar o que já saiu (navegador). O cabeçalho tem de 32 a 74 MB e a impressão digital usa
+ * o começo dele. null se o navegador não tiver o descompressor nativo ou o stream falhar.
+ */
+export async function inflateUntil(stream: Uint8Array, declared: number, enough: (data: Uint8Array) => boolean): Promise<Uint8Array | null> {
+  if (typeof DecompressionStream === 'undefined') return null
+  const reader = new Blob([stream.slice()]).stream().pipeThrough(new DecompressionStream('deflate')).getReader()
+  try {
+    let out = new Uint8Array(Math.min(declared, PARTIAL_START))
+    let size = 0
+    let next = PARTIAL_STEP
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return size === declared ? out.subarray(0, size) : null
+      if (size + value.length > declared) return null
+      if (size + value.length > out.length) {
+        const bigger = new Uint8Array(Math.min(declared, Math.max(out.length + 2 * PARTIAL_STEP, size + value.length)))
+        bigger.set(out.subarray(0, size))
+        out = bigger
+      }
+      out.set(value, size)
+      size += value.length
+      if (size >= next) {
+        if (enough(out.subarray(0, size))) return out.subarray(0, size)
+        next = size + PARTIAL_STEP
+      }
+    }
+  } catch {
+    return null
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+}
+
 /** Stream zlib cortado no tamanho exato, pelo descompressor nativo. null se falhar ou o tamanho não bater. */
 async function inflateExact(stream: Uint8Array, expected: number): Promise<Uint8Array | null> {
   // No Node (coletor) o zlib em C é 2,9x mais rápido que o fflate (8 replays de dez/2026: 1.161 ms → 400 ms). Os web
@@ -102,9 +140,9 @@ export const LEGACY_HEADER_OFFSET = 257
 
 /**
  * Remove as camadas de compressão de um replay: gzip opcional (.mythrec.gz) e o bloco l33t,
- * que é "l33t" + uint32 (tamanho descompactado) + stream zlib.
+ * que é "l33t" + uint32 (tamanho descompactado) + stream zlib. Com `enough`, `data` pode vir só com o começo do cabeçalho.
  */
-export async function decompressReplay(input: Uint8Array): Promise<DecompressResult> {
+export async function decompressReplay(input: Uint8Array, enough?: (data: Uint8Array) => boolean): Promise<DecompressResult> {
   const layers: Container[] = []
   let bytes = input
 
@@ -140,7 +178,9 @@ export async function decompressReplay(input: Uint8Array): Promise<DecompressRes
   // DecompressionStream nativo (2x mais rápido que o fflate) aceita o stream. Se não bater, o fflate para sozinho no fim.
   const block = l33tAt >= 4 ? reader.u32(l33tAt - 4) : 0
   const exact = block > 8 && l33tAt + block <= bytes.length ? bytes.subarray(l33tAt + 8, l33tAt + block) : null
-  const data = (exact && (await inflateExact(exact, l33tDeclaredSize))) ?? unzlibSized(bytes.subarray(l33tAt + 8), l33tDeclaredSize)
+  const data =
+    (exact && enough && (await inflateUntil(exact, l33tDeclaredSize, enough))) ||
+    ((exact && (await inflateExact(exact, l33tDeclaredSize))) ?? unzlibSized(bytes.subarray(l33tAt + 8), l33tDeclaredSize))
 
   return { layers, raw: bytes, l33tOffset: l33tAt, l33tDeclaredSize, data }
 }

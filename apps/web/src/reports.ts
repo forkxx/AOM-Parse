@@ -28,8 +28,10 @@ export type SaveState =
   | { status: 'saving' } | { status: 'saved'; id: string } | { status: 'error'; message: string }
 
 const LOCAL_KEY = 'aom-parse:relatorios'
-/** Limite do Worker (o D1 aceita até 2 MB por linha). */
+/** Limites do Worker: o relatório aberto, e o que é guardado (o D1 aceita até 2 MB por linha; o gzip vai em base64). */
+export const MAX_REPORT_TEXT = 6_000_000
 export const MAX_REPORT_BYTES = 1_800_000
+const MAX_REPORT_GZ = Math.floor((MAX_REPORT_BYTES * 3) / 4)
 
 export const reportUrl = (id: string) => `${location.origin}${location.pathname}#/relatorio/${id}`
 
@@ -56,13 +58,14 @@ const inFlight = new Map<string, Promise<string>>()
 export async function saveReport(kind: ReportKind, title: string, data: unknown): Promise<string> {
   if (BASE === AOMSTATS) throw new Error('o site está sem o servidor de relatórios')
   const body = JSON.stringify(data)
-  if (body.length > MAX_REPORT_BYTES) throw new Error('relatório grande demais para salvar')
+  if (body.length > MAX_REPORT_TEXT) throw new Error('relatório grande demais para salvar')
   const key = `${kind}|${body}`
   let p = inFlight.get(key)
   if (!p) {
     p = (async () => {
       // Comprimido (gz=1): ~6x menor no envio e no banco. text/plain evita a consulta prévia de CORS.
       const gz = await gzipText(body)
+      if (gz ? gz.size > MAX_REPORT_GZ : body.length > MAX_REPORT_BYTES) throw new Error('relatório grande demais para salvar')
       const params = new URLSearchParams({ kind, title: title.slice(0, 200), ...(gz ? { gz: '1' } : {}) })
       const res = await fetch(`${BASE}/reports?${params}`, {
         method: 'POST',

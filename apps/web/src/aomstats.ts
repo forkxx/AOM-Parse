@@ -11,9 +11,9 @@
  * (Cloudflare Worker). `VITE_AOMSTATS_PROXY` no build troca a URL; vazio cai no aomstats direto.
  */
 
-import { KNOWN_CIVS, decodeBehaviorIndex } from '@aom-parse/parser'
+import { FINGERPRINT_VERSION, KNOWN_CIVS, decodeBehaviorIndex } from '@aom-parse/parser'
 import { gzipText } from './gzip'
-import { cached } from './localCache'
+import { cached, readCopy, saveCopy } from './localCache'
 import { DB_FULL_EVENT } from './events'
 
 import { AOMSTATS, BASE } from './api'
@@ -107,35 +107,79 @@ export function mapName(raw: string): string {
   return raw.split(/[\\/]/).pop()!.replace(/\.\w+$/, '')
 }
 
+/** Uma parte do histórico: partidas com início depois de `from` e até `to` (sem `to`, até agora). */
+export interface HistoryWindow {
+  from: number
+  to?: number
+}
+
+/** Antes do acesso antecipado do jogo (27/08/2024) não há partidas. */
+const FIRST_MATCHES = 1_719_792_000
+
+/** O histórico do jogo em `n` períodos iguais, do mais novo para o mais velho. O mais velho não tem começo. */
+export function historyWindows(now: number, n: number): HistoryWindow[] {
+  const step = Math.ceil((now - FIRST_MATCHES) / n)
+  return Array.from({ length: n }, (_, i) => ({ from: i === n - 1 ? 0 : now - (i + 1) * step, ...(i ? { to: now - i * step } : {}) }))
+}
+
 /**
- * Todas as partidas da conta no aomstats: pagina cada ranking para trás até acabar (no máximo `maxPages` páginas por
- * ranking). `onPage` recebe o total de partidas encontradas até agora; `cancelled` interrompe entre páginas.
+ * Todas as partidas da conta no aomstats. Ele devolve só 10 por página, então o histórico é dividido em períodos, cada um
+ * paginado para trás, com até `parallel` pedidos ao mesmo tempo (no máximo `maxPages` páginas por ranking). `onPage` recebe
+ * o total de partidas encontradas até agora; `onCut`, os rankings em que o limite deixou partidas de fora; `cancelled`
+ * interrompe entre páginas.
  */
 export async function fetchAllMatchRows(
   profileId: number,
-  opts: { maxPages?: number; onPage?: (matches: number) => void; cancelled?: () => boolean } = {},
+  opts: {
+    maxPages?: number
+    parallel?: number
+    onPage?: (matches: number) => void
+    onCut?: (leaderboards: number[]) => void
+    cancelled?: () => boolean
+    fetchPage?: typeof fetchLeaderboardRows
+  } = {},
 ): Promise<MatchRow[]> {
+  const fetchPage = opts.fetchPage ?? fetchLeaderboardRows
+  const maxPages = opts.maxPages ?? 100
   const all: MatchRow[] = []
   const ids = new Set<number>()
+  const pages = new Map<number, number>()
+  const cut = new Set<number>()
+  const queue = historyWindows(Math.floor(Date.now() / 1000), 5).flatMap((w) => LEADERBOARDS.map((lb) => ({ lb: lb.id, w })))
+  const readWindow = async (lb: number, { from, to }: HistoryWindow) => {
+    let before = to === undefined ? undefined : to + 1
+    for (;;) {
+      if (opts.cancelled?.()) return
+      const used = pages.get(lb) ?? 0
+      if (used >= maxPages) return void cut.add(lb)
+      pages.set(lb, used + 1)
+      const rows = await fetchPage(profileId, lb, before)
+      // As linhas de outro período chegam pela busca dele: sem o filtro, o mesmo jogador entraria duas vezes.
+      const mine = rows.filter((r) => r.startgametime > from && (to === undefined || r.startgametime <= to))
+      all.push(...mine)
+      mine.forEach((r) => ids.add(r.match_id))
+      opts.onPage?.(ids.size)
+      const starts = rows.map((r) => r.startgametime).filter((t) => t > 0)
+      if (!starts.length) return
+      const next = Math.min(...starts) - 1
+      // Passou do começo do período, ou a página não anda para trás: acabou.
+      if (next <= from || (before !== undefined && next >= before)) return
+      before = next
+    }
+  }
   await Promise.all(
-    LEADERBOARDS.map(async (lb) => {
-      let before: number | undefined
-      for (let page = 0; page < (opts.maxPages ?? 40); page++) {
-        if (opts.cancelled?.()) return
-        const rows = await fetchLeaderboardRows(profileId, lb.id, before)
-        all.push(...rows)
-        rows.forEach((r) => ids.add(r.match_id))
-        opts.onPage?.(ids.size)
-        const starts = rows.map((r) => r.startgametime).filter((t) => t > 0)
-        if (!starts.length) return
-        const next = Math.min(...starts) - 1
-        // Página que não anda para trás (ou vazia): acabou.
-        if (before !== undefined && next >= before) return
-        before = next
-      }
+    Array.from({ length: opts.parallel ?? 6 }, async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) await readWindow(job.lb, job.w)
     }),
   )
+  if (cut.size) opts.onCut?.([...cut])
   return all
+}
+
+/** Aviso para quando o limite de páginas deixou partidas de fora (onCut). */
+export function cutWarning(leaderboards: number[]): string {
+  const names = LEADERBOARDS.filter((lb) => leaderboards.includes(lb.id)).map((lb) => lb.label)
+  return `A conta tem partidas demais no aomstats (${names.join(', ')}): as mais antigas ficaram de fora da lista.`
 }
 
 function playerName(row: MatchRow): string {
@@ -223,19 +267,24 @@ export async function fetchWorldsEdgeRows(profileId: number): Promise<MatchRow[]
   return Array.isArray(rows) ? rows.map((r) => ({ ...r, source: 'worldsedge' as const })) : []
 }
 
-/** Quais destas partidas têm replay na World's Edge (API oficial do jogo, a mesma do aom.gg), pelo nosso servidor. */
-export async function worldsEdgeAvailable(ids: number[], onSkip?: (skipped: number) => void): Promise<Set<number>> {
+/**
+ * Quais destas partidas têm replay na World's Edge (API oficial do jogo, a mesma do aom.gg), pelo nosso servidor. Com
+ * `profileId`, o servidor procura até 60 por pedido e lembra as antigas que não têm (StoredHistory.absent).
+ */
+export async function worldsEdgeAvailable(ids: number[], onSkip?: (skipped: number) => void, profileId?: number): Promise<Set<number>> {
   const out = new Set<number>()
   if (BASE === AOMSTATS) return out
   let skipped = 0
   let lastError = ''
-  for (let i = 0; i < ids.length; i += 10) {
-    const chunk = ids.slice(i, i + 10)
-    let res = await fetch(`${BASE}/history/we/replays?ids=${chunk.join(',')}`).catch(() => null)
+  const size = profileId ? 60 : 10
+  const url = (chunk: number[]) => `${BASE}/history/we/replays?${profileId ? `profile=${profileId}&` : ''}ids=${chunk.join(',')}`
+  for (let i = 0; i < ids.length; i += size) {
+    const chunk = ids.slice(i, i + size)
+    let res = await fetch(url(chunk)).catch(() => null)
     // A World's Edge às vezes recusa pedidos em sequência (429/5xx): espera um pouco e tenta de novo.
     for (let attempt = 1; (!res || res.status === 429 || res.status >= 500) && attempt <= 3; attempt++) {
       await new Promise((r) => setTimeout(r, 1500 * attempt))
-      res = await fetch(`${BASE}/history/we/replays?ids=${chunk.join(',')}`).catch(() => null)
+      res = await fetch(url(chunk)).catch(() => null)
     }
     if (!res || !res.ok) {
       // Um lote que falhou não derruba a busca toda: segue com os outros e avisa quantas partidas ficaram de fora.
@@ -243,10 +292,11 @@ export async function worldsEdgeAvailable(ids: number[], onSkip?: (skipped: numb
       skipped += chunk.length
       continue
     }
-    const { available } = (await res.json()) as { available: Record<string, number> }
+    const { available, failed } = (await res.json()) as { available: Record<string, number>; failed?: number[] }
+    skipped += failed?.length ?? 0
     for (const id of Object.keys(available)) out.add(Number(id))
   }
-  if (skipped && skipped === ids.length) throw new Error(`${lastError} ao procurar na World's Edge`)
+  if (skipped && skipped === ids.length) throw new Error(`${lastError || 'sem resposta'} ao procurar na World's Edge`)
   if (skipped) onSkip?.(skipped)
   return out
 }
@@ -323,6 +373,8 @@ export interface StoredHistory {
   region?: RegionInfo | null
   matches: { match_id: number; start: number; map: string; duration: number | null; leaderboard: number | null; players: MatchPlayer[]; real_id?: number | null }[]
   fingerprints: StoredFingerprint[]
+  /** Partidas que a World's Edge já respondeu que não têm replay (só no histórico longo). */
+  absent?: number[]
 }
 
 /**
@@ -345,13 +397,52 @@ export function withRealIds(h: StoredHistory): StoredHistory {
   }
 }
 
-/** Partidas guardadas da conta, com a impressão digital de todos os jogadores. null se o histórico não estiver no ar. */
+/** A cópia do histórico guardada no aparelho vale por 7 dias (o coletor pode ler de novo uma partida antiga). */
+const HISTORY_COPY_AGE = 7 * 86400
+const historyKey = (profileId: number) => `historico:${FINGERPRINT_VERSION}:${profileId}`
+
+/** Junta as partidas novas à cópia do aparelho. null se falta alguma partida guardada: é preciso baixar tudo de novo. */
+export function mergeHistory(copy: StoredHistory, news: StoredHistory & { ids?: number[] }): StoredHistory | null {
+  if (!news.ids) return null
+  const fresh = new Set(news.matches.map((m) => m.match_id))
+  const have = new Set([...fresh, ...copy.matches.map((m) => m.match_id)])
+  if (!news.ids.every((id) => have.has(id))) return null
+  const keep = new Set(news.ids)
+  const old = (id: number) => keep.has(id) && !fresh.has(id)
+  return {
+    profileId: news.profileId,
+    region: news.region,
+    absent: news.absent,
+    matches: [...news.matches, ...copy.matches.filter((m) => old(m.match_id))],
+    fingerprints: [...news.fingerprints, ...copy.fingerprints.filter((f) => old(f.match_id))],
+  }
+}
+
+/**
+ * Partidas guardadas da conta, com a impressão digital de todos os jogadores. null se o histórico não estiver no ar.
+ * O histórico longo (mais de 50 partidas) fica no aparelho: na próxima análise só as partidas novas são baixadas.
+ */
 export async function fetchStoredHistory(profileId: number, limit: number): Promise<StoredHistory | null> {
   if (BASE === AOMSTATS) return null
+  const get = async (after = 0) => {
+    const res = await fetch(`${BASE}/history/profile/${profileId}?limit=${limit}${after ? `&after=${after}` : ''}`)
+    return res.ok ? ((await res.json()) as StoredHistory & { ids?: number[] }) : null
+  }
   try {
-    const res = await fetch(`${BASE}/history/profile/${profileId}?limit=${limit}`)
-    if (!res.ok) return null
-    return withRealIds((await res.json()) as StoredHistory)
+    if (limit <= 50) {
+      const h = await get()
+      return h && withRealIds(h)
+    }
+    const copy = await readCopy<StoredHistory>(historyKey(profileId), HISTORY_COPY_AGE)
+    // Um dia de folga: uma partida recente pode ter entrado no banco depois de outra mais nova.
+    const last = copy?.value.matches.reduce((t, m) => Math.max(t, m.start), 0) ?? 0
+    const news = copy && last ? await get(last - 86400) : null
+    const merged = news && mergeHistory(copy!.value, news)
+    const full = merged ?? (await get())
+    if (!full) return null
+    // A cópia mantém a data do último download completo, para vencer mesmo com visitas todo dia.
+    void saveCopy(historyKey(profileId), full, 'historico:', 8, merged ? copy!.at : undefined)
+    return withRealIds(full)
   } catch {
     return null
   }

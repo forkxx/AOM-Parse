@@ -60,8 +60,9 @@ export async function loadAccountPrints(
   const fromDb = out.length
 
   let available = new Set<number>()
-  const missing = matches.filter((m) => !used.has(m.id) && !m.replays.length).slice(0, 30)
-  if (out.length < want && missing.length) available = await worldsEdgeAvailable(missing.map((m) => m.id)).catch(() => new Set<number>())
+  const absent = new Set(stored?.absent)
+  const missing = matches.filter((m) => !used.has(m.id) && !m.replays.length && !absent.has(m.id)).slice(0, 30)
+  if (out.length < want && missing.length) available = await worldsEdgeAvailable(missing.map((m) => m.id), undefined, profileId).catch(() => new Set<number>())
   const todo = matches.filter((m: Match) => !used.has(m.id) && (m.replays.length > 0 || available.has(m.id)))
   let fromWe = 0
   let failed = 0
