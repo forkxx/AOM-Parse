@@ -41,7 +41,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
   {
     id: DEFAULT_WEIGHT_PROFILE_ID,
     label: 'Padrão',
-    summary: 'Todos os blocos, com grupos de controle, ritmo e seleção pesando mais. Só ele usa a constância, que separa melhor pessoas diferentes.',
+    summary: 'Todos os blocos, com tipos de comando, grupos de controle e ritmo pesando mais. Só ele usa a constância, que separa melhor pessoas diferentes.',
   },
   {
     // Ciclo 3: grupos + uso dos grupos + seleção com 70% do peso. Foi o que mais separou replays de pessoas diferentes (AUC 0,923 contra 0,912 do Padrão),
