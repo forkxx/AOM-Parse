@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { fetchAllMatchRows, historyWindows, mergeHistory, type MatchRow, type StoredHistory } from '../src/aomstats'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fetchAllMatchRows, historyWindows, mergeHistory, worldsEdgeAvailable, type MatchRow, type StoredHistory } from '../src/aomstats'
 
 /** aomstats de mentira: 10 partidas por página, da mais nova para a mais velha, com duas linhas (jogadores) por partida. */
 function fakeAomstats(starts: number[]) {
@@ -64,5 +64,28 @@ describe('mergeHistory', () => {
     const news = { profileId: 1, matches: [m(3)], fingerprints: [f(3)] } as StoredHistory
     expect(mergeHistory(copy, { ...news, ids: [3, 2, 1, 5] })).toBeNull()
     expect(mergeHistory(copy, news)).toBeNull()
+  })
+})
+
+describe('worldsEdgeAvailable', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('desiste de um lote sem resposta e segue com o próximo, em vez de ficar parado', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    vi.stubGlobal('fetch', (_url: string, { signal }: { signal: AbortSignal }) =>
+      ++calls === 1
+        ? new Promise((_, fail) => signal.addEventListener('abort', () => fail(signal.reason)))
+        : Promise.resolve(new Response(JSON.stringify({ available: { 61: 5000 }, failed: [] }))),
+    )
+    const skipped: number[] = []
+    const found = worldsEdgeAvailable(Array.from({ length: 61 }, (_, i) => i + 1), (n) => skipped.push(n), 1)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect([...(await found)]).toEqual([61])
+    expect(skipped).toEqual([60])
+    expect(calls).toBe(2)
   })
 })

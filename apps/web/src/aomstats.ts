@@ -69,10 +69,17 @@ export interface Match {
 /** Erro de rede ou CORS: o navegador não deixa ver qual dos dois, então tratamos juntos. */
 export class BlockedError extends Error {}
 
-async function get(path: string): Promise<Response> {
+/** fetch que desiste (com a leitura do corpo junto) depois de `secs`: sem isto, uma conexão que some deixa a análise parada. */
+export function fetchFor(secs: number, url: string): Promise<Response> {
+  const c = new AbortController()
+  setTimeout(() => c.abort(new Error(`sem resposta em ${secs} s`)), secs * 1000)
+  return fetch(url, { signal: c.signal })
+}
+
+async function get(path: string, secs = 30): Promise<Response> {
   let res: Response
   try {
-    res = await fetch(BASE + path)
+    res = await fetchFor(secs, BASE + path)
   } catch (err) {
     throw new BlockedError(err instanceof Error ? err.message : String(err))
   }
@@ -243,7 +250,7 @@ export function replayLink(file: string): string {
 }
 
 export async function downloadReplay(file: string): Promise<Uint8Array> {
-  const res = await get(`/static/replays/${encodeURIComponent(file)}`)
+  const res = await get(`/static/replays/${encodeURIComponent(file)}`, 120)
   return new Uint8Array(await res.arrayBuffer())
 }
 
@@ -255,7 +262,7 @@ export async function fetchWorldsEdgeRows(profileId: number): Promise<MatchRow[]
   if (BASE === AOMSTATS) return []
   let res: Response
   try {
-    res = await fetch(`${BASE}/history/we/matches/${profileId}`)
+    res = await fetchFor(30, `${BASE}/history/we/matches/${profileId}`)
   } catch (err) {
     throw new BlockedError(err instanceof Error ? err.message : String(err))
   }
@@ -280,19 +287,31 @@ export async function worldsEdgeAvailable(ids: number[], onSkip?: (skipped: numb
   const url = (chunk: number[]) => `${BASE}/history/we/replays?${profileId ? `profile=${profileId}&` : ''}ids=${chunk.join(',')}`
   for (let i = 0; i < ids.length; i += size) {
     const chunk = ids.slice(i, i + size)
-    let res = await fetch(url(chunk)).catch(() => null)
+    // O servidor já tenta de novo por conta própria: 30 s sem resposta contam como falha, sem repetir o lote.
+    let late = false
+    const ask = () => {
+      const t = Date.now()
+      return fetchFor(30, url(chunk)).catch(() => ((late = Date.now() - t > 29_000), null))
+    }
+    let res = await ask()
     // A World's Edge às vezes recusa pedidos em sequência (429/5xx): espera um pouco e tenta de novo.
-    for (let attempt = 1; (!res || res.status === 429 || res.status >= 500) && attempt <= 3; attempt++) {
+    for (let attempt = 1; !late && (!res || res.status === 429 || res.status >= 500) && attempt <= 3; attempt++) {
       await new Promise((r) => setTimeout(r, 1500 * attempt))
-      res = await fetch(url(chunk)).catch(() => null)
+      res = await ask()
     }
     if (!res || !res.ok) {
       // Um lote que falhou não derruba a busca toda: segue com os outros e avisa quantas partidas ficaram de fora.
-      lastError = res ? `o servidor respondeu ${res.status}` : 'sem conexão com o servidor'
+      lastError = res ? `o servidor respondeu ${res.status}` : late ? 'o servidor demorou demais' : 'sem conexão com o servidor'
       skipped += chunk.length
       continue
     }
-    const { available, failed } = (await res.json()) as { available: Record<string, number>; failed?: number[] }
+    const body = (await res.json().catch(() => null)) as { available: Record<string, number>; failed?: number[] } | null
+    if (!body) {
+      lastError = 'a resposta do servidor veio cortada'
+      skipped += chunk.length
+      continue
+    }
+    const { available, failed } = body
     skipped += failed?.length ?? 0
     for (const id of Object.keys(available)) out.add(Number(id))
   }
@@ -311,7 +330,7 @@ export async function downloadWorldsEdgeReplay(matchId: number): Promise<Uint8Ar
     if (attempt) await new Promise((r) => setTimeout(r, 1500 * attempt))
     let res: Response
     try {
-      res = await fetch(url)
+      res = await fetchFor(120, url)
     } catch (err) {
       lastNetworkError = err
       continue
@@ -425,7 +444,7 @@ export function mergeHistory(copy: StoredHistory, news: StoredHistory & { ids?: 
 export async function fetchStoredHistory(profileId: number, limit: number): Promise<StoredHistory | null> {
   if (BASE === AOMSTATS) return null
   const get = async (after = 0) => {
-    const res = await fetch(`${BASE}/history/profile/${profileId}?limit=${limit}${after ? `&after=${after}` : ''}`)
+    const res = await fetchFor(45, `${BASE}/history/profile/${profileId}?limit=${limit}${after ? `&after=${after}` : ''}`)
     return res.ok ? ((await res.json()) as StoredHistory & { ids?: number[] }) : null
   }
   try {

@@ -93,13 +93,24 @@ async function weReplayFiles(ids) {
   return out
 }
 
+/** Tempo máximo de uma chamada à World's Edge, com as novas tentativas (o site desiste em 30 s). */
+const WE_MAX_MS = 20_000
+
 /** Chamada à World's Edge com nova tentativa em 429/5xx (a API às vezes recusa pedidos em sequência). */
 async function weFetch(path) {
+  const giveUp = Date.now() + WE_MAX_MS
   let res
   for (let attempt = 0; ; attempt++) {
-    res = await fetch(`${WE_API}/${path}`, { headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' } })
-    if (res.ok || attempt >= 3 || (res.status !== 429 && res.status < 500)) break
-    await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)))
+    res = await fetch(`${WE_API}/${path}`, {
+      headers: { 'User-Agent': 'aom-parse-proxy (+https://github.com/forkxx/aom-parse)' },
+      signal: AbortSignal.timeout(Math.max(giveUp - Date.now(), 1000)),
+    }).catch((err) => {
+      if (err.name === 'TimeoutError') throw new Error("World's Edge não respondeu a tempo")
+      throw err
+    })
+    const wait = 1000 * (attempt + 1)
+    if (res.ok || attempt >= 3 || (res.status !== 429 && res.status < 500) || Date.now() + wait > giveUp) break
+    await new Promise((r) => setTimeout(r, wait))
   }
   if (!res.ok) throw new Error(`World's Edge respondeu ${res.status}`)
   return res.json()

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import {
   FINGERPRINT_VERSION,
   GROUP_SPECS,
@@ -458,7 +458,10 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           seenMatches.add(`match:${m.id}`)
           for (const f of m.stored!) batch.push({ ...f.data, source: `match:${m.id}` })
         }
-        if (toRead.length && ids.length === 1) flush()
+        // Antes da pergunta e dos downloads, o que o banco tem já aparece.
+        if (toRead.length) flush(ids.length === 1 ? 0 : 1500)
+        // Se a pergunta aparecer, o andamento mostra que a análise está parada esperando a resposta.
+        setAccount(id, { phase: 'ask', db: fromDb.length })
         if (!(await gate.current!.need(toRead.length)) && !cancelRef.current) {
           say({ kind: 'info', text: `Perfil ${id}: ${plural(toRead.length, 'replay ficou', 'replays ficaram')} sem baixar, para economizar dados.` })
           toRead = []
@@ -783,23 +786,6 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         )}
       </div>
 
-      {askData !== null && (
-        <section className="notice warning" role="alertdialog" aria-label="Consumo de dados" ref={showQuestion}>
-          <strong>
-            Faltam {askData} replays para baixar, cerca de {(askData * REPLAY_MB).toLocaleString('pt-BR')} MB.
-          </strong>{' '}
-          Você parece estar fora do Wi-Fi. O que o nosso banco já tem não gasta quase nada.
-          <div className="row notice-actions">
-            <button type="button" className="button" onClick={() => gate.current?.reply(true)}>
-              Baixar tudo
-            </button>
-            <button type="button" className="button secondary" onClick={() => gate.current?.reply(false)}>
-              Usar só o que está no banco
-            </button>
-          </div>
-        </section>
-      )}
-
       <label
         className={`dropzone${dragging ? ' active' : ''}`}
         onDragOver={(e) => {
@@ -822,6 +808,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           accounts={accounts}
           log={log}
           saveStatus={linkState.status}
+          question={
+            askData === null ? null : <DataQuestion downloads={askData} partial={entries.length > 0} onReply={(ok) => gate.current?.reply(ok)} />
+          }
         />
       )}
       {perProfile === ALL && !busy && !entries.length && (
@@ -1091,6 +1080,27 @@ function ranking(target: ProfileFingerprint, profiles: ProfileFingerprint[], civ
   return result
 }
 
+/** Pergunta do consumo de dados, dentro do andamento: a análise só continua depois da resposta. */
+function DataQuestion({ downloads, partial, onReply }: { downloads: number; partial: boolean; onReply: (ok: boolean) => void }) {
+  return (
+    <section className="notice warning" role="alertdialog" aria-label="Consumo de dados" ref={showQuestion}>
+      <strong>
+        Faltam {downloads} replays para baixar, cerca de {(downloads * REPLAY_MB).toLocaleString('pt-BR')} MB.
+      </strong>{' '}
+      Você parece estar fora do Wi-Fi, então a análise parou aqui até você escolher.
+      {partial && ' O relatório abaixo já usa as partidas do nosso banco.'}
+      <div className="row notice-actions">
+        <button type="button" className="button" onClick={() => onReply(true)}>
+          Baixar tudo
+        </button>
+        <button type="button" className="button secondary" onClick={() => onReply(false)}>
+          Usar só o que está no banco
+        </button>
+      </div>
+    </section>
+  )
+}
+
 /** A análise espera a resposta: traz a pergunta para a tela se ela apareceu fora da vista. */
 const showQuestion = (el: HTMLElement | null) => el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
@@ -1201,7 +1211,7 @@ function ProfilesTable({
 /** Andamento de uma conta pedida na análise por perfil. */
 type AccountProgress = {
   id: number
-  phase: 'todo' | 'search' | 'read' | 'done' | 'failed'
+  phase: 'todo' | 'search' | 'ask' | 'read' | 'done' | 'failed'
   /** Partidas que já estavam no nosso banco (prontas, sem baixar nada). */
   db: number
   /** Replays baixados e lidos, de quantos faltavam. */
@@ -1214,7 +1224,7 @@ type AccountProgress = {
 /** Quanto da conta já foi feito, de 0 a 1 (buscar as partidas conta 5%, ler os replays o resto). */
 function accountFraction(a: AccountProgress): number {
   if (a.phase === 'done' || a.phase === 'failed') return 1
-  if (a.phase === 'search') return 0.05
+  if (a.phase === 'search' || a.phase === 'ask') return 0.05
   if (a.phase === 'read') return 0.05 + 0.95 * (a.total ? Math.min(a.done / a.total, 1) : 0)
   return 0
 }
@@ -1242,12 +1252,13 @@ function analysisSteps(busy: boolean, progress: { text: string; done: number; to
   const searching = accounts.filter((a) => a.phase === 'search')
   const waiting = busy && accounts.some((a) => a.phase === 'search' || a.phase === 'todo')
   const reading = busy && accounts.some((a) => a.phase === 'read')
+  const asking = busy && accounts.some((a) => a.phase === 'ask')
   const db = sum('db')
   const total = sum('total')
   return [
     { label: 'Procurar partidas', state: waiting ? 'now' : 'done', note: waiting ? (searching.find((a) => a.note)?.note ?? null) : null },
     { label: 'Partidas do nosso banco', state: db || !waiting ? 'done' : 'todo', note: db ? plural(db, 'pronta') : !waiting ? 'nenhuma' : null },
-    { label: 'Baixar e ler o que falta', state: reading ? 'now' : waiting ? 'todo' : 'done', note: total ? `${sum('done')} de ${total}` : !waiting ? 'nada a baixar' : null },
+    { label: 'Baixar e ler o que falta', state: reading || asking ? 'now' : waiting ? 'todo' : 'done', note: asking ? 'esperando a sua resposta' : total ? `${sum('done')} de ${total}` : !waiting ? 'nada a baixar' : null },
     mount,
     save,
   ]
@@ -1265,12 +1276,15 @@ function AnalysisPanel({
   accounts,
   log,
   saveStatus,
+  question,
 }: {
   busy: boolean
   progress: { text: string; done: number; total: number } | null
   accounts: AccountProgress[]
   log: Status[]
   saveStatus: SaveState['status']
+  /** Pergunta que a análise espera ser respondida (consumo de dados). */
+  question: ReactNode
 }) {
   const [open, setOpen] = useState(() => {
     try {
@@ -1299,7 +1313,7 @@ function AnalysisPanel({
         <span className="ap-chevron" aria-hidden="true">
           ▸
         </span>
-        <strong>{busy ? 'Analisando' : 'Análise concluída'}</strong>
+        <strong>{question ? 'Esperando a sua resposta' : busy ? 'Analisando' : 'Análise concluída'}</strong>
         <ol className="ap-dots analysis-steps" aria-label="Etapas">
           {steps.map((st) => (
             <li key={st.label} className={`step-${st.state}`} title={st.label}>
@@ -1315,6 +1329,7 @@ function AnalysisPanel({
         )}
         <span className="ap-toggle muted small">{open ? 'recolher' : 'detalhes'}</span>
       </button>
+      {question}
       <div className="ap-summary">
         {accounts.length > 0 && (
           <div className="ap-accounts">
@@ -1325,7 +1340,7 @@ function AnalysisPanel({
               {accounts.map((a, i) => {
                 const f = accountFraction(a)
                 const label =
-                  a.phase === 'read' ? `${a.db ? `${a.db} do banco, ` : ''}baixando ${a.done} de ${a.total}` : a.phase === 'search' ? 'buscando partidas' : a.phase === 'done' ? 'pronta' : a.phase === 'failed' ? 'sem replays lidos' : 'na fila'
+                  a.phase === 'read' ? `${a.db ? `${a.db} do banco, ` : ''}baixando ${a.done} de ${a.total}` : a.phase === 'search' ? 'buscando partidas' : a.phase === 'ask' ? 'esperando a sua resposta' : a.phase === 'done' ? 'pronta' : a.phase === 'failed' ? 'sem replays lidos' : 'na fila'
                 return (
                   <li
                     key={a.id}
