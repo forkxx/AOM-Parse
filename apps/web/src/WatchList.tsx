@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { similarInDb, type DbSimilar } from './aomstats'
 import { loadWatched, markSeen, newSimilar, unwatch, WATCH_EVENT, type Watched } from './watchlist'
+import './smurf.css'
 
 const pct = (x: number) => `${Math.round(x * 100)}%`
 

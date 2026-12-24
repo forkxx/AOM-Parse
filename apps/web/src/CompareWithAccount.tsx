@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from 'react'
+import { PageBoundary } from './PageBoundary'
 import { loadConstancyModel } from './constancyModel'
 import { KNOWN_CIVS, aggregateFingerprints, type ProfileFingerprint, type ReplayFingerprint } from '@aom-parse/parser'
 import type { ReplayLite } from './replayLite'
@@ -97,9 +98,11 @@ export function CompareWithAccount({ replay }: { replay: Pick<ReplayLite, 'print
         {result && (
           <>
             <p className="muted">{result.info}</p>
-            <Suspense fallback={<p className="muted">Carregando a comparação…</p>}>
-              <PairDetail a={result.a} b={result.b} profiles={[result.a, result.b]} civName={civName} histories={{}} countries={{}} regions={{}} behaviorOnly />
-            </Suspense>
+            <PageBoundary what="a comparação">
+              <Suspense fallback={<p className="muted">Carregando a comparação…</p>}>
+                <PairDetail a={result.a} b={result.b} profiles={[result.a, result.b]} civName={civName} histories={{}} countries={{}} regions={{}} behaviorOnly />
+              </Suspense>
+            </PageBoundary>
           </>
         )}
       </section>

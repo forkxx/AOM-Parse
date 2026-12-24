@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { compareProfiles, scoreProfiles, hotkeyFeatures, hotkeySimilarity, type GroupResult, type ProfileFingerprint } from '@aom-parse/parser'
-import { MODERATE, SHORT_LABEL, STRONG, godLabel, plural } from './smurfInsights'
-import { fetchBehaviorIndex, fetchHotkeyIndex, similarInDb } from './aomstats'
+import { hotkeyFeatures, hotkeySimilarity, type ProfileFingerprint } from '@aom-parse/parser'
+import { MODERATE, STRONG, godLabel, plural } from './smurfInsights'
+import { fetchHotkeyIndex, similarInDb } from './aomstats'
 import { KeysCard } from './SmurfVisuals'
 import { HabitBars } from './Habits'
 import { ShareReport } from './share/ShareReport'
@@ -12,6 +12,8 @@ import { duration } from './duration'
 import { GodPortrait } from './ui/gods'
 import { godImage } from './ui/gameArt'
 import { useWeightProfile } from './weightProfile'
+import { rankInDbAsync } from './compareClient'
+import './smurf.css'
 
 const dayFmt = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short' })
 
@@ -116,21 +118,11 @@ const FEW = 3
 /** Filtro "5+ replays". */
 const ENOUGH = 5
 
-type Similar = { id: number; name: string; replays: number | null; score: number; country?: string | null; why?: string; other?: ProfileFingerprint }
+type Similar = { id: number; name: string; replays: number | null; score: number; country?: string | null; why?: string }
 type CountryFilter = 'all' | 'same' | 'other'
 type Source = 'behavior' | 'db' | 'hotkeys'
 const cc = (c: string | null | undefined) => (c ? c.toUpperCase() : null)
 const scoreCls = (s: number, replays: number | null) => (replays != null && replays < FEW ? 'few' : s >= STRONG ? 'strong' : s >= MODERATE ? 'moderate' : 'weak')
-
-/** Em que a conta mais se parece: os dois hábitos com maior semelhança. */
-function whyAlike(groups: GroupResult[]) {
-  const top = groups
-    .filter((g) => g.similarity != null && g.similarity >= 0.75)
-    .sort((x, y) => (y.similarity ?? 0) - (x.similarity ?? 0))
-    .slice(0, 2)
-    .map((g) => (SHORT_LABEL[g.id] ?? g.label).toLowerCase())
-  return top.length ? `parecido em ${top.join(' e ')}` : undefined
-}
 
 /** Mensagem em linguagem comum para uma falha do banco. */
 function friendlyError(message: string) {
@@ -173,6 +165,7 @@ export function SimilarAccounts({
   const weights = useWeightProfile()
   useEffect(() => {
     let alive = true
+    const abort = new AbortController()
     setState({ status: 'loading', done: 0, total: 0 })
     const byHotkeys = async () => {
       const { accounts, computedAt } = await fetchHotkeyIndex()
@@ -189,31 +182,13 @@ export function SimilarAccounts({
     }
     ;(async () => {
       if (hotkeysOnly) return byHotkeys()
-      const behavior = await fetchBehaviorIndex().catch(() => null)
-      if (behavior && behavior.accounts.length) {
-        const list: Similar[] = []
-        let own: string | null = null
-        let n = 0
-        const total = behavior.accounts.length
-        for (const [id, accName, replays, features, c] of behavior.accounts) {
-          // Em pedaços de 300 contas, devolvendo a vez à página: com o banco crescendo, a comparação não trava a tela.
-          if (++n % 300 === 0) {
-            if (!alive) return null
-            setState({ status: 'loading', done: n, total })
-            await new Promise((r) => setTimeout(r, 0))
-          }
-          if (id === profileId) {
-            own = cc(c)
-            continue
-          }
-          const other: ProfileFingerprint = { key: String(id), profileId: id, name: accName, replays: [], civs: new Map(), features }
-          // Só a nota aqui (~3x mais rápido); o motivo é calculado para as contas que aparecem.
-          list.push({ id, name: accName, replays, country: cc(c), score: scoreProfiles(profile, other, { behaviorOnly: true, profile: weights }), other })
-        }
-        list.sort((a, b) => b.score - a.score)
-        // A lista inteira fica guardada: os filtros escolhem as 25 (até 50) depois.
-        return { status: 'done' as const, list, source: 'behavior' as const, total, computedAt: behavior.computedAt, own }
-      }
+      // A comparação com todas as contas do banco roda num Worker: aqui chegam só as mais parecidas de cada filtro.
+      const ranked = await rankInDbAsync(
+        { profileId, profile, weights: weights?.id, country, limit: TOP_MAX, enough: ENOUGH, why: true },
+        { signal: abort.signal, progress: (done, total) => alive && setState({ status: 'loading', done, total }) },
+      ).catch(() => null)
+      if (!alive) return null
+      if (ranked && ranked.total) return { status: 'done' as const, list: ranked.list as Similar[], source: 'behavior' as const, total: ranked.total, computedAt: ranked.computedAt, own: ranked.own }
       const db = await similarInDb(profileId).catch(() => null)
       if (db && db.similar.length) {
         const list = db.similar.map((s) => ({ id: s.other_id, name: s.name ?? String(s.other_id), replays: s.replays, score: s.score, country: cc(s.country) }))
@@ -226,8 +201,9 @@ export function SimilarAccounts({
     )
     return () => {
       alive = false
+      abort.abort()
     }
-  }, [profileId, query, profile, attempt, hotkeysOnly, weights])
+  }, [profileId, query, profile, attempt, hotkeysOnly, weights, country])
   const [all, setAll] = useState(false)
   const [where, setWhere] = useState<CountryFilter>('all')
   const [enough, setEnough] = useState(false)
@@ -243,7 +219,6 @@ export function SimilarAccounts({
           .slice(0, TOP_MAX)
       : []
   const shown = all ? pool : pool.slice(0, TOP)
-  const whyOf = (o: ProfileFingerprint) => whyAlike(compareProfiles(profile, o, undefined, { behaviorOnly: true, profile: weights }).groups) ?? ''
   const scope = filter === 'same' ? ` de ${own}` : filter === 'other' ? ` de fora de ${own}` : ''
   return (
     <div className="pair-viz similar-accounts">
@@ -340,7 +315,7 @@ export function SimilarAccounts({
                         {s.country ? `${s.country} · ` : ''}
                         {s.replays == null ? '? replays' : plural(s.replays, 'replay')}
                       </span>
-                      <div className="muted small">{k === 'few' ? `só ${plural(s.replays ?? 0, 'replay')}: nota pouco confiável` : (s.why ?? (s.other ? whyOf(s.other) : ''))}</div>
+                      <div className="muted small">{k === 'few' ? `só ${plural(s.replays ?? 0, 'replay')}: nota pouco confiável` : (s.why ?? '')}</div>
                     </div>
                     <span className="bar">
                       <span className={`fill ${k === 'few' ? 'weak' : k}`} style={{ width: `${Math.round(s.score * 100)}%` }} />

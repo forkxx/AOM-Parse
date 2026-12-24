@@ -67,6 +67,15 @@ export async function cached<T>(key: string, maxAgeSecs: number, load: () => Pro
   }
 }
 
+export async function forget(key: string): Promise<void> {
+  const db = await openDb()
+  try {
+    db?.transaction(STORE, 'readwrite').objectStore(STORE).delete(key)
+  } catch {
+    // Sem acesso ao banco do aparelho: nada a apagar.
+  }
+}
+
 /** Cópia guardada há menos de `maxAgeSecs`, com a data em que foi guardada, ou null. */
 export async function readCopy<T>(key: string, maxAgeSecs: number): Promise<{ at: number; value: T } | null> {
   const hit = await get<T>(key)

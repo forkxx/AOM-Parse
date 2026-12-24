@@ -31,7 +31,6 @@ import {
   fetchAllMatchRows,
   fetchMatchRows,
   fetchWorldsEdgeRows,
-  fetchBehaviorIndex,
   fetchStoredHistory,
   cutWarning,
   groupMatches,
@@ -97,7 +96,6 @@ import {
   filterText,
   filterProfile,
   filterTest,
-  scoreRange,
   type PairFilter,
 } from '../SmurfPairStats'
 import { useSaveReport, type SaveState } from '../reports'
@@ -109,8 +107,14 @@ import { regionRow } from '../RegionEvidence'
 import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
 import { savePrints } from '../savePrints'
 import { readReplayLite, readerCount, startReading } from '../readReplay'
+import { scoreRangeAsync, warmBehaviorIndex } from '../compareClient'
+import type { ScoreRange } from '../compareJobs'
+import { DataGate, REPLAY_MB, deviceFreeDownloads } from '../dataGate'
+import { track, useStages } from '../deferred'
+import { useWakeLock } from '../wakeLock'
 import { limiter, prefetchInOrder } from '../prefetch'
 import { useToast } from '../ui/Toast'
+import '../smurf.css'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -188,8 +192,18 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const setAccount = (id: number, patch: Partial<AccountProgress>) =>
     setAccounts((list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a)))
   const cancelRef = useRef(false)
+  /** Pergunta antes de gastar muitos dados (celular fora do Wi-Fi): quantos replays faltam baixar, ou null. */
+  const [askData, setAskData] = useState<number | null>(null)
+  const gate = useRef<DataGate | null>(null)
+  useWakeLock(busy)
   // Saiu da página: para a análise. Antes ela seguia baixando replays (5 a 10 MB cada) sem ninguém ver.
-  useEffect(() => () => void (cancelRef.current = true), [])
+  useEffect(
+    () => () => {
+      cancelRef.current = true
+      gate.current?.reply(false)
+    },
+    [],
+  )
   const toast = useToast()
 
   const idsFromInputs = [...new Set(inputs.flatMap(idsIn))]
@@ -289,9 +303,10 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     setSuspects((s) => [...new Set([...s, ...ids.map(String)])])
     const seenMatches = new Set(entries.map((e) => e.source))
     cancelRef.current = false
+    gate.current = new DataGate(deviceFreeDownloads(), setAskData)
     const want = perProfile === ALL ? Number.POSITIVE_INFINITY : perProfile
     // Uma conta só: a lista de contas parecidas já desce enquanto os replays são buscados.
-    if (ids.length === 1) void fetchBehaviorIndex().catch(() => {})
+    if (ids.length === 1) warmBehaviorIndex()
     // As partidas entram na tela juntas (no fim de cada conta ou a cada 15 s): cada entrada recalcula todos os perfis e
     // notas, e fazer isso a cada partida travava a página por minutos no celular com centenas de partidas.
     const batch: Entry[] = []
@@ -438,12 +453,16 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
         }
         // As que o banco já tem entram de uma vez, sem passar pela fila de downloads.
         const fromDb = chosen.filter((m) => m.stored)
-        const toRead = chosen.filter((m) => !m.stored)
+        let toRead = chosen.filter((m) => !m.stored)
         for (const m of fromDb) {
           seenMatches.add(`match:${m.id}`)
           for (const f of m.stored!) batch.push({ ...f.data, source: `match:${m.id}` })
         }
         if (toRead.length && ids.length === 1) flush()
+        if (!(await gate.current!.need(toRead.length)) && !cancelRef.current) {
+          say({ kind: 'info', text: `Perfil ${id}: ${plural(toRead.length, 'replay ficou', 'replays ficaram')} sem baixar, para economizar dados.` })
+          toRead = []
+        }
         let ok = fromDb.length
         let fromWe = 0
         /** Partidas cujo arquivo na fonte está vazio (envio do jogo que falhou): resumidas numa linha só. */
@@ -689,9 +708,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const bestInsights = useMemo(() => (best ? pairInsights(best.a, best.b, profiles, civName, { profile: weights }, cleaned.ignored) : null), [best, profiles, civNames, weights, cleaned]) // eslint-disable-line react-hooks/exhaustive-deps
   /** O PDF sai com o que está aberto na tela: o par escolhido na matriz (ou o mais parecido) ou a conta analisada sozinha. */
   const printShown = () => {
-    if (pairA && pairB) printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
-    else if (solo) printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)
-    else printReport()
+    if (pairA && pairB) void printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
+    else if (solo) void printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)
+    else void printReport()
   }
 
   const formBlock = (
@@ -749,7 +768,11 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           {busy ? 'Analisando…' : ids.length > 1 ? `Cruzar ${ids.length} contas` : ids.length === 1 ? 'Analisar 1 conta' : 'Cole pelo menos um link'}
         </button>
         {busy && (
-          <button className="button secondary" onClick={() => (cancelRef.current = true)}>
+          <button className="button secondary" onClick={() => {
+              cancelRef.current = true
+              gate.current?.reply(false)
+            }}
+          >
             Parar
           </button>
         )}
@@ -759,6 +782,23 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           </button>
         )}
       </div>
+
+      {askData !== null && (
+        <section className="notice warning" role="alertdialog" aria-label="Consumo de dados" ref={showQuestion}>
+          <strong>
+            Faltam {askData} replays para baixar, cerca de {(askData * REPLAY_MB).toLocaleString('pt-BR')} MB.
+          </strong>{' '}
+          Você parece estar fora do Wi-Fi. O que o nosso banco já tem não gasta quase nada.
+          <div className="row notice-actions">
+            <button type="button" className="button" onClick={() => gate.current?.reply(true)}>
+              Baixar tudo
+            </button>
+            <button type="button" className="button secondary" onClick={() => gate.current?.reply(false)}>
+              Usar só o que está no banco
+            </button>
+          </div>
+        </section>
+      )}
 
       <label
         className={`dropzone${dragging ? ' active' : ''}`}
@@ -881,7 +921,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               />
               <div className="row-between solo-head">
                 <h2>Padrão de comportamento de {solo.name}</h2>
-                <button type="button" className="button secondary small solo-pdf" disabled={busy} onClick={() => printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)}>
+                <button type="button" className="button secondary small solo-pdf" disabled={busy} onClick={() => void printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)}>
                   Baixar PDF
                 </button>
               </div>
@@ -1050,6 +1090,9 @@ function ranking(target: ProfileFingerprint, profiles: ProfileFingerprint[], civ
   rankings.set(target, { profiles, weights, result })
   return result
 }
+
+/** A análise espera a resposta: traz a pergunta para a tela se ela apareceu fora da vista. */
+const showQuestion = (el: HTMLElement | null) => el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
 
 /** Ids de perfil em um texto (aceita vários links separados por espaço, vírgula ou quebra de linha). */
 function idsIn(text: string): number[] {
@@ -1815,6 +1858,25 @@ interface PairDetailProps {
   nav?: { index: number; total: number; prev?: () => void; next?: () => void; prevLabel?: string; nextLabel?: string }
 }
 
+/** Faixa provável da nota, calculada fora da tela: undefined enquanto não chega, null sem partidas para tirar. */
+function useScoreRange(a: ProfileFingerprint, b: ProfileFingerprint, weights: string | undefined, behaviorOnly: boolean, score: number): ScoreRange | undefined {
+  const [state, setState] = useState<{ a: ProfileFingerprint; b: ProfileFingerprint; weights?: string; score: number; range: ScoreRange } | null>(null)
+  useEffect(() => {
+    let alive = true
+    track(
+      scoreRangeAsync(a, b, { behaviorOnly, weights }, score).then(
+        (range) => alive && setState({ a, b, weights, score, range }),
+        () => alive && setState({ a, b, weights, score, range: null }),
+      ),
+    )
+    return () => {
+      alive = false
+    }
+  }, [a, b, weights, behaviorOnly, score])
+  if (a.replays.length < 2 && b.replays.length < 2) return null
+  return state && state.a === a && state.b === b && state.weights === weights && state.score === score ? state.range : undefined
+}
+
 function PairBody({
   a,
   b,
@@ -1859,7 +1921,8 @@ function PairBody({
   const today = day ?? fmtDay.format(now)
   const link = reportId ? reportUrl(reportId) : null
   const summary = summaryText({ a: a.name, b: b.name, score: c.score, verdict, confidence, evidence, link, date: today })
-  const range = useMemo(() => scoreRange(a, b, civName, opts, c.score), [a, b, c.score, weights]) // eslint-disable-line react-hooks/exhaustive-deps
+  const range = useScoreRange(a, b, weights?.id, behaviorOnly, c.score)
+  const stage = useStages(5)
   const sections = [
     { id: 'veredito', label: 'Veredito' },
     { id: 'a-favor-e-contra', label: 'A favor e contra' },
@@ -1910,58 +1973,78 @@ function PairBody({
       />
       <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
       <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={c.parts ? undefined : { full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} parts={c.parts} base={c.constancy === null ? undefined : c.baseScore} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
-      <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
-      {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
-      <div id="teclas">
-        <PairKeys a={a} b={b} civName={civName} />
-      </div>
-      <EapmStrip a={a} b={b} ignored={ignored} />
-      <ApmPhases a={a} b={b} />
-      <ApmCurve a={a} b={b} />
-      <Intervals a={a} b={b} />
-      {common.length > 0 && <GodEapmChart a={a} b={b} civName={civName} />}
-      <OpeningRoutine a={a} b={b} />
-      <EraTimeline a={a} b={b} civName={civName} />
-      <Bigrams a={a} b={b} />
-      <MicroDetails a={a} b={b} />
-      {!behaviorOnly && (
-        <Fold id="conexao" title="Conexão e configuração" summary={setupKnown ? `${setupSame} de ${setupKnown} itens iguais · não entra na nota` : 'não entra na nota'}>
-          <SetupEvidence a={a} b={b} rows={setup} />
-        </Fold>
+      {stage >= 1 && (
+        <>
+          <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
+          {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
+          <div id="teclas">
+            <PairKeys a={a} b={b} civName={civName} />
+          </div>
+        </>
       )}
-      {!behaviorOnly && (
-        <Fold
-          id="historico"
-          title="Histórico de partidas"
-          summary={
-            hist
-              ? `${hist.r.overlapping.length ? `${plural(hist.r.overlapping.length, 'partida')} ao mesmo tempo` : 'nenhuma partida ao mesmo tempo'} · não entra na nota`
-              : 'falta o histórico das duas contas: abra para buscar'
-          }
-        >
-          <HistoryEvidence a={a} b={b} hist={hist} onFetch={onFetchHistory && ids.length === 2 ? () => onFetchHistory(ids) : undefined} />
-        </Fold>
+      {stage >= 2 && (
+        <>
+          <EapmStrip a={a} b={b} ignored={ignored} />
+          <ApmPhases a={a} b={b} />
+          <ApmCurve a={a} b={b} />
+        </>
       )}
-      <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
-      <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`AOM Parse · Smurf Detector · ${a.name} × ${b.name} (${today})`} />
-      <div id="compartilhar">
-      <PairShare
-        a={a}
-        b={b}
-        score={c.score}
-        verdict={verdict}
-        confidence={confidence.level}
-        reasons={evidence.pro}
-        groups={c.groups}
-        profiles={profiles}
-        countries={countries}
-        civName={civName}
-        behaviorOnly={behaviorOnly}
-        link={link}
-        day={today}
-        noCommonGods={!common.length}
-      />
-      </div>
+      {stage >= 3 && (
+        <>
+          <Intervals a={a} b={b} />
+          {common.length > 0 && <GodEapmChart a={a} b={b} civName={civName} />}
+          <OpeningRoutine a={a} b={b} />
+        </>
+      )}
+      {stage >= 4 && (
+        <>
+          <EraTimeline a={a} b={b} civName={civName} />
+          <Bigrams a={a} b={b} />
+          <MicroDetails a={a} b={b} />
+        </>
+      )}
+      {stage >= 5 && (
+        <>
+          {!behaviorOnly && (
+            <Fold id="conexao" title="Conexão e configuração" summary={setupKnown ? `${setupSame} de ${setupKnown} itens iguais · não entra na nota` : 'não entra na nota'}>
+              <SetupEvidence a={a} b={b} rows={setup} />
+            </Fold>
+          )}
+          {!behaviorOnly && (
+            <Fold
+              id="historico"
+              title="Histórico de partidas"
+              summary={
+                hist
+                  ? `${hist.r.overlapping.length ? `${plural(hist.r.overlapping.length, 'partida')} ao mesmo tempo` : 'nenhuma partida ao mesmo tempo'} · não entra na nota`
+                  : 'falta o histórico das duas contas: abra para buscar'
+              }
+            >
+              <HistoryEvidence a={a} b={b} hist={hist} onFetch={onFetchHistory && ids.length === 2 ? () => onFetchHistory(ids) : undefined} />
+            </Fold>
+          )}
+          <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
+          <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`AOM Parse · Smurf Detector · ${a.name} × ${b.name} (${today})`} />
+          <div id="compartilhar">
+          <PairShare
+            a={a}
+            b={b}
+            score={c.score}
+            verdict={verdict}
+            confidence={confidence.level}
+            reasons={evidence.pro}
+            groups={c.groups}
+            profiles={profiles}
+            countries={countries}
+            civName={civName}
+            behaviorOnly={behaviorOnly}
+            link={link}
+            day={today}
+            noCommonGods={!common.length}
+          />
+          </div>
+        </>
+      )}
     </>
   )
 }

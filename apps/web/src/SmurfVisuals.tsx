@@ -3,6 +3,7 @@ import { aggregateFingerprints, type ProfileFingerprint } from '@aom-parse/parse
 import { KeyHeat } from './ui/charts'
 import { prettyMap } from './share/names'
 import { plural } from './smurfInsights'
+import './smurf.css'
 
 /**
  * Peças visuais do Smurf Detector: teclas de grupo lado a lado, eAPM por deus e o filtro de replays por deus. O veredito

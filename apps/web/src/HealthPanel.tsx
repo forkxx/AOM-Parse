@@ -12,9 +12,10 @@ interface Health {
   now: number
 }
 
-/** Limites "bons" do Google para cada métrica (p75). */
-const GOOD: Record<string, [number, number, string]> = { lcp: [2500, 4000, 's'], inp: [200, 500, 'ms'], cls: [100, 250, ''] }
-const fmt = (metric: string, v: number) => (metric === 'lcp' ? `${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s` : metric === 'cls' ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : `${v} ms`)
+/** Limites "bons" para cada métrica (p75): os do Google; o tempo travado é um alvo nosso. */
+const GOOD: Record<string, [number, number, string]> = { lcp: [2500, 4000, 's'], inp: [200, 500, 'ms'], cls: [100, 250, ''], blocked: [1000, 4000, 's'] }
+const NAME: Record<string, string> = { blocked: 'Tela travada na visita,' }
+const fmt = (metric: string, v: number) => (metric === 'lcp' || metric === 'blocked' ? `${(v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s` : metric === 'cls' ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) : `${v} ms`)
 
 function Row({ label, state, text }: { label: string; state: 'ok' | 'warn' | 'bad' | 'muted'; text: string }) {
   const icon = state === 'ok' ? '✓' : state === 'warn' ? '⚠' : state === 'bad' ? '✗' : '·'
@@ -62,12 +63,12 @@ export function HealthPanel() {
         state={simAge == null ? 'muted' : simAge > 30 ? 'bad' : 'ok'}
         text={simAge == null ? 'ainda não rodou' : simAge > 30 ? `atrasado (há ${Math.round(simAge)} h)` : `há ${Math.round(simAge)} h`}
       />
-      {(['lcp', 'inp', 'cls'] as const).flatMap((metric) =>
+      {(['lcp', 'inp', 'cls', 'blocked'] as const).flatMap((metric) =>
         (['mobile', 'desktop'] as const).map((device) => {
           const v = h.p75[`${metric}:${device}`]
           const n = h.samples[`${metric}:${device}`] ?? 0
           const [good, poor] = GOOD[metric]!
-          const label = `${metric.toUpperCase()} no ${device === 'mobile' ? 'celular' : 'computador'} (p75)`
+          const label = `${NAME[metric] ?? metric.toUpperCase()} no ${device === 'mobile' ? 'celular' : 'computador'} (p75)`
           if (v == null) return <Row key={label} label={label} state="muted" text="sem amostras ainda" />
           return <Row key={label} label={label} state={v <= good ? 'ok' : v <= poor ? 'warn' : 'bad'} text={`${fmt(metric, v)} · ${n} visitas`} />
         }),

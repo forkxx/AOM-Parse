@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react'
-import { scoreProfiles, type ProfileFingerprint, type WeightProfile } from '@aom-parse/parser'
+import type { WeightProfile } from '@aom-parse/parser'
 import { parseProfileId } from './profileId'
-import { fetchBehaviorIndex, searchDb, similarInDb, type BehaviorAccount, type DbAccount, type DbSimilar } from './aomstats'
+import { searchDb, similarInDb, type DbAccount, type DbSimilar } from './aomstats'
+import { rankInDbAsync } from './compareClient'
 import { useWeightProfile, WeightProfilePicker } from './weightProfile'
 import { RegionLine } from './RegionEvidence'
 import { MODERATE, STRONG } from './smurfInsights'
 import { isWatched, MAX_WATCHED, unwatch, watch } from './watchlist'
+import './smurf.css'
 
 /**
  * Smurf Detector pelo banco (padrão; docs/analise-pelo-banco.md): busca um jogador entre as contas guardadas e mostra
@@ -114,8 +116,6 @@ export function SmurfDbSearch({
 
 type SimilarRow = DbSimilar['similar'][number]
 
-const asProfile = ([id, name, , features]: BehaviorAccount): ProfileFingerprint => ({ key: String(id), profileId: id, name, replays: [], civs: new Map(), features })
-
 /**
  * A lista do banco é calculada uma vez por dia com o perfil Padrão. Com outro perfil, as contas são comparadas de novo
  * aqui no navegador, com o índice de comportamento que o site já baixa (sem os deuses e sem o trecho dos 10 primeiros
@@ -126,26 +126,20 @@ function useRerank(t: DbSimilar, weights: WeightProfile | undefined) {
   const key = `${t.profileId}|${weights?.id ?? ''}`
   useEffect(() => {
     if (!weights || !t.profile || !t.similar.length) return
-    let alive = true
-    fetchBehaviorIndex()
-      .then(({ accounts }) => {
-        const me = accounts.find((a) => a[0] === t.profileId)
-        if (!me) throw new Error('a conta ainda não está no índice de comportamento')
-        const mine = asProfile(me)
+    const abort = new AbortController()
+    const alive = () => !abort.signal.aborted
+    rankInDbAsync({ profileId: t.profileId, weights: weights.id, limit: 20, enough: 0 }, { signal: abort.signal })
+      .then((r) => {
+        if (!r || !alive()) return
         const known = new Map(t.similar.map((s) => [s.other_id, s]))
-        const scored: { acc: BehaviorAccount; score: number }[] = []
-        for (const acc of accounts) if (acc[0] !== t.profileId) scored.push({ acc, score: scoreProfiles(mine, asProfile(acc), { behaviorOnly: true, profile: weights }) })
-        scored.sort((x, y) => y.score - x.score)
-        const list = scored.slice(0, 20).map(({ acc, score }, rank): SimilarRow => {
-          const k = known.get(acc[0])
-          return { rank, other_id: acc[0], score, together: k?.together ?? 0, name: acc[1], replays: acc[2], uploads: k?.uploads ?? null, last_match: k?.last_match ?? null, self_score: k?.self_score ?? null }
+        const list = r.list.slice(0, 20).map(({ id, name, replays, score }, rank): SimilarRow => {
+          const k = known.get(id)
+          return { rank, other_id: id, score, together: k?.together ?? 0, name, replays, uploads: k?.uploads ?? null, last_match: k?.last_match ?? null, self_score: k?.self_score ?? null }
         })
-        if (alive) setState({ key, list, error: null })
+        setState({ key, list, error: null })
       })
-      .catch((err: unknown) => alive && setState({ key, list: null, error: err instanceof Error ? err.message : String(err) }))
-    return () => {
-      alive = false
-    }
+      .catch((err: unknown) => alive() && setState({ key, list: null, error: err instanceof Error ? err.message : String(err) }))
+    return () => abort.abort()
   }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!weights) return { list: t.similar, loading: false, error: null }
   if (state?.key !== key) return { list: [], loading: true, error: null }

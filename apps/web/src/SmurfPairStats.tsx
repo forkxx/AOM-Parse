@@ -19,6 +19,7 @@ import {
 import { LineChart } from './ui/charts'
 import { prettyMap } from './share/names'
 import { pct, plural } from './smurfInsights'
+import './smurf.css'
 
 export const COLOR_A = '#e0b04a'
 export const COLOR_B = '#2a9aa5'
@@ -329,36 +330,6 @@ export function PairFilters({
 // Faixa provável e números-chave
 // ---------------------------------------------------------------------------------------------------------------
 
-const without = (p: ProfileFingerprint, i: number): ProfileFingerprint => ({
-  ...aggregateFingerprints(
-    p.key,
-    p.replays.filter((_, j) => j !== i),
-  ),
-  name: p.name,
-  profileId: p.profileId,
-})
-
-/**
- * Faixa provável da nota: refaz a comparação tirando uma partida de cada vez (de cada conta com 2 ou mais). Faixa
- * estreita é nota firme; larga quer dizer que uma partida sozinha muda muito o resultado. Null sem partidas para tirar.
- */
-export function scoreRange(a: ProfileFingerprint, b: ProfileFingerprint, civName: (id: number) => string, opts: CompareOptions, score: number) {
-  const scores: number[] = []
-  const MAX = 30
-  for (const [p, other, first] of [
-    [a, b, true],
-    [b, a, false],
-  ] as const) {
-    if (p.replays.length < 2) continue
-    for (let i = 0; i < Math.min(p.replays.length, MAX); i++) {
-      const x = without(p, i)
-      scores.push(compareProfiles(first ? x : other, first ? other : x, civName, opts).score)
-    }
-  }
-  if (!scores.length) return null
-  return { lo: Math.min(score, ...scores), hi: Math.max(score, ...scores), runs: scores.length }
-}
-
 /** Os números que mais pesam, em quadros: nota, referência da própria conta, posição e se é mútuo. */
 export function PairKpis({
   score,
@@ -374,7 +345,8 @@ export function PairKpis({
   selfRef: number | null
   rank: { index: number; total: number } | null
   mutual: boolean
-  range: { lo: number; hi: number } | null
+  /** undefined enquanto é calculada; null sem partidas para tirar. */
+  range: { lo: number; hi: number } | null | undefined
   behaviorOnly: boolean
 }) {
   return (
@@ -384,8 +356,8 @@ export function PairKpis({
         <small>semelhança</small>
       </div>
       <div>
-        <b>{range ? `${pct(range.lo)}–${pct(range.hi)}` : '—'}</b>
-        <small>{range ? 'faixa provável' : 'faixa: precisa de 2+ partidas'}</small>
+        <b>{range ? `${pct(range.lo)}–${pct(range.hi)}` : range === undefined ? '…' : '—'}</b>
+        <small>{range !== null ? 'faixa provável' : 'faixa: precisa de 2+ partidas'}</small>
       </div>
       <div>
         <b>{selfRef != null ? pct(selfRef) : '—'}</b>
