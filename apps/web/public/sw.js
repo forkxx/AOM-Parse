@@ -45,26 +45,35 @@ self.addEventListener('fetch', (event) => {
   // A página (index.html) é revalidada no servidor: o GitHub Pages manda cache de 10 min, e o navegador abria a
   // versão anterior do site por até 10 min depois de uma publicação. Os outros arquivos têm hash no nome.
   const network = request.mode === 'navigate' ? fetch(request.url, { cache: 'no-cache', credentials: 'same-origin' }) : fetch(request)
+  const answer = network
+    .then((response) => {
+      if (response.ok) {
+        const copy = response.clone()
+        caches.open(CACHE).then((cache) => cache.put(request, copy))
+      }
+      return response
+    })
+    .catch(async () => {
+      const cached = await caches.match(request)
+      if (cached) return cached
+      if (request.mode === 'navigate') {
+        const shell = await caches.match(self.registration.scope)
+        if (shell) return shell
+      }
+      return Response.error()
+    })
+  if (request.mode !== 'navigate') return event.respondWith(answer)
   // Sinal ruim: depois de 2,5 s sem resposta, abre a última versão guardada; a nova fica para a próxima visita.
-  const patience = request.mode === 'navigate' ? new Promise((ok) => setTimeout(ok, 2500)).then(() => caches.match(request)) : null
-  const answer = 
-    network
-      .then((response) => {
-        if (response.ok) {
-          const copy = response.clone()
-          caches.open(CACHE).then((cache) => cache.put(request, copy))
-        }
-        return response
-      })
-      .catch(async () => {
-        const cached = await caches.match(request)
-        if (cached) return cached
-        if (request.mode === 'navigate') {
-          const shell = await caches.match(self.registration.scope)
-          if (shell) return shell
-        }
-        return Response.error()
-      })
-  event.respondWith(patience ? Promise.race([answer, patience.then((hit) => hit ?? answer)]) : answer)
-  if (patience) event.waitUntil(answer.catch(() => {}))
+  const patience = new Promise((ok) => setTimeout(ok, 2500)).then(() => savedPage(request))
+  event.respondWith(Promise.race([answer, patience.then((hit) => hit ?? answer)]))
+  event.waitUntil(answer)
 })
+
+/** A página guardada, se os arquivos que ela carrega também estão guardados (senão abriria em branco). */
+async function savedPage(request) {
+  const hit = await caches.match(request)
+  if (!hit) return null
+  const files = [...(await hit.clone().text()).matchAll(/(?:src|href)="([^"]*\/assets\/[^"]+\.(?:js|css))"/g)].map((m) => m[1])
+  const saved = await Promise.all(files.map((f) => caches.match(new URL(f, request.url).href)))
+  return saved.every(Boolean) ? hit : null
+}

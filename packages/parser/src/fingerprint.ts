@@ -1192,8 +1192,8 @@ const CIV_WEIGHT = 1
 export type CivNamer = (civId: number) => string
 
 export interface CompareOptions {
-  /** Máximo de partidas usadas na constância de uma conta com ela mesma (selfSimilarity). Sem valor, todas. */
-  selfSample?: number
+  /** Máximo de pares de partidas usados na constância de uma conta com ela mesma (selfSimilarity). Sem valor, todos. */
+  selfPairs?: number
   /**
    * Só padrões de comportamento (grupos de controle, comandos, ritmo, filas, cliques, abertura): sem os deuses escolhidos.
    * Usado para comparar o jogador de um replay com uma conta, onde o deus daquela partida não diz nada.
@@ -1441,11 +1441,24 @@ export function rankAgainst(target: ProfileFingerprint, others: ProfileFingerpri
 
 export function selfSimilarity(p: ProfileFingerprint, civName?: CivNamer, opts?: CompareOptions): number | null {
   if (p.replays.length < 2) return null
-  // `selfSample`: no navegador, no máximo este número de partidas, espalhadas pela conta. A conta cresce com o quadrado.
-  const max = opts?.selfSample ?? Infinity
-  const n = p.replays.length
-  const replays = n <= max ? p.replays : Array.from({ length: max }, (_, i) => p.replays[Math.floor((i * n) / max)]!)
-  const singles = replays.map((r, i) => aggregateFingerprints(`${p.key}#${i}`, [r]))
+  const singles = p.replays.map((r, i) => aggregateFingerprints(`${p.key}#${i}`, [r]))
+  const n = singles.length
+  const max = opts?.selfPairs
+  // Muitos pares: um sorteio fixo entre todos (a mesma conta dá sempre o mesmo número). Os pares crescem com o quadrado das partidas.
+  if (max && (n * (n - 1)) / 2 > max) {
+    let seed = 1
+    const next = (k: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      return Math.floor((seed / 4294967296) * k)
+    }
+    let total = 0
+    for (let k = 0; k < max; k++) {
+      const i = next(n)
+      const j = (i + 1 + next(n - 1)) % n
+      total += scoreProfiles(singles[i]!, singles[j]!, opts)
+    }
+    return total / max
+  }
   const scores: number[] = []
   for (let i = 0; i < singles.length; i++)
     for (let j = i + 1; j < singles.length; j++) scores.push(scoreProfiles(singles[i]!, singles[j]!, opts))

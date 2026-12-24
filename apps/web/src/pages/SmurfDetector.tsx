@@ -211,7 +211,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       })
   }, [inputs])
 
-  const civName = (id: number) => godLabel(civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`)
+  const civName = useCallback((id: number) => godLabel(civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`), [civNames])
 
   /** Sem replays repetidos nem partidas curtas demais (que ficam listadas em "Partidas usadas"). */
   const cleaned = useMemo(() => cleanEntries(entries), [entries])
@@ -414,11 +414,18 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           }
           return { bytes, we: false }
         }
-        // As partidas lidas entram na tela juntas, no fim da conta: cada entrada recalcula todos os perfis e notas, e
+        // As partidas lidas entram na tela juntas, no fim da conta (ou a cada 15 s): cada entrada recalcula todos os perfis e notas, e
         // fazer isso a cada partida travava a página por minutos no celular com centenas de partidas.
         const batch: Entry[] = []
         let learnedGods: Record<number, string> = {}
         let paintedAt = 0
+        let shownAt = performance.now()
+        const flush = () => {
+          if (Object.keys(learnedGods).length) setCivNames((c) => ({ ...c, ...learnedGods }))
+          if (batch.length) addEntries(batch.splice(0))
+          learnedGods = {}
+          shownAt = performance.now()
+        }
         let i = 0
         // Os próximos replays já baixam e são lidos (um Worker por leitor do aparelho) enquanto o atual é usado.
         const fetchAndRead = async (m: Candidate) => {
@@ -430,6 +437,8 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             say({ kind: 'info', text: `Perfil ${id}: parado a pedido, com ${ok} de ${chosen.length} replays.` })
             break
           }
+          // Downloads demorados: mostra o que já foi lido a cada 15 s.
+          if (batch.length && performance.now() - shownAt > 15_000) flush()
           // Atualiza o andamento no máximo 5 vezes por segundo e devolve a vez à tela.
           if (performance.now() - paintedAt > 200) {
             paintedAt = performance.now()
@@ -474,8 +483,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             if (err instanceof BlockedError) break
           }
         }
-        if (Object.keys(learnedGods).length) setCivNames((c) => ({ ...c, ...learnedGods }))
-        if (batch.length) addEntries(batch)
+        flush()
         if (empty)
           say({
             kind: 'info',
@@ -901,7 +909,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       )}
 
     </>
-  ), [profiles, allProfiles, flags, hideWeak, weakCount, targetsKey, shownPair?.join('|'), weights, histories, countries, regions, civNames, cleaned, busy, missing.length, linkState.status, reportId]) // eslint-disable-line react-hooks/exhaustive-deps
+  ), [profiles, allProfiles, flags, hideWeak, weakCount, targetsKey, shownPair?.join('|'), weights, histories, countries, regions, civNames, cleaned, suspects, perProfile, busy, missing.length, saveState, toSave, savedId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (saved)
     return (
@@ -981,7 +989,7 @@ function ranking(target: ProfileFingerprint, profiles: ProfileFingerprint[], civ
   const weights = `${opts.profile?.id ?? ''}|${opts.behaviorOnly ?? false}`
   const hit = rankings.get(target)
   if (hit && hit.profiles === profiles && hit.weights === weights) return hit.result
-  const result = rankAgainst(target, profiles, civName, { ...opts, selfSample: 40 })
+  const result = rankAgainst(target, profiles, civName, { ...opts, selfPairs: 2000 })
   rankings.set(target, { profiles, weights, result })
   return result
 }
@@ -1764,7 +1772,7 @@ function PairBody({
 }: PairDetailProps) {
   const weights = useWeightProfile()
   const opts: CompareOptions = { behaviorOnly, profile: weights }
-  const ins = useMemo(() => pairInsights(a, b, profiles, civName, opts, ignored), [a, b, profiles, weights, behaviorOnly, ignored]) // eslint-disable-line react-hooks/exhaustive-deps
+  const ins = useMemo(() => pairInsights(a, b, profiles, civName, opts, ignored), [a, b, profiles, civName, weights, behaviorOnly, ignored]) // eslint-disable-line react-hooks/exhaustive-deps
   const { c, verdict, confidence } = ins
   const setup = behaviorOnly ? [] : setupRows(a, b, countries, regions)
   const hist = behaviorOnly ? null : historyResult(a, b, histories)

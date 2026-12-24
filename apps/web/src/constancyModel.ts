@@ -5,4 +5,10 @@
  */
 export const CONSTANCY_MODEL = {} as typeof import('@aom-parse/parser/constancyModel').CONSTANCY_MODEL
 let loading: Promise<void> | null = null
-export const loadConstancyModel = () => (loading ??= import('@aom-parse/parser/constancyModel').then((m) => void Object.assign(CONSTANCY_MODEL, m.CONSTANCY_MODEL)))
+export const loadConstancyModel = () => (loading ??= import('@aom-parse/parser/constancyModel').then(
+    (m) => void Object.assign(CONSTANCY_MODEL, m.CONSTANCY_MODEL),
+    (err: unknown) => {
+      loading = null
+      throw err
+    },
+  ))
