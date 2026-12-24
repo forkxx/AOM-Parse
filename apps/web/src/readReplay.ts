@@ -2,7 +2,7 @@
  * Lê replays em Web Workers (até 4 ao mesmo tempo, conforme o aparelho; veja poolSize) e devolve o ReplayLite. Sem suporte a Worker, lê na própria página.
  * Os bytes são transferidos para o Worker: depois da chamada, o Uint8Array de entrada fica vazio.
  */
-import { readLiteInline, type ReplayLite } from './replayLite'
+import type { ReplayLite } from './replayLite'
 import type { WorkerRequest, WorkerResponse } from './replayWorker'
 
 interface Slot {
@@ -22,7 +22,7 @@ function pool(): Slot[] | null {
   if (broken || typeof Worker === 'undefined') return null
   if (slots) return slots
   try {
-    const size = poolSize(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory)
+    const size = poolSize(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory, navigator.maxTouchPoints > 1)
     slots = Array.from({ length: size }, () => {
       const slot: Slot = { worker: new Worker(new URL('./replayWorker.ts', import.meta.url), { type: 'module' }), busy: false }
       slot.worker.onmessage = (e: MessageEvent<WorkerResponse>) => {
@@ -50,19 +50,35 @@ function pool(): Slot[] | null {
 }
 
 class WorkerFailed extends Error {}
+/** Leitura na própria página (sem Worker): o parser só é baixado neste caso. */
+const readLiteInline = (bytes: Uint8Array, report: boolean) => import('./replayLite').then((m) => m.readLiteInline(bytes, report))
 
 /**
  * Quantos leitores em paralelo: núcleos menos 1, até 4 (cada leitura usa ~32 MB no pico e 120 a 290 ms de CPU). Com
  * 4 GB de memória ou menos (navigator.deviceMemory, só no Chrome), no máximo 2; com 2 GB ou menos, 1.
  */
-export function poolSize(cores: number | undefined, memoryGb: number | undefined): number {
+export function poolSize(cores: number | undefined, memoryGb: number | undefined, touch = false): number {
   let n = Math.max(1, Math.min(4, (cores || 2) - 1))
   if (memoryGb !== undefined && memoryGb <= 4) n = Math.min(n, 2)
   if (memoryGb !== undefined && memoryGb <= 2) n = 1
+  // iPhone e iPad não informam a memória: com 4 leitores a aba passa de 900 MB e o Safari a recarrega.
+  if (memoryGb === undefined && touch) n = Math.min(n, 2)
   return n
 }
 
+/** Leitores parados há 10 s são desligados: cada um segura dezenas de MB depois de ler um replay. Voltam no próximo uso. */
+let idle: ReturnType<typeof setTimeout> | undefined
+function releaseWhenIdle() {
+  clearTimeout(idle)
+  if (!slots || slots.some((s) => s.busy) || queue.length) return
+  idle = setTimeout(() => {
+    slots?.forEach((s) => s.worker.terminate())
+    slots = null
+  }, 10_000)
+}
+
 function pump() {
+  clearTimeout(idle)
   const list = pool()
   if (!list) return
   for (const slot of list) {
@@ -72,6 +88,7 @@ function pump() {
     pending.set(job.req.id, { resolve: job.resolve, reject: job.reject, slot })
     slot.worker.postMessage(job.req, [job.req.bytes])
   }
+  releaseWhenIdle()
 }
 
 export async function readReplayLite(bytes: Uint8Array, opts: { report?: boolean } = {}): Promise<ReplayLite> {
@@ -96,7 +113,7 @@ export async function readReplayLite(bytes: Uint8Array, opts: { report?: boolean
 /** Quantos replays a página lê ao mesmo tempo neste aparelho (para baixar e ler os próximos adiantado). */
 export function readerCount(): number {
   if (typeof navigator === 'undefined') return 1
-  return poolSize(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory)
+  return poolSize(navigator.hardwareConcurrency, (navigator as Navigator & { deviceMemory?: number }).deviceMemory, navigator.maxTouchPoints > 1)
 }
 
 /**

@@ -4,7 +4,7 @@
  * mesmo link. Os ids salvos neste aparelho ficam também no localStorage, para a lista "Salvos neste aparelho".
  */
 import { useEffect, useState } from 'react'
-import { AOMSTATS, BASE } from './aomstats'
+import { AOMSTATS, BASE } from './api'
 import { gzipText } from './gzip'
 
 export type ReportKind = 'replay' | 'smurf'

@@ -1,8 +1,13 @@
-import { useEffect, useState } from 'react'
-import { MatchReport, type ReplayReportData } from '../MatchReport'
+import { lazy, useEffect, useState } from 'react'
+import type { ReplayReportData } from '../MatchReport'
 import { listReports, loadReport, localReports, type ReportMeta, type SavedReport } from '../reports'
 import { SavedReportLink } from '../SavedReportLink'
-import { SmurfDetector, type SmurfReportData } from './SmurfDetector'
+import { loadConstancyModel } from '../constancyModel'
+import type { SmurfReportData } from './SmurfDetector'
+
+// Só quem abre um relatório baixa o que o desenha; a lista fica leve.
+const MatchReport = lazy(() => import('../MatchReport').then((m) => ({ default: m.MatchReport })))
+const SmurfDetector = lazy(() => Promise.all([import('./SmurfDetector'), loadConstancyModel()]).then(([m]) => ({ default: m.SmurfDetector })))
 
 const KIND_LABEL: Record<ReportMeta['kind'], string> = { replay: 'Partida', smurf: 'Smurf Detector' }
 const when = (unix: number) =>

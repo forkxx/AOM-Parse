@@ -1,5 +1,6 @@
 import { execSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -17,7 +18,16 @@ function commit(): string {
 // BASE_PATH permite publicar em subpasta (ex.: GitHub Pages em /aom-parse/).
 export default defineConfig({
   base: process.env.BASE_PATH ?? '/',
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: 'modelo-de-constancia-sob-demanda',
+      enforce: 'pre',
+      resolveId(id, from) {
+        if (id === './constancyModel.js' && from?.replace(/\\/g, '/').includes('/parser/')) return fileURLToPath(new URL('./src/constancyModel.ts', import.meta.url))
+      },
+    },
+  ],
   // Preact no lugar do React (mesma API pelo preact/compat): o arquivo inicial caiu de 75 KB para ~14 KB comprimidos e o
   // início fica pronto ~40% antes num celular com 4G lento. O código continua escrito e tipado como React.
   resolve: {

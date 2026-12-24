@@ -183,6 +183,8 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const setAccount = (id: number, patch: Partial<AccountProgress>) =>
     setAccounts((list) => list.map((a) => (a.id === id ? { ...a, ...patch } : a)))
   const cancelRef = useRef(false)
+  // Saiu da página: para a análise. Antes ela seguia baixando replays (5 a 10 MB cada) sem ninguém ver.
+  useEffect(() => () => void (cancelRef.current = true), [])
   const toast = useToast()
 
   const idsFromInputs = [...new Set(inputs.flatMap(idsIn))]
@@ -209,7 +211,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       })
   }, [inputs])
 
-  const civName = (id: number) => godLabel(civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`)
+  const civName = useCallback((id: number) => godLabel(civNames[id] ?? KNOWN_CIVS[id] ?? `deus #${id}`), [civNames])
 
   /** Sem replays repetidos nem partidas curtas demais (que ficam listadas em "Partidas usadas"). */
   const cleaned = useMemo(() => cleanEntries(entries), [entries])
@@ -228,6 +230,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     .map((k) => byKey.get(k))
     .filter((p): p is ProfileFingerprint => p !== undefined)
 
+  const targetsKey = targets.map((t) => `${t.key}:${t.replays.length}`).join()
   const say = (s: Status) => setLog((l) => [...l, s])
 
   /** Uma conta só pedida: mostra o padrão de comportamento dela e as contas do banco mais parecidas. */
@@ -411,6 +414,18 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           }
           return { bytes, we: false }
         }
+        // As partidas lidas entram na tela juntas, no fim da conta (ou a cada 15 s): cada entrada recalcula todos os perfis e notas, e
+        // fazer isso a cada partida travava a página por minutos no celular com centenas de partidas.
+        const batch: Entry[] = []
+        let learnedGods: Record<number, string> = {}
+        let paintedAt = 0
+        let shownAt = performance.now()
+        const flush = () => {
+          if (Object.keys(learnedGods).length) setCivNames((c) => ({ ...c, ...learnedGods }))
+          if (batch.length) addEntries(batch.splice(0))
+          learnedGods = {}
+          shownAt = performance.now()
+        }
         let i = 0
         // Os próximos replays já baixam e são lidos (um Worker por leitor do aparelho) enquanto o atual é usado.
         const fetchAndRead = async (m: Candidate) => {
@@ -422,8 +437,15 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             say({ kind: 'info', text: `Perfil ${id}: parado a pedido, com ${ok} de ${chosen.length} replays.` })
             break
           }
-          setProgress({ text: `Perfil ${id}: lendo replays`, done: i, total: chosen.length })
-          setAccount(id, { done: i })
+          // Downloads demorados: mostra o que já foi lido a cada 15 s.
+          if (batch.length && performance.now() - shownAt > 15_000) flush()
+          // Atualiza o andamento no máximo 5 vezes por segundo e devolve a vez à tela.
+          if (performance.now() - paintedAt > 200) {
+            paintedAt = performance.now()
+            setProgress({ text: `Perfil ${id}: lendo replays`, done: i, total: chosen.length })
+            setAccount(id, { done: i })
+            await new Promise((next) => setTimeout(next, 0))
+          }
           i++
           const source = `match:${m.id}`
           if (seenMatches.has(source)) {
@@ -432,7 +454,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
           }
           seenMatches.add(source)
           if (m.stored) {
-            addEntries(m.stored.map((f) => ({ ...f.data, source })))
+            for (const f of m.stored) batch.push({ ...f.data, source })
             ok++
             fromDb++
             continue
@@ -447,9 +469,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               const god = m.players?.find((x) => x.profileId === p.profileId && x.fromAomstats !== false)?.god
               if (god && !/^\d+$/.test(god)) learned[p.civId] = god
             }
-            setCivNames((c) => ({ ...c, ...learned }))
+            learnedGods = { ...learnedGods, ...learned }
             const prints = replay.prints
-            addEntries(prints.map((f) => ({ ...f, source })))
+            for (const f of prints) batch.push({ ...f, source })
             // O replay veio da internet: as impressões digitais entram no banco também.
             void savePrints(replay, m.start, m.id, prints)
             if (replay.commandsError) say({ kind: 'error', text: `Partida ${m.id}: comandos lidos só em parte (${replay.commandsError}).` })
@@ -461,6 +483,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
             if (err instanceof BlockedError) break
           }
         }
+        flush()
         if (empty)
           say({
             kind: 'info',
@@ -610,7 +633,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const reportDay = fmtDay.format(savedAt ? new Date(savedAt * 1000) : new Date())
   const replayCount = new Set(cleaned.used.map((e) => e.source)).size
   const best = pairScores[0]
-  const bestInsights = best ? pairInsights(best.a, best.b, profiles, civName, { profile: weights }, cleaned.ignored) : null
+  const bestInsights = useMemo(() => (best ? pairInsights(best.a, best.b, profiles, civName, { profile: weights }, cleaned.ignored) : null), [best, profiles, civNames, weights, cleaned]) // eslint-disable-line react-hooks/exhaustive-deps
   /** O PDF sai com o que está aberto na tela: o par escolhido na matriz (ou o mais parecido) ou a conta analisada sozinha. */
   const printShown = () => {
     if (pairA && pairB) printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
@@ -745,7 +768,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
     </div>
   )
 
-  const resultsBlock = (
+  const resultsBlock = useMemo(() => (
     <>
       {busy && profiles.length === 0 && <ResultsSkeleton />}
       {profiles.length > 0 && !missing.length && !saved && <SavedReportLink state={linkState} />}
@@ -886,7 +909,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       )}
 
     </>
-  )
+  ), [profiles, allProfiles, flags, hideWeak, weakCount, targetsKey, shownPair?.join('|'), weights, histories, countries, regions, civNames, cleaned, suspects, perProfile, busy, missing.length, saveState, toSave, savedId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (saved)
     return (
@@ -955,6 +978,20 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
       <WhatIsMeasured />
     </>
   )
+}
+
+/**
+ * rankAgainst guardado por conta: o mesmo ranking é pedido pela matriz, pelo par e pelos cartões. Vale enquanto a lista de
+ * contas e o perfil de pesos forem os mesmos.
+ */
+const rankings = new WeakMap<ProfileFingerprint, { profiles: ProfileFingerprint[]; weights: string; result: ReturnType<typeof rankAgainst> }>()
+function ranking(target: ProfileFingerprint, profiles: ProfileFingerprint[], civName: (id: number) => string, opts: CompareOptions) {
+  const weights = `${opts.profile?.id ?? ''}|${opts.behaviorOnly ?? false}`
+  const hit = rankings.get(target)
+  if (hit && hit.profiles === profiles && hit.weights === weights) return hit.result
+  const result = rankAgainst(target, profiles, civName, { ...opts, selfPairs: 2000 })
+  rankings.set(target, { profiles, weights, result })
+  return result
 }
 
 /** Ids de perfil em um texto (aceita vários links separados por espaço, vírgula ou quebra de linha). */
@@ -1346,8 +1383,8 @@ function pairInsights(
   ignored: { entry: ReplayFingerprint; reason: IgnoreReason }[],
 ) {
   const c = compareProfiles(a, b, civName, opts)
-  const ra = rankAgainst(a, profiles, civName, opts)
-  const rb = rankAgainst(b, profiles, civName, opts)
+  const ra = ranking(a, profiles, civName, opts)
+  const rb = ranking(b, profiles, civName, opts)
   const topA = ra.ranked[0]?.profile.key === b.key
   const topB = rb.ranked[0]?.profile.key === a.key
   const selfRefs = [ra.selfScore, rb.selfScore].filter((x): x is number => x !== null)
@@ -1443,7 +1480,7 @@ function Matrix({
   }, [targets, civName, weights])
   const score = (x: string, y: string) => scores.get(x < y ? `${x}|${y}` : `${y}|${x}`) ?? 0
   /** Quem é o mais parecido de cada conta, entre todos os jogadores carregados. */
-  const top = useMemo(() => new Map(targets.map((t) => [t.key, rankAgainst(t, profiles, civName, { profile: weights }).ranked[0]?.profile.key ?? null])), [targets, profiles, civName, weights])
+  const top = useMemo(() => new Map(targets.map((t) => [t.key, ranking(t, profiles, civName, { profile: weights }).ranked[0]?.profile.key ?? null])), [targets, profiles, civName, weights])
   const order = matrixOrder(targets, score)
   const shown = all || order.length <= MATRIX_MAX ? order : order.slice(0, MATRIX_MAX)
   return (
@@ -1535,7 +1572,7 @@ function RankingCard({
   onPick: (key: string) => void
 }) {
   const weights = useWeightProfile()
-  const { ranked, selfScore } = rankAgainst(target, profiles, civName, { profile: weights })
+  const { ranked, selfScore } = ranking(target, profiles, civName, { profile: weights })
   const rows: { key: string; label: string; score: number; self?: boolean }[] = ranked
     .slice(0, 5)
     .map((r) => ({ key: r.profile.key, label: `${r.profile.name} (${r.profile.replays.length})`, score: r.score }))
@@ -1735,7 +1772,7 @@ function PairBody({
 }: PairDetailProps) {
   const weights = useWeightProfile()
   const opts: CompareOptions = { behaviorOnly, profile: weights }
-  const ins = pairInsights(a, b, profiles, civName, opts, ignored)
+  const ins = useMemo(() => pairInsights(a, b, profiles, civName, opts, ignored), [a, b, profiles, civName, weights, behaviorOnly, ignored]) // eslint-disable-line react-hooks/exhaustive-deps
   const { c, verdict, confidence } = ins
   const setup = behaviorOnly ? [] : setupRows(a, b, countries, regions)
   const hist = behaviorOnly ? null : historyResult(a, b, histories)

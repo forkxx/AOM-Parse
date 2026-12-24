@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   FINGERPRINT_VERSION,
   KNOWN_CIVS,
@@ -24,7 +24,7 @@ import {
   type MatchRow,
 } from '../aomstats'
 import { BehaviorReport } from '../BehaviorReport'
-import { duration } from './Analyze'
+import { duration } from '../duration'
 import { useToast } from '../ui/Toast'
 import { MatchSkeletons } from '../ui/Skeleton'
 import { GodPortrait } from '../ui/gods'
@@ -70,9 +70,12 @@ export function Profile() {
   /** Partidas já listadas na busca de "Todos" (some quando a lista termina). */
   const [paging, setPaging] = useState<number | null>(null)
   const cancelRef = useRef(false)
+  // Saiu da página: para de baixar replays.
+  useEffect(() => () => void (cancelRef.current = true), [])
   const [build, setBuild] = useState<Build | null>(null)
 
-  const matches = groupMatches(rows)
+  const matches = useMemo(() => groupMatches(rows), [rows])
+  const [shownCount, setShownCount] = useState(20)
   const toast = useToast()
 
   function learnGods(replay: ReplayLite, match?: Match) {
@@ -186,6 +189,8 @@ export function Profile() {
         )
       } else if (!found.length) toast('info', 'Não há partidas mais antigas')
       setRows(all)
+      if (more) setShownCount((n) => n + 20)
+      else setShownCount(20)
       setLoadedFor(id)
       if (more) {
         setLoading(false)
@@ -324,13 +329,19 @@ export function Profile() {
       {paging != null && <p className="muted">{paging} partidas encontradas no aomstats até agora…</p>}
       {loading && !matches.length && <MatchSkeletons />}
 
-      {matches.map((m) => (
+      {matches.slice(0, shownCount).map((m) => (
         <MatchCard key={m.id} match={m} me={loadedFor} replays={replays} we={weAvail.has(m.id)} onAnalyze={analyze} />
       ))}
 
+      {matches.length > shownCount && (
+        <button type="button" className="button secondary" onClick={() => setShownCount((n) => n + 20)}>
+          Mostrar mais 20 (de {matches.length})
+        </button>
+      )}
+
       {loading && matches.length > 0 && <MatchSkeletons count={2} />}
 
-      {loadedFor && matches.length > 0 && Object.values(cursors).some((c) => c != null) && (
+      {loadedFor && matches.length > 0 && matches.length <= shownCount && Object.values(cursors).some((c) => c != null) && (
         <button className={`button secondary${loading ? ' loading' : ''}`} disabled={loading} onClick={() => void load(true)}>
           {loading ? 'Carregando…' : 'Carregar mais antigas'}
         </button>
