@@ -593,3 +593,26 @@ button.sum-card:hover, a.sum-card:hover { border-color: var(--accent); }
   .pair > *:has(.tip-box), .smurf-rankings > .card:has(.tip-box) { content-visibility: visible !important; }
 }
 @keyframes sk-pulse { from { opacity: 0.55; } to { opacity: 1; } }
+/* Nomes de cada conta do par */
+.pair-names { border: 1px solid var(--border); border-radius: 10px; padding: 0.6rem 0.8rem; margin: 0.4rem 0 0.6rem; background: var(--bg-deep); }
+.pair-names h3, .pair-names p { margin: 0; }
+.names-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.5rem 1.25rem; margin: 0.5rem 0; }
+.names-cols fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.names-cols legend { padding: 0 0 0.25rem; font-weight: 700; overflow-wrap: anywhere; }
+.names-list label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.5rem; align-items: center; padding: 0.3rem 0.4rem; border-radius: 6px; cursor: pointer; }
+.names-list label:hover, .names-list label.on { background: var(--panel-2); }
+.names-list input { margin: 0; accent-color: var(--accent); }
+.names-name { overflow-wrap: anywhere; }
+.names-tag { margin-left: 0.4rem; padding: 0 0.4rem; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); white-space: nowrap; }
+.names-used { display: none; }
+@media (max-width: 720px) {
+  .names-cols { grid-template-columns: minmax(0, 1fr); }
+  .names-list label { grid-template-columns: auto minmax(0, 1fr); gap: 0 0.5rem; padding: 0.2rem 0.4rem; }
+  .names-list label > :last-child { grid-column: 2; }
+}
+@media print {
+  .names-hint, .names-list input { display: none; }
+  .names-used { display: inline; }
+  .names-list label { grid-template-columns: minmax(0, 1fr) auto; break-inside: avoid; }
+  .names-list label > :last-child { grid-column: auto; }
+}

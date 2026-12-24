@@ -2,6 +2,7 @@
 //   2. Hábitos lado a lado: medidor, faixas de leitura e os valores reais de cada hábito (barras espelhadas).
 //   3. Detalhes: teclas de grupo de controle, nota por hábito (medido/inferido) e conexão e configuração.
 //   4. eAPM por deus: barras agrupadas, uma cor por conta, com destaque para os deuses que as duas jogaram.
+//   5. Nomes: todos os nomes que cada conta já usou, quando alguma já trocou.
 // Só desenha o que a página já calculou.
 import { heat } from '../ui/charts'
 import {
@@ -43,6 +44,15 @@ export interface SmurfPairExtras {
   setup: { label: string; a: string; b: string; match: boolean | null }[]
   /** eAPM médio por deus (os primeiros da lista da página: deuses em comum e os mais jogados). */
   godEapm?: { god: string; a: number | null; b: number | null; na: number; nb: number; both: boolean }[]
+  /** Todos os nomes de cada conta, do mais recente para o mais antigo. */
+  names?: { a: UsedName[]; b: UsedName[] }
+}
+
+export interface UsedName {
+  name: string
+  /** Quantas partidas e em que período. */
+  use: string
+  current: boolean
 }
 
 const LEVEL_COLORS: Record<string, [string, string]> = {
@@ -500,5 +510,72 @@ export function drawSmurfGodEapm(ctx: Ctx, f: Format, d: SmurfPairData, e: Smurf
     ctx.textAlign = 'left'
     y += rowH + gap
   }
+  ctx.textBaseline = 'alphabetic'
+}
+
+/** Última página: todos os nomes que cada conta já usou. Os que não couberem são contados na última linha. */
+export function drawSmurfNames(ctx: Ctx, f: Format, d: SmurfPairData, e: SmurfPairExtras, assets: Assets, page = '5/5') {
+  const { x, y, w, bottom } = frame(ctx, f, d, assets, page, 'NOMES QUE CADA CONTA JÁ USOU')
+  if (!e.names) return
+  const lists = [
+    { shown: d.a, names: e.names.a, color: COLOR_A },
+    { shown: d.b, names: e.names.b, color: COLOR_B },
+  ]
+  const stacked = f.id === 'stories'
+  const gap = 40
+  const headH = 58
+  const colW = stacked ? w : (w - gap) / 2
+  // Empilhadas, as duas listas dividem a altura e usam a mesma linha; lado a lado, manda a mais comprida.
+  const total = stacked ? lists[0]!.names.length + lists[1]!.names.length : Math.max(...lists.map((l) => l.names.length))
+  const room = bottom - y - (stacked ? headH * 2 + gap : headH)
+  const rowH = Math.max(26, Math.min(64, room / total))
+  const fits = Math.floor(room / rowH)
+  const half = Math.floor(fits / 2)
+  let cy = y
+  lists.forEach((l, i) => {
+    const other = lists[1 - i]!.names.length
+    const max = stacked ? Math.max(half, fits - other) : fits
+    const cut = l.names.length > max
+    const rows = cut ? l.names.slice(0, max - 1) : l.names
+    const cx = stacked ? x : x + i * (colW + gap)
+    let ry = stacked ? cy : y
+    ctx.textBaseline = 'middle'
+    ctx.textAlign = 'left'
+    font(ctx, BODY, 28, 700)
+    ctx.fillStyle = l.color
+    const count = `${l.names.length} ${l.names.length === 1 ? 'nome' : 'nomes'}`
+    ctx.fillText(ellipsis(ctx, l.shown, colW - 160), cx, ry + headH / 2)
+    font(ctx, BODY, 24, 500)
+    ctx.fillStyle = MUTED
+    ctx.textAlign = 'right'
+    ctx.fillText(count, cx + colW, ry + headH / 2)
+    ry += headH
+    const size = Math.min(28, rowH * 0.58)
+    for (const n of rows) {
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'
+      ctx.fillRect(cx, ry, colW, 1.5)
+      const mid = ry + rowH / 2
+      font(ctx, BODY, size * 0.85, 500)
+      ctx.textAlign = 'right'
+      ctx.fillStyle = MUTED
+      const use = n.current ? `atual · ${n.use}` : n.use
+      ctx.fillText(use, cx + colW, mid)
+      const useW = ctx.measureText(use).width
+      font(ctx, BODY, size, n.name === l.shown ? 700 : 500)
+      ctx.textAlign = 'left'
+      ctx.fillStyle = n.name === l.shown ? l.color : TEXT
+      ctx.fillText(ellipsis(ctx, n.name, colW - useW - 20), cx, mid)
+      ry += rowH
+    }
+    if (cut) {
+      font(ctx, BODY, size * 0.85, 700)
+      ctx.fillStyle = MUTED
+      ctx.textAlign = 'left'
+      ctx.fillText(`e mais ${l.names.length - rows.length} nomes (lista completa no PDF)`, cx, ry + rowH / 2)
+      ry += rowH
+    }
+    cy = ry + gap
+  })
+  ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
 }

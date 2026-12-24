@@ -85,7 +85,7 @@ Rodar localmente: `CLOUDFLARE_API_TOKEN=... CLOUDFLARE_ACCOUNT_ID=... npm run co
 
 ## Worker
 
-O proxy ganhou o binding `DB` e três rotas:
+O proxy ganhou o binding `DB` e estas rotas:
 
 - `GET /history/profile/{id}?limit=N`: as N partidas guardadas mais recentes da conta (até 50), com a impressão digital
   de todos os jogadores de cada uma;
@@ -93,6 +93,8 @@ O proxy ganhou o binding `DB` e três rotas:
   para o site completar a cópia que tem no aparelho.
 - `GET /history/we/replays?profile={id}&ids=...`: até 60 partidas procuradas na World's Edge de uma vez. As que têm mais de
   7 dias e não têm replay ficam na tabela `we_absent` e voltam em `absent` no `/history/profile`, para não perguntar de novo.
+- `GET /history/names/{id}`: todos os nomes que a conta usou nas partidas guardadas (até 1.000), com a contagem e a primeira e a
+  última partida de cada um, e o nome atual. O nome vem do replay, que guarda o do dia da partida; o aomstats só mostra o atual.
 - `GET /history/stats`: tamanho do banco;
 - `POST /history/track/{id}`: passa a acompanhar a conta (o Smurf Detector chama ao analisar; até 3.000 contas).
 
