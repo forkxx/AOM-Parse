@@ -606,8 +606,7 @@ async function history(request, url, env) {
     const id = Number(similar[1])
     const [[profile, rows, computed], counts] = await Promise.all([env.DB.batch([
       env.DB.prepare('SELECT profile_id, name, replays, uploads, last_match, civs, self_score FROM profiles WHERE profile_id = ?').bind(id),
-      // Lista em uma linha por conta (similar_lists); a tabela por par (similar_pairs) fica de reserva para as contas que
-      // o cálculo ainda não regravou na nova.
+      // Lista em uma linha por conta (similar_lists), da mais parecida para a menos.
       env.DB.prepare(
         `SELECT j.key AS rank, json_extract(j.value, '$[0]') AS other_id, json_extract(j.value, '$[1]') AS score,
                 json_extract(j.value, '$[2]') AS together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
@@ -619,18 +618,7 @@ async function history(request, url, env) {
     ]), storedCounts(env, [id])])
     const meta = Object.fromEntries(computed.results.map((r) => [r.key, Number(r.value)]))
     const p = profile.results[0] ?? null
-    let list = rows.results.map((r, rank) => ({ ...r, rank }))
-    if (!list.length) {
-      const old = await env.DB.prepare(
-        `SELECT 0 AS rank, s.other_id, s.score, s.together, p.name, p.replays, p.uploads, p.last_match, p.self_score, r.country
-         FROM similar_pairs s LEFT JOIN profiles p ON p.profile_id = s.other_id LEFT JOIN regions r ON r.profile_id = s.other_id
-         WHERE s.profile_id = ? ORDER BY s.score DESC, s.other_id LIMIT 20`,
-      )
-        .bind(id)
-        .all()
-        .catch(() => ({ results: [] }))
-      list = old.results.map((r, rank) => ({ ...r, rank }))
-    }
+    const list = rows.results
     return json(
       {
         profileId: id,
