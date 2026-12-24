@@ -6,7 +6,7 @@ Uso: python3 constancy-train.py contas.json saida.ts [ids-de-fora.json]
   (collector/src/load-rows.ts) por conta; `person` junta contas da mesma pessoa, quando se sabe.
 - ids-de-fora.json: lista de `person` que ficam fora do treino (as contas usadas para conferir o resultado).
 
-Passos: medidas padronizadas por partida → 80 componentes principais → separa a variação entre partidas da mesma conta
+Passos: medidas padronizadas por partida → 120 componentes principais → separa a variação entre partidas da mesma conta
 (vira 1) da variação entre contas (`between`). Precisa só do numpy. A ordem das medidas é a mesma do constancy.ts.
 """
 import base64
@@ -17,7 +17,9 @@ from collections import defaultdict
 
 import numpy as np
 
-DIMS = 80
+DIMS = 120
+# Limite de cada medida, em desvios-padrão (o mesmo CLIP do constancy.ts).
+CLIP = 1.75
 MAX_EAPM = 300
 MIN_REPLAYS = 3
 LOG, LOG1P, SQRT, ID = (lambda v: np.log(max(v, 1e-2))), np.log1p, np.sqrt, (lambda v: v)
@@ -50,7 +52,7 @@ def vector(f):
 
 def train(R, person):
     mean, sd = np.nanmean(R, 0), np.nanstd(R, 0) + 1e-3
-    z = np.clip((R - mean) / sd, -4, 4)
+    z = np.clip((R - mean) / sd, -CLIP, CLIP)
     z[np.isnan(z)] = 0
     V = np.linalg.svd(z, full_matrices=False)[2][:DIMS].T
     y = z @ V

@@ -60,8 +60,13 @@ const DISTS: readonly [keyof Features, number, boolean][] = [
 
 /** Partidas acima disto têm ritmo que ninguém faz à mão (macro ou erro de leitura) e ficam fora da constância. */
 const MAX_EAPM = 300
-/** Valores muito fora do comum contam no máximo como 4 desvios. */
-const CLIP = 4
+/**
+ * Valores fora do comum contam no máximo como 1,75 desvio. Com 4, uma partida estranha (cerco longo, desistência) puxava a
+ * média da conta inteira (auditoria de 24/12/2026). Tem de ser o mesmo valor do treino (constancy-train.py).
+ */
+const CLIP = 1.75
+/** Ações com que uma partida chega à metade do valor: 60 ações dizem menos que 1.500. */
+const HALF_ACTIONS = 100
 /** Incerteza que não some com mais partidas (as da mesma época se parecem mais do que deveriam). */
 const FLOOR = 0.1
 
@@ -124,20 +129,23 @@ function standardized(f: Features, m: Model): Float64Array {
 }
 
 /**
- * Perfil de constância de uma conta: [partidas usadas, ...média das partidas nas dimensões do modelo]. Vai dentro das
- * medidas agregadas (Features.constancy), então chega também ao índice de comportamento. null sem partida aproveitável.
+ * Perfil de constância de uma conta: [partidas que ele vale, ...média das partidas nas dimensões do modelo]. Cada partida
+ * vale ações ÷ (ações + HALF_ACTIONS), então 10 partidas valem um pouco menos que 10. Vai dentro das medidas agregadas
+ * (Features.constancy), então chega também ao índice de comportamento. null sem partida aproveitável.
  */
 export function constancyProfile(replays: readonly ReplayFingerprint[]): number[] | null {
   const used = replays.filter((r) => r.minutes >= 3 && r.commandCount >= 60 && r.features.eapm <= MAX_EAPM)
   if (!used.length) return null
   const m = getModel()
   const { inputs, dims } = CONSTANCY_MODEL
+  const ws = used.map((r) => r.commandCount / (r.commandCount + HALF_ACTIONS))
+  const total = ws.reduce((s, w) => s + w, 0)
   const avg = new Float64Array(inputs)
-  for (const r of used) {
+  used.forEach((r, j) => {
     const x = standardized(r.features, m)
-    for (let i = 0; i < inputs; i++) avg[i]! += x[i]! / used.length
-  }
-  const out = [used.length]
+    for (let i = 0; i < inputs; i++) avg[i]! += (x[i]! * ws[j]!) / total
+  })
+  const out = [Math.round(total * 100) / 100]
   for (let d = 0; d < dims; d++) {
     let s = 0
     for (let i = 0; i < inputs; i++) s += avg[i]! * m.weights[d * inputs + i]!
@@ -146,6 +154,12 @@ export function constancyProfile(replays: readonly ReplayFingerprint[]): number[
   }
   return out
 }
+
+/**
+ * O perfil foi feito com este modelo? Um índice calculado antes de trocar o modelo tem outras dimensões, e comparar os dois
+ * daria um número sem sentido: a nota fica só com os hábitos até o próximo cálculo diário.
+ */
+export const isCurrentConstancy = (p: readonly number[] | null | undefined): p is readonly number[] => p?.length === CONSTANCY_MODEL.dims + 1
 
 /** Log da razão "mesma pessoa ÷ pessoas diferentes" de dois perfis de constância. */
 export function constancyEvidence(a: readonly number[], b: readonly number[]): number {
@@ -169,23 +183,23 @@ export function constancyEvidence(a: readonly number[], b: readonly number[]): n
 const BASE_WEIGHT = 50
 
 /**
- * Soma (evidência + 50 × média dos blocos) → nota, escolhida para as faixas do site dizerem algo sobre o banco inteiro
- * (1,8 milhão de pares, 22/12/2026): em 70% cerca de metade dos pares é da mesma pessoa; em 60% está só 1 em cada 2.000
- * pares de pessoas diferentes; e duas pessoas diferentes com 1 partida cada, onde quase não há evidência (soma perto de
- * 0), ficam abaixo de 50%.
+ * Soma (evidência + 50 × média dos blocos) → nota, escolhida para as faixas do site quererem dizer o mesmo que antes
+ * (784 mil pares de 1.252 contas que o modelo não viu no treino, 24/12/2026): em 70% cerca de metade dos pares é da mesma
+ * pessoa; em 60% está só 1 em cada 2.000 pares de pessoas diferentes; e duas pessoas diferentes com 1 partida cada, onde
+ * quase não há evidência (soma perto de 0), ficam abaixo de 50%.
  */
 const SCALE: readonly (readonly [number, number])[] = [
   [-1000, 0],
-  [-400, 0.1],
-  [-107, 0.3],
-  [-17, 0.42],
-  [0, 0.46],
-  [20, 0.53],
-  [40, 0.6],
-  [57, 0.7],
-  [90, 0.8],
-  [140, 0.9],
-  [220, 0.97],
+  [-330, 0.1],
+  [-102, 0.3],
+  [-22, 0.42],
+  [-6, 0.46],
+  [14, 0.53],
+  [37, 0.6],
+  [62, 0.7],
+  [95, 0.8],
+  [150, 0.9],
+  [230, 0.97],
   [400, 1],
 ]
 
@@ -205,10 +219,10 @@ function interpolate(x: number, from: 0 | 1): number {
 export const withConstancy = (base: number, evidence: number) => interpolate(evidence + BASE_WEIGHT * base, 0)
 
 /**
- * Chance de duas contas do banco com esta nota serem da mesma pessoa. A curva vem de 2.043 contas comparadas todas com
- * todas: a parte de pares certos em cada faixa foi estimada pelo país das contas, que não entra na nota. Só vale para
- * notas com constância (perfil Padrão). Nunca passa de 95%: a semelhança é um indício, não uma prova.
+ * Chance de duas contas do banco com esta nota serem da mesma pessoa. A curva vem de 1.252 contas que o modelo não viu,
+ * comparadas todas com todas: a parte de pares certos em cada faixa foi estimada pelo país das contas, que não entra na
+ * nota. Só vale para notas com constância (perfil Padrão). Nunca passa de 95%: a semelhança é um indício, não uma prova.
  */
 export function samePersonChance(score: number): number {
-  return 0.95 / (1 + Math.exp(-0.38 * (interpolate(score, 1) - 57)))
+  return 0.95 / (1 + Math.exp(-0.16 * (interpolate(score, 1) - 62)))
 }

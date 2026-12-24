@@ -2118,12 +2118,12 @@ function WhatIsMeasured() {
       </ul>
       <h3>Como ler o resultado</h3>
       <p>
-        Em 22/12/2026 comparamos 2.043 contas do banco, todas com todas (1,8 milhão de pares). Duas pessoas diferentes
+        Em 24/12/2026 comparamos 1.252 contas do banco, todas com todas (784 mil pares). Duas pessoas diferentes
         ficam em média com {pct(UNRELATED_MEAN)}, e 95% dos pares abaixo de 46%. Dos pares com {pct(STRONG)} ou mais, cerca
         de 9 em cada 10 são da mesma pessoa: por isso o site fala em "indícios fortes" a partir daí, quando o par também é o
         mais parecido um do outro. Entre {pct(MODERATE)} e {pct(STRONG)} ("indícios moderados") a nota já é rara, 1 par em
         cada 2.000, mas quase todos ainda são de pessoas diferentes: só vale com outro motivo para desconfiar. Entre 50% e{' '}
-        {pct(MODERATE)} é "inconclusivo". Contas confirmadas da mesma pessoa ficaram entre 70% e 92%, mas, somando as que só
+        {pct(MODERATE)} é "inconclusivo". Contas confirmadas da mesma pessoa ficaram entre 73% e 92%, mas, somando as que só
         o nome liga, 1 em cada 5 pares ficou abaixo de {pct(MODERATE)}: nota baixa não prova que são pessoas diferentes. Com poucas partidas a nota oscila; "indícios fortes" exige pelo
         menos {STRONG_MIN_REPLAYS} partidas em cada conta. Use 12 ou mais replays por conta
         quando puder. A soma dos hábitos junta a partida inteira com os primeiros 10 minutos (30%), a parte mais pessoal da partida, e

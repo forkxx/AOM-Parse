@@ -2,7 +2,7 @@ import { DEFAULT_WEIGHT_PROFILE_ID, WEIGHT_PROFILES, type WeightGroupId, type We
 import { TICKS_PER_SECOND, type CommandLog, type GameCommand } from './commands.js'
 import type { PlayerSetup } from './setup.js'
 import { CALIBRATION } from './calibration.js'
-import { constancyEvidence, constancyProfile, samePersonChance, withConstancy } from './constancy.js'
+import { constancyEvidence, constancyProfile, isCurrentConstancy, samePersonChance, withConstancy } from './constancy.js'
 
 /**
  * "Impressão digital" de comportamento de um jogador, extraída dos comandos de um replay, e comparação entre
@@ -969,6 +969,18 @@ function specWeight(s: Spec, a: Features, b: Features, w = s.weight ?? 1): numbe
 /** Mostra a métrica, mas com outro peso (0 = não entra na nota). */
 const weighted = (weight: number, spec: Spec): Spec => ({ ...spec, weight })
 
+/**
+ * Estica a parecença de uma medida: `lo` vira 0 e `hi` vira 1. Para distribuições em que todo mundo se parece (quase todos
+ * os comandos são de mover), duas pessoas quaisquer já davam de 67% a 76%, e a diferença que importa ficava espremida no topo.
+ */
+const stretched = (lo: number, hi: number, spec: Spec): Spec => ({
+  ...spec,
+  sim: (a, b) => {
+    const s = spec.sim(a, b)
+    return s === null ? null : Math.max(0, Math.min(1, (s - lo) / (hi - lo)))
+  },
+})
+
 function dist(
   label: string,
   get: (f: Features) => number[] | null,
@@ -1044,7 +1056,8 @@ export const GROUP_SPECS: GroupSpec[] = [
     id: 'uso-grupos',
     label: 'Uso dos grupos',
     level: 'inferido',
-    weight: 2,
+    // Repete em boa parte o que os grupos de controle já dizem: peso 2 → 1 (auditoria de 24/12/2026).
+    weight: 1,
     description:
       'Ordens dadas às unidades ou construções de um grupo salvo (pelo menos 60% em comum), como se o jogador tivesse apertado a tecla do grupo antes. A tecla em si não fica no replay; é deduzida.',
     specs: [
@@ -1056,19 +1069,20 @@ export const GROUP_SPECS: GroupSpec[] = [
     id: 'mix',
     label: 'Mix de comandos',
     level: 'direto',
-    // Quase todo mundo tem um mix parecido (muito mover/coletar), então discrimina pouco.
-    weight: 1,
+    // Era peso 1, porque quase todo mundo tem um mix parecido. Com 634 contas do banco, porém, as sequências de comandos
+    // foram a 2ª medida que mais reconhece a mesma conta (AUC 0,94); faltava esticar a escala (auditoria de 24/12/2026).
+    weight: 4,
     description: 'Proporção de cada tipo de comando (mover, treinar, construir, pesquisar, ponto de encontro, poderes...).',
     specs: [
-      dist('Tipos de comando mais usados', (f) => f.mix, MIX_CATEGORIES),
-      dist('Sequências de dois comandos', (f) => f.bigrams, BIGRAM_LABELS),
+      stretched(0.7, 0.95, dist('Tipos de comando mais usados', (f) => f.mix, MIX_CATEGORIES)),
+      weighted(2, stretched(0.6, 0.9, dist('Sequências de dois comandos', (f) => f.bigrams, BIGRAM_LABELS))),
     ],
   },
   {
     id: 'ritmo',
     label: 'Ritmo (APM)',
     level: 'direto',
-    weight: 2,
+    weight: 3,
     description:
       'Ações efetivas por minuto (eAPM, sem contar eventos automáticos), no geral e em cada fase da partida (início, meio e fim), o formato da curva de APM e o intervalo típico entre uma ação e outra.',
     specs: [
@@ -1086,25 +1100,26 @@ export const GROUP_SPECS: GroupSpec[] = [
         show: (a, b) => ({ a: `${a.apmCurve.length} min`, b: `${b.apmCurve.length} min` }),
       },
       // O ritmo fino entre ações é o mais próximo de "keystroke dynamics" que o replay permite.
-      weighted(2, dist('Intervalo entre ações', (f) => f.intervals, INTERVAL_BINS)),
+      // Foi a medida que mais reconheceu a mesma conta no banco (AUC 0,94, e 0,96 com outro deus).
+      weighted(2, stretched(0.7, 0.97, dist('Intervalo entre ações', (f) => f.intervals, INTERVAL_BINS))),
     ],
   },
   {
     id: 'filas',
     label: 'Shift e filas',
     level: 'direto',
-    // Separou pouco nos testes (diferença média de 0,06 entre mesma pessoa e pessoas diferentes).
-    weight: 1,
+    // Era peso 1 pelos 3 primeiros replays; no banco, Shift e pré-fila deram AUC 0,77 a 0,79 (auditoria de 24/12/2026).
+    weight: 2,
     description:
       'Uso de Shift para enfileirar ordens e construções (o replay grava o Shift no próprio comando), treino em rajada, fila automática e pré-fila de tecnologias.',
     specs: [
       scalar('Ordens com Shift', (f) => f.shiftTask, 0.08, pct),
       scalar('Construções com Shift', (f) => f.shiftBuild, 0.15, pct),
-      scalar('Treino em rajada (inferido)', (f) => f.trainBurst, 0.15, pct),
-      scalar('Fila automática por min', (f) => f.autoqueuePerMin, 0.2, (x) => num(x, 2), log1p),
+      // No banco, treino em rajada e unidades por clique de fila ficaram perto do acaso (AUC 0,59 a 0,62): só informativos.
+      weighted(0, scalar('Treino em rajada (inferido)', (f) => f.trainBurst, 0.15, pct)),
+      weighted(0.5, scalar('Fila automática por min', (f) => f.autoqueuePerMin, 0.2, (x) => num(x, 2), log1p)),
       scalar('Pré-fila por min', (f) => f.prequeuePerMin, 0.2, (x) => num(x, 2), log1p),
-      // Calibração de 27 replays: AUC 0,61. Tirar da fila não separou (0,54): só informativo.
-      scalar('Unidades por clique de fila (inferido)', (f) => f.trainPerBatch ?? null, 0.2, (x) => num(x), log1p),
+      weighted(0, scalar('Unidades por clique de fila (inferido)', (f) => f.trainPerBatch ?? null, 0.2, (x) => num(x), log1p)),
       weighted(0, scalar('Itens tirados da fila por min', (f) => f.cancelQueuePerMin ?? null, 0.2, (x) => num(x, 2), log1p)),
     ],
   },
@@ -1116,11 +1131,12 @@ export const GROUP_SPECS: GroupSpec[] = [
     description:
       'Tamanho do grupo de unidades que recebe cada ordem, clique no chão vs. em alvo, repetição de ordens para as mesmas unidades ("spam de clique", inferido) e pontos de encontro por construção. Usa a lista de unidades de cada comando, que o replay grava para todos os jogadores (a seleção em si só é gravada para quem gravou; veja o grupo "Seleção").',
     specs: [
-      // Tamanho do exército e quantidade de lutas mudam estas três de partida para partida; nos testes elas
-      // separaram pior do que o acaso. Aparecem na tela, mas não entram na nota.
+      // Tamanho do exército e quantidade de lutas mudam estas duas de partida para partida (AUC 0,62 no banco). Aparecem na
+      // tela, mas não entram na nota.
       weighted(0, scalar('Unidades por ordem', (f) => f.unitsPerTask, 0.5, (x) => (x === null ? '—' : num(2 ** x)))),
       weighted(0, scalar('Ordens para 1 unidade', (f) => f.singleUnitFrac, 0.1, pct)),
-      weighted(0, scalar('Clique no chão', (f) => f.groundFrac, 0.1, pct)),
+      // Estava fora da nota por ter ido mal em 3 replays; no banco deu AUC 0,73 (auditoria de 24/12/2026).
+      scalar('Clique no chão', (f) => f.groundFrac, 0.1, pct),
       scalar('Ordem repetida em até 2s', (f) => f.repeatFrac, 0.08, pct),
       scalar('Pontos de encontro por construção', (f) => f.rallyPerBuild, 0.5, (x) => num(x), log1p),
       // Raros na maioria das partidas: na calibração de 27 replays ficaram no acaso (AUC 0,42 a 0,52). Só informativos.
@@ -1269,7 +1285,7 @@ function pairConstancy(a: ProfileFingerprint, b: ProfileFingerprint, profile: We
   if (profile && profile.id !== DEFAULT_WEIGHT_PROFILE_ID) return null
   const ca = a.features.constancy
   const cb = b.features.constancy
-  return ca && cb ? constancyEvidence(ca, cb) : null
+  return isCurrentConstancy(ca) && isCurrentConstancy(cb) ? constancyEvidence(ca, cb) : null
 }
 
 /** Peso do grupo: o aprendido pela calibração semanal (CALIBRATION.groupWeights) ou o fixo do GROUP_SPECS. */

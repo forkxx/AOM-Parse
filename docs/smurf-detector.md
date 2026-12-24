@@ -345,3 +345,31 @@ As únicas contas de fora que passaram de 70% deram 70% ou mais com as duas cont
 **O que não mudou.** Os outros perfis de pesos continuam só com a soma dos hábitos. O Combinado recebe a constância pela parte do Padrão.
 
 **Treinar de novo.** O modelo é fixo (`constancyModel.ts`, gerado por `packages/parser/scripts/constancy-train.py`). Vale repetir o treino quando o parser mudar alguma das medidas da lista em `constancy.ts` ou quando o banco crescer muito.
+
+## Parâmetros revistos (24/12/2026)
+
+Mais 20 ciclos, agora só sobre os parâmetros da comparação: 42 mil partidas de 3.466 contas. O modelo foi ajustado com 1.674 contas, as escolhas foram feitas em 300 e o resultado foi conferido em 330 que não entraram em nada. As contas confirmadas ficaram fora do ajuste. Exceção: a escala final de três medidas (`stretched`) foi escolhida olhando também parte das 330.
+
+| Mudança | Por quê |
+| --- | --- |
+| Cada medida conta no máximo 1,75 desvio na constância (era 4) | Uma partida estranha puxava a média da conta |
+| 120 dimensões na constância (eram 80) | Hábitos raros ficavam de fora |
+| Partida vale ações ÷ (ações + 100) na constância | Partida com poucas ações diz menos |
+| Tipos de comando, sequências e intervalo entre ações com a escala esticada | Duas pessoas quaisquer já davam de 67% a 76% nelas |
+| Pesos dos blocos: mix 1 → 4, ritmo 2 → 3, filas 1 → 2, uso dos grupos 2 → 1 | Reconhecimento da mesma conta, medida por medida |
+| Clique no chão entra na nota; treino em rajada e unidades por clique de fila saem; fila automática com meio peso | Idem |
+
+| Contas que o ajuste não viu (330) | Antes | Agora |
+| --- | --- | --- |
+| Outra parte da conta em 1º lugar, 1 partida de cada lado | 64% | 68% |
+| Idem, 3 partidas | 92% | 95% |
+| Idem, com deuses diferentes | 92% | 95% |
+| Reconhecida com 1 alarme falso em mil, 1 partida | 55% | 62% |
+| Idem, 3 partidas | 91% | 95% |
+| Idem, com deuses diferentes | 89% | 94% |
+
+Com 1 alarme falso em 10 mil o resultado é misto: sobe com 1 e 3 partidas e cai de 50% para 46% com deuses diferentes. Nas contas confirmadas não há diferença clara com 5 partidas ou mais: já ficavam quase sempre em 1º. Elas são só 7 pessoas.
+
+**O que não ajudou:** descontar o deus, a duração ou o tamanho do time; juntar a curva de APM; normalizar pela lista de contas mais parecidas; e usar a configuração do PC (texturas, treino automático, controle), que melhora o reconhecimento da mesma conta mas não o de contas diferentes da mesma pessoa. Pôr os 10 primeiros minutos na constância deu resultado misto, e só metade das partidas do banco tem esse trecho: vale repetir quando a coleta terminar de relê-las.
+
+**Troca de modelo.** O índice do banco só ganha as 120 dimensões no cálculo diário seguinte. Até lá, `isCurrentConstancy` percebe que são modelos diferentes, e a comparação com o banco usa só a soma dos hábitos.
