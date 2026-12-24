@@ -67,6 +67,15 @@ CREATE TABLE IF NOT EXISTS fingerprints (
 );
 CREATE INDEX IF NOT EXISTS fingerprints_profile ON fingerprints (profile_id, match_id);
 
+-- Partidas de uma conta que a World's Edge já respondeu que não têm replay (até 60 por linha, JSON em ids), para o Smurf
+-- Detector não perguntar de novo a cada análise. first_id: a primeira da lista. Só partidas com mais de 7 dias.
+CREATE TABLE IF NOT EXISTS we_absent (
+  profile_id INTEGER NOT NULL,
+  first_id INTEGER NOT NULL,
+  ids TEXT NOT NULL,
+  PRIMARY KEY (profile_id, first_id)
+) WITHOUT ROWID;
+
 -- Relatórios salvos pelo site (análise de replay e Smurf Detector), já calculados, para o link #/relatorio/<id>.
 -- id: os primeiros 12 caracteres (base 32) do SHA-256 de kind + data, então o mesmo relatório tem sempre o mesmo id.
 CREATE TABLE IF NOT EXISTS reports (
