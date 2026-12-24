@@ -38,7 +38,7 @@ export const COLOR_B = '#2a9aa5'
 /**
  * Imprime (ou salva em PDF) com todas as seções abertas e devolve cada uma ao estado de antes.
  * Com `scope` (um seletor), o PDF sai só com aquele bloco: o par aberto (#par) ou a conta analisada sozinha.
- * `title` vira o nome sugerido do arquivo.
+ * `title` vira o nome sugerido do arquivo. Os links para o próprio site saem do PDF, que não mostra de onde veio.
  */
 export async function printReport(scope?: string, title?: string) {
   if (unsettled()) await settle()
@@ -56,32 +56,33 @@ export async function printReport(scope?: string, title?: string) {
     }
   }
   const oldTitle = document.title
-  if (title) document.title = title
+  document.title = title ?? 'Relatório'
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('main a[href]')]
+    .filter((a) => a.origin === location.origin)
+    .map((a) => [a, a.getAttribute('href')!] as const)
+  links.forEach(([a]) => a.removeAttribute('href'))
   const restore = () => {
     closed.forEach((d) => d.removeAttribute('open'))
     root.classList.remove('print-scoped')
     target?.classList.remove('print-target')
     path.forEach((el) => el.classList.remove('print-path'))
     document.title = oldTitle
+    links.forEach(([a, href]) => a.setAttribute('href', href))
     window.removeEventListener('afterprint', restore)
   }
   window.addEventListener('afterprint', restore)
   window.print()
 }
 
-/** Capa do PDF: só aparece na impressão, com a marca do site, o título do relatório e de onde ele veio. */
-export function PrintHeader({ kind, title, lines, link }: { kind: string; title: ReactNode; lines: (string | null | undefined | false)[]; link?: string | null }) {
-  const base = import.meta.env.BASE_URL
+/** Capa do PDF: só aparece na impressão, com o título do relatório, sem o nome do site. */
+export function PrintHeader({ kind, title, lines }: { kind: string; title: ReactNode; lines: (string | null | undefined | false)[] }) {
   return (
     <header className="print-header" aria-hidden="true">
       <div className="ph-brand">
-        <img src={`${base}logo.svg`} alt="" width="34" height="34" />
-        <span className="ph-name">AOM Parse</span>
         <span className="ph-kind">{kind}</span>
       </div>
       <h1 className="ph-title">{title}</h1>
       <p className="ph-meta">{lines.filter(Boolean).join(' · ')}</p>
-      <p className="ph-link">{link ?? `${location.origin}${location.pathname}#/smurf-detector`}</p>
       <p className="ph-caveat">
         <strong>Uma semelhança é um indício, não uma prova.</strong> Use o resultado para investigar, nunca para acusar sozinho.
       </p>
@@ -997,7 +998,7 @@ export function MethodFooter({ replays, base, date, summary, pdfTitle }: { repla
         <dd>{date}</dd>
       </dl>
       <p className="muted small">
-        Detalhes do método em <a href="https://github.com/forkxx/aom-parse/blob/main/docs/smurf-detector.md">docs/smurf-detector.md</a>.
+        Detalhes do método em <a href="#/docs">Documentação</a>.
       </p>
     </Fold>
     <div className="row method-actions">

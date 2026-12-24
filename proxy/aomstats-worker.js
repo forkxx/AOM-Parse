@@ -33,13 +33,15 @@
 //   POST /reports?kind=replay|smurf&title=...   corpo = o relatório já calculado (JSON); devolve { id }
 //   GET  /reports/{id}                          o relatório
 //   GET  /reports?before=<unix>                 os 50 mais recentes (sem o conteúdo)
+//   GET  /reports/check                         { ok: true } se a chave estiver certa
+// Ler relatórios exige a senha (Authorization: Bearer <chave>; veja reportsAllowed). Salvar não exige.
 import { packPlayers, unpackPlayers, unpackText } from './pack.js'
 
 const ALLOWED = [/^\/api\/[\w\-/]+$/, /^\/static\/replays\/[^/]+$/]
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   // O site lê X-Last-Good para avisar que está vendo a última cópia boa (banco fora do ar ou sem cota).
   'Access-Control-Expose-Headers': 'X-Last-Good',
 }
@@ -969,7 +971,35 @@ async function reportId(kind, text) {
   return id
 }
 
+const sha256Hex = async (text) =>
+  [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map((b) => b.toString(16).padStart(2, '0')).join('')
+
+/**
+ * Senha dos relatórios. O site manda a chave SHA-256("relatorios:" + senha), e aqui só fica o SHA-256 dessa chave. A senha
+ * inicial foi sorteada com 80 bits, então não dá para descobri-la pelo hash. Para trocar: secret REPORTS_PASSWORD do
+ * repositório (docs/historico.md).
+ */
+const REPORTS_KEY_HASH = '603e3dd85ea53502f9feb8afd02fbb38226542bf21520a5a3a4ec5d0b00a40cf'
+
+/** null se a chave confere; senão, a resposta de erro. */
+async function reportsDenied(request, env) {
+  const key = request.headers.get('Authorization')?.match(/^Bearer ([0-9a-f]{64})$/)?.[1]
+  if (!key) return json({ error: 'relatório protegido por senha' }, 401)
+  // Antes de conferir a chave, para o limite valer também contra quem tenta adivinhar a senha.
+  if (env.REPORTS_LIMIT) {
+    const { success } = await env.REPORTS_LIMIT.limit({ key: request.headers.get('CF-Connecting-IP') || 'sem-ip' })
+    if (!success) return json({ error: 'muitas tentativas; espere um minuto' }, 429)
+  }
+  const expected = env.REPORTS_PASSWORD ? await sha256Hex(await sha256Hex(`relatorios:${env.REPORTS_PASSWORD.trim()}`)) : REPORTS_KEY_HASH
+  return (await sha256Hex(key)) === expected ? null : json({ error: 'senha incorreta' }, 401)
+}
+
 async function reports(request, url, env) {
+  if (request.method === 'GET') {
+    const denied = await reportsDenied(request, env)
+    if (denied) return denied
+    if (url.pathname === '/reports/check') return json({ ok: true })
+  }
   if (!env.DB) return json({ error: 'banco de relatórios não configurado' }, 503)
   const one = url.pathname.match(/^\/reports\/([a-z0-9]{12})$/)
   if (one && request.method === 'GET') {
@@ -978,7 +1008,7 @@ async function reports(request, url, env) {
     // O conteúdo já é JSON: monta a resposta sem fazer parse (economiza CPU do plano grátis). Os novos ficam em gzip.
     const head = JSON.stringify({ id: r.id, kind: r.kind, title: r.title, created_at: r.created_at })
     return new Response(reportBody(head, r.data), {
-      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=86400, immutable' },
+      headers: { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'private, no-store' },
     })
   }
   if (url.pathname !== '/reports') return json({ error: 'not found' }, 404)
@@ -989,7 +1019,7 @@ async function reports(request, url, env) {
     )
       .bind(before)
       .all()
-    return json({ reports: results }, 200, 30)
+    return json({ reports: results })
   }
   if (request.method === 'POST') {
     const kind = url.searchParams.get('kind')
@@ -1113,12 +1143,11 @@ async function lastGood(url, res, ctx) {
   return new Response(saved.body, { status: 200, headers })
 }
 
-/** Caminhos guardados na borda, pelo tempo do Cache-Control de cada um. */
+/** Caminhos guardados na borda, pelo tempo do Cache-Control de cada um. Relatórios nunca: a borda não confere a senha. */
 const EDGE_CACHED = [
   /^\/history\/(behavior|hotkeys|stats|collector|search|health)$/,
   /^\/history\/(similar|profile|names)\/\d+$/,
   /^\/history\/we\/(replays|replay\/\d+|matches\/\d+)$/,
-  /^\/reports\/[a-z0-9]{12}$/,
 ]
 
 async function route(request, url, env) {

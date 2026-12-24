@@ -19,7 +19,7 @@ export function SavedReportLink({ state }: { state: SaveState }) {
   const url = reportUrl(state.id)
   return (
     <p className="saved-link">
-      <span>Salvo. Link permanente:</span> <a href={`#/relatorio/${state.id}`}>{url}</a>{' '}
+      <span>Salvo. Link permanente:</span> <a href={url}>abrir relatório</a> <span className="muted">(só com a senha)</span>{' '}
       <button
         className="linklike"
         onClick={() =>

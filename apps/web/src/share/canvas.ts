@@ -1,7 +1,7 @@
-// Base dos relatórios para redes sociais: formatos, fontes, fundo, cabeçalho, rodapé e peças comuns.
+// Base dos relatórios para redes sociais: formatos, fontes, fundo, cabeçalho e peças comuns.
 // Tudo é desenhado num canvas 2D, no navegador, sem dependências. A ideia visual (malha de hexágonos com
-// brilho na cor da marca, título condensado em caixa alta, painéis de vidro e assinatura no rodapé) segue
-// os cartões do projeto Top BR, com as cores do AOM Parse.
+// brilho na cor da marca, título condensado em caixa alta e painéis de vidro) segue
+// os cartões do projeto Top BR.
 
 export type FormatId = 'stories' | 'square' | 'wide'
 
@@ -33,17 +33,12 @@ export const TEAM_COLORS = ['#e0b04a', '#58a6ff', '#3fb950', '#f778ba', '#a371f7
 
 export const DISPLAY = '"AOMP Barlow", "Arial Narrow", system-ui, sans-serif'
 export const BODY = '"AOMP Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
-export const SITE_URL = 'forkxx.github.io/AOM-Parse'
 
-export interface Assets {
-  logo: HTMLImageElement | null
-}
+let fontsPromise: Promise<void> | null = null
 
-let assetsPromise: Promise<Assets> | null = null
-
-/** Carrega as fontes (Barlow Condensed e Inter, licença OFL) e o logo do site. Só na primeira vez. */
-export function loadAssets(): Promise<Assets> {
-  assetsPromise ??= (async () => {
+/** Carrega as fontes (Barlow Condensed e Inter, licença OFL). Só na primeira vez. */
+export function loadFonts(): Promise<void> {
+  fontsPromise ??= (async () => {
     const base = import.meta.env.BASE_URL
     const faces = [
       new FontFace('AOMP Barlow', `url(${base}fonts/barlow-condensed-latin-700-normal.woff)`, { weight: '700' }),
@@ -59,15 +54,8 @@ export function loadAssets(): Promise<Assets> {
         }
       }),
     )
-    const logo = await new Promise<HTMLImageElement | null>((resolve) => {
-      const img = new Image()
-      img.onload = () => resolve(img)
-      img.onerror = () => resolve(null)
-      img.src = `${base}logo.svg`
-    })
-    return { logo }
   })()
-  return assetsPromise
+  return fontsPromise
 }
 
 export type Ctx = CanvasRenderingContext2D
@@ -177,57 +165,19 @@ export function paintBackground(ctx: Ctx, W: number, H: number, color = GOLD) {
   ctx.fillRect(0, 0, W, 12)
 }
 
-export function drawLogo(ctx: Ctx, assets: Assets, x: number, y: number, size: number) {
-  if (assets.logo) {
-    ctx.drawImage(assets.logo, x, y, size, size)
-    return
-  }
-  roundRect(ctx, x, y, size, size, size * 0.22)
-  ctx.fillStyle = GOLD
-  ctx.fill()
-}
-
-/** Cabeçalho: logo, "AOM PARSE · <rótulo>" em dourado e um texto à direita. Devolve a altura usada. */
-export function drawHeader(ctx: Ctx, assets: Assets, x: number, y: number, width: number, label: string, right: string, s = 1) {
-  const size = 68 * s
-  drawLogo(ctx, assets, x, y, size)
+/** Cabeçalho: o rótulo em dourado e um texto à direita, sem o nome do site. */
+export function drawHeader(ctx: Ctx, x: number, y: number, width: number, label: string, right: string, s = 1) {
   ctx.textBaseline = 'middle'
-  const cy = y + size / 2 + 2 * s
+  const cy = y + 36 * s
   font(ctx, DISPLAY, 30 * s)
   const rightW = right ? ctx.measureText(right).width : 0
   ctx.textAlign = 'right'
   ctx.fillStyle = SOFT
   if (right) ctx.fillText(right, x + width, cy)
   ctx.textAlign = 'left'
-  const avail = width - size - 18 * s - rightW - 24 * s
-  const size2 = fitSize(ctx, `AOM PARSE · ${label}`, DISPLAY, 36 * s, avail)
-  font(ctx, DISPLAY, size2)
+  font(ctx, DISPLAY, fitSize(ctx, label, DISPLAY, 36 * s, width - rightW - 24 * s))
   ctx.fillStyle = GOLD
-  ctx.fillText(`AOM PARSE · ${label}`, x + size + 18 * s, cy)
-  return size
-}
-
-/** Rodapé: linha, logo + AOM PARSE à esquerda e o endereço do site à direita. Devolve a altura. */
-export const FOOTER_H = 84
-
-export function drawFooter(ctx: Ctx, assets: Assets, x: number, yBottom: number, width: number, right = SITE_URL, s = 1) {
-  const h = FOOTER_H * s
-  const top = yBottom - h
-  ctx.fillStyle = 'rgba(255,255,255,0.22)'
-  ctx.fillRect(x, top, width, 2)
-  const cy = top + h / 2 + 10 * s
-  drawLogo(ctx, assets, x, cy - 21 * s, 42 * s)
-  ctx.textBaseline = 'middle'
-  ctx.textAlign = 'left'
-  font(ctx, DISPLAY, 34 * s)
-  ctx.fillStyle = TEXT
-  ctx.fillText('AOM PARSE', x + 56 * s, cy + 1)
-  font(ctx, BODY, 24 * s, 500)
-  ctx.textAlign = 'right'
-  ctx.fillStyle = SOFT
-  ctx.fillText(right, x + width, cy)
-  ctx.textAlign = 'left'
-  return h
+  ctx.fillText(label, x, cy)
 }
 
 /** Painel de vidro fosco (véu claro em degradê, reflexo no topo e borda clara), como no Top BR. */

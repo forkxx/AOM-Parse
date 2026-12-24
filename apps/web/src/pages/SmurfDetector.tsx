@@ -749,8 +749,8 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const bestInsights = useMemo(() => (best ? pairInsights(best.a, best.b, profiles, civName, { profile: weights }, cleaned.ignored) : null), [best, profiles, civNames, weights, cleaned]) // eslint-disable-line react-hooks/exhaustive-deps
   /** O PDF sai com o que está aberto na tela: o par escolhido na matriz (ou o mais parecido) ou a conta analisada sozinha. */
   const printShown = () => {
-    if (pairA && pairB) void printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
-    else if (solo) void printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)
+    if (pairA && pairB) void printReport('#par', `Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
+    else if (solo) void printReport('.solo-profile', `Smurf Detector · ${solo.name} (${reportDay})`)
     else void printReport()
   }
 
@@ -944,11 +944,10 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
                 kind="Smurf Detector · análise de uma conta"
                 title={solo.name}
                 lines={[plural(solo.replays.length, 'replay analisado', 'replays analisados'), `gerado em ${reportDate}`]}
-                link={reportId ? reportUrl(reportId) : null}
               />
               <div className="row-between solo-head">
                 <h2>Padrão de comportamento de {solo.name}</h2>
-                <button type="button" className="button secondary small solo-pdf" disabled={busy} onClick={() => void printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)}>
+                <button type="button" className="button secondary small solo-pdf" disabled={busy} onClick={() => void printReport('.solo-profile', `Smurf Detector · ${solo.name} (${reportDay})`)}>
                   Baixar PDF
                 </button>
               </div>
@@ -1839,7 +1838,6 @@ export function PairDetail(props: PairDetailProps) {
           nav && `par ${nav.index + 1} de ${nav.total} pela nota`,
           `gerado em ${props.date ?? fmtDate.format(new Date())}`,
         ]}
-        link={props.reportId ? reportUrl(props.reportId) : null}
       />
       <div className="pair-head">
         {nav && (
@@ -2082,7 +2080,7 @@ function PairBody({
             </Fold>
           )}
           <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
-          <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`AOM Parse · Smurf Detector · ${a.name} × ${b.name} (${today})`} />
+          <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`Smurf Detector · ${a.name} × ${b.name} (${today})`} />
           <div id="compartilhar">
           <PairShare
             a={a}
@@ -2192,11 +2190,11 @@ function PairShare({
       // O desenho dos cartões (e o QR code) só é baixado quando a pessoa abre as imagens.
       return () =>
         Promise.all([import('../share/smurfReport'), import('../share/smurfPairPages')]).then(([r, p]): ReportPage[] => {
-      const draw1: ReportDrawer = (ctx, f, assets) => r.drawSmurfPair(ctx, f, data, assets, `1/${n}`)
-      const draw2: ReportDrawer = (ctx, f, assets) => p.drawSmurfSignature(ctx, f, data, extras, assets, `2/${n}`)
-      const draw3: ReportDrawer = (ctx, f, assets) => p.drawSmurfDetails(ctx, f, data, extras, assets, `3/${n}`)
-      const draw4: ReportDrawer = (ctx, f, assets) => p.drawSmurfGodEapm(ctx, f, data, extras, assets, `4/${n}`)
-      const drawNames: ReportDrawer = (ctx, f, assets) => p.drawSmurfNames(ctx, f, data, extras, assets, `${n}/${n}`)
+      const draw1: ReportDrawer = (ctx, f) => r.drawSmurfPair(ctx, f, data, `1/${n}`)
+      const draw2: ReportDrawer = (ctx, f) => p.drawSmurfSignature(ctx, f, data, extras, `2/${n}`)
+      const draw3: ReportDrawer = (ctx, f) => p.drawSmurfDetails(ctx, f, data, extras, `3/${n}`)
+      const draw4: ReportDrawer = (ctx, f) => p.drawSmurfGodEapm(ctx, f, data, extras, `4/${n}`)
+      const drawNames: ReportDrawer = (ctx, f) => p.drawSmurfNames(ctx, f, data, extras, `${n}/${n}`)
       return [
         { label: 'veredito e confiança', draw: draw1 },
         { label: 'hábitos lado a lado', draw: draw2 },
@@ -2227,7 +2225,7 @@ function SummaryShare({
   const key = JSON.stringify([replays, accounts, pairs, day])
   const data = useMemo<SmurfSummaryData>(() => ({ accounts, replays, pairs, date: day }), [key]) // eslint-disable-line react-hooks/exhaustive-deps
   const load = useCallback(
-    () => import('../share/smurfReport').then((r) => [{ label: '', draw: ((ctx, f, assets) => r.drawSmurfSummary(ctx, f, data, assets)) as ReportDrawer }]),
+    () => import('../share/smurfReport').then((r) => [{ label: '', draw: ((ctx, f) => r.drawSmurfSummary(ctx, f, data)) as ReportDrawer }]),
     [data],
   )
   return <ShareReport load={load} fileName="smurf-resumo" label="Gerar imagens do resumo para compartilhar" />
@@ -2240,7 +2238,7 @@ function SetupEvidence({ a, b, rows }: { a: ProfileFingerprint; b: ProfileFinger
       <p className="muted">
         Do cabeçalho do replay; não entra na nota. Não existe ping, IP nem hardware no replay. O servidor é escolhido para todos da partida, então só pesa em muitas partidas.
         A região estimada cruza o servidor de cada partida com o país dos outros jogadores (veja{' '}
-        <a href="https://github.com/forkxx/aom-parse/blob/main/docs/regiao-pelo-servidor.md">como funciona</a>). O idioma só aparece nos replays que a própria conta gravou.
+        <a href="#/docs">como funciona</a>). O idioma só aparece nos replays que a própria conta gravou.
       </p>
       <div className="table-scroll">
         <table className="players compact setup-table">
@@ -2390,7 +2388,7 @@ function WhatIsMeasured() {
       <p>
         O algoritmo passou por 20 ciclos de auditoria e por uma calibração com smurfs reais. O relatório, com a pesquisa sobre como se identificam smurfs e
         jogadores e o que mudou em cada ciclo, está em{' '}
-        <a href="https://github.com/forkxx/aom-parse/blob/main/docs/smurf-detector.md">docs/smurf-detector.md</a>.
+        <a href="#/docs">Documentação</a>.
       </p>
     </section>
   )

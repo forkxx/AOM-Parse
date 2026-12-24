@@ -106,6 +106,16 @@ jobs:
           if [ -z "$DISPATCH" ]; then echo "Sem COLLECTOR_DISPATCH_TOKEN: a coleta segue agendada pelo próprio workflow."; exit 0; fi
           printf '%s' "$DISPATCH" | npx --yes wrangler@4 secret put GITHUB_DISPATCH_TOKEN
           printf '%s' "${{ github.repository }}" | npx --yes wrangler@4 secret put GITHUB_REPO
+      - name: Senha dos relatórios
+        if: steps.check.outputs.ok == 'true'
+        env:
+          REPORTS_PASSWORD: ${{ secrets.REPORTS_PASSWORD }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: proxy
+        run: |
+          if [ -z "$REPORTS_PASSWORD" ]; then echo "Sem REPORTS_PASSWORD: vale a senha inicial (docs/historico.md)."; exit 0; fi
+          printf '%s' "$REPORTS_PASSWORD" | npx --yes wrangler@4 secret put REPORTS_PASSWORD
       - name: URL do proxy
         if: steps.check.outputs.ok == 'true'
         run: |

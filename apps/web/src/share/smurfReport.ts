@@ -3,13 +3,11 @@
 import {
   BODY,
   DISPLAY,
-  FOOTER_H,
   GOLD,
   MUTED,
   SOFT,
   TEXT,
   bar,
-  drawFooter,
   drawHeader,
   ellipsis,
   fitSize,
@@ -22,7 +20,6 @@ import {
   shadowText,
   todayLabel,
   wrap,
-  type Assets,
   type Ctx,
   type Format,
 } from './canvas'
@@ -227,7 +224,7 @@ function reasonsBox(ctx: Ctx, reasons: string[], x: number, y: number, w: number
   return h
 }
 
-/** Rodapé do cartão 1: QR code do relatório e o link, ou só o endereço do site. Devolve a altura usada. */
+/** Rodapé do cartão 1: QR code do relatório salvo. O endereço não é escrito, porque traz o nome do site. Devolve a altura usada. */
 function linkBlock(ctx: Ctx, link: string | null | undefined, x: number, y: number, w: number, size: number) {
   if (!link) return 0
   const q = size * 4.6
@@ -238,14 +235,13 @@ function linkBlock(ctx: Ctx, link: string | null | undefined, x: number, y: numb
   ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
   ctx.fillText('Relatório completo', tx, y + size * 1.3)
-  const url = link.replace(/^https?:\/\//, '')
-  const fit = fitLines(ctx, url, BODY, size * 0.82, w - (tx - x), 2, 500, 12)
+  const fit = fitLines(ctx, 'Aponte a câmera para abrir. Protegido por senha.', BODY, size * 0.82, w - (tx - x), 2, 500, 12)
   ctx.fillStyle = SOFT
   fit.lines.forEach((l, i) => ctx.fillText(l, tx, y + size * 2.6 + i * fit.size * 1.3))
   return q
 }
 
-export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Assets, page?: string) {
+export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, page?: string) {
   const W = f.width
   const H = f.height
   const pad = f.id === 'wide' ? 84 : 64
@@ -255,12 +251,12 @@ export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Ass
   const color = strengthColor(d.strength)
   const date = d.date ?? todayLabel()
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', page ? `${page}  ·  ${date}` : date)
+  drawHeader(ctx, pad, top, cw, 'SMURF DETECTOR', page ? `${page}  ·  ${date}` : date)
   const sub = `${d.replaysA} × ${d.replaysB} partidas comparadas`
   const confText = d.confidence ? `Confiança ${d.confidence}` : null
   const confColor = CONF_COLOR[d.confidence ?? ''] ?? MUTED
   const reasons = d.reasons ?? []
-  const caveatY = footBottom - FOOTER_H - 30
+  const caveatY = footBottom - 30
 
   if (f.id === 'stories') {
     let y = top + 68 + 60
@@ -371,11 +367,9 @@ export function drawSmurfPair(ctx: Ctx, f: Format, d: SmurfPairData, assets: Ass
     if (d.link) linkBlock(ctx, d.link, bx, linkY, bw, 24)
     caveat(ctx, pad, caveatY + 4, 24)
   }
-
-  drawFooter(ctx, assets, pad, footBottom, cw)
 }
 
-export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData, assets: Assets) {
+export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData) {
   const W = f.width
   const H = f.height
   const pad = f.id === 'wide' ? 84 : 64
@@ -383,7 +377,7 @@ export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData, asset
   const footBottom = H - (f.id === 'stories' ? 120 : 44)
   const cw = W - pad * 2
   paintBackground(ctx, W, H)
-  drawHeader(ctx, assets, pad, top, cw, 'SMURF DETECTOR', d.date ?? todayLabel())
+  drawHeader(ctx, pad, top, cw, 'SMURF DETECTOR', d.date ?? todayLabel())
 
   const title = 'QUEM SE PARECE COM QUEM'
   const tSize = fitSize(ctx, title, DISPLAY, f.id === 'stories' ? 150 : f.id === 'wide' ? 130 : 104, cw)
@@ -401,7 +395,7 @@ export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData, asset
   const maxRows = f.id === 'stories' ? 9 : f.id === 'wide' ? 10 : 6
   const twoCols = f.id === 'wide' && d.pairs.length > 5
   const rows = d.pairs.slice(0, maxRows)
-  const caveatY = footBottom - FOOTER_H - 26
+  const caveatY = footBottom - 26
   const areaH = caveatY - 96 - y
   const perCol = twoCols ? Math.ceil(rows.length / 2) : rows.length
   const gap = 16
@@ -461,5 +455,4 @@ export function drawSmurfSummary(ctx: Ctx, f: Format, d: SmurfSummaryData, asset
     lx += 24 + ctx.measureText(t).width + 32
   }
   caveat(ctx, pad, caveatY, 24)
-  drawFooter(ctx, assets, pad, footBottom, cw)
 }

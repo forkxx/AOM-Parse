@@ -473,7 +473,7 @@ export function summaryText(d: {
   date: string
 }) {
   const lines = [
-    `Smurf Detector (AOM Parse) · ${d.a} × ${d.b} · ${d.date}`,
+    `Smurf Detector · ${d.a} × ${d.b} · ${d.date}`,
     `${pct(d.score)} de semelhança: ${d.verdict.title}.`,
     `Confiança ${d.confidence.level}.`,
   ]

@@ -54,7 +54,7 @@ export function BehaviorReport({
     () => () =>
       import('./share/profileCard').then((m) => {
         const card = m.profileCardData(profile, { profileId, name, wins, losses, godName })
-        return [{ label: '', draw: ((ctx, f, assets) => m.drawProfileCard(ctx, f, card, assets)) as ReportDrawer }]
+        return [{ label: '', draw: ((ctx, f) => m.drawProfileCard(ctx, f, card)) as ReportDrawer }]
       }),
     [profile, profileId, name, wins, losses], // eslint-disable-line react-hooks/exhaustive-deps
   )

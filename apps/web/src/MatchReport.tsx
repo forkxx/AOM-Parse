@@ -270,7 +270,7 @@ function ReplayShare({ data: report, summary }: { data: ReplayReportData; summar
     [report, summary],
   )
   const load = useCallback(
-    () => import('./share/replayReport').then((m) => [{ label: '', draw: ((ctx, f, assets) => m.drawReplayReport(ctx, f, data, assets)) as ReportDrawerFn }]),
+    () => import('./share/replayReport').then((m) => [{ label: '', draw: ((ctx, f) => m.drawReplayReport(ctx, f, data)) as ReportDrawerFn }]),
     [data],
   )
   const art = useMemo(() => [mapImage(data.map), ...data.players.map((p) => (p.god ? godImage(p.god) : null))], [data])

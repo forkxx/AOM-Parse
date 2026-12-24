@@ -70,6 +70,12 @@ export function App() {
     return () => window.removeEventListener('hashchange', onChange)
   }, [])
 
+  // relatorio.html é só para os relatórios: as outras abas abrem na página normal do site.
+  useEffect(() => {
+    if (!reportId && /\/relatorio\.html$/.test(location.pathname)) location.replace(`${import.meta.env.BASE_URL}${location.hash}`)
+    else document.title = reportId ? 'Relatório' : 'AOM Parse'
+  }, [reportId])
+
   const { Page } = routes[route]
   const current = (key: Route) => (key === route ? 'page' : undefined)
 
@@ -77,10 +83,13 @@ export function App() {
     <ToastProvider>
       <DbFullNotice />
       <header className="topbar">
-        <a href="#/" className="brand">
-          <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width="30" height="30" />
-          AOM Parse
-        </a>
+        {/* Os relatórios não mostram o nome do site. */}
+        {!reportId && (
+          <a href="#/" className="brand">
+            <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width="30" height="30" />
+            AOM Parse
+          </a>
+        )}
         <nav className="tabs" aria-label="Seções">
           {TABS.map(({ route: key, Icon }) => (
             <a key={key} className="tab" href={`#/${key}`} aria-current={current(key)}>
@@ -116,7 +125,7 @@ export function App() {
         ))}
       </nav>
 
-      <Footer />
+      {!reportId && <Footer />}
     </ToastProvider>
   )
 }
