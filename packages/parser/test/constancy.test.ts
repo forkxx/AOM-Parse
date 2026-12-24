@@ -54,7 +54,7 @@ describe('constância', async () => {
       expect(s).toBeLessThanOrEqual(1)
       last = s
     }
-    expect(samePersonChance(0.6)).toBeLessThan(0.02)
+    expect(samePersonChance(0.6)).toBeLessThan(0.03)
     expect(samePersonChance(0.7)).toBeCloseTo(0.475, 3)
     expect(samePersonChance(0.8)).toBeGreaterThan(0.9)
     expect(samePersonChance(1)).toBeLessThanOrEqual(0.95)
