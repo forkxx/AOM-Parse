@@ -1,5 +1,6 @@
 import { ZONE_NAMES, type Zone } from '@aom-parse/parser'
 import type { RegionInfo } from './aomstats'
+import './smurf.css'
 
 /**
  * Região estimada pelo servidor das partidas (docs/regiao-pelo-servidor.md). Indício separado da nota de hábitos:

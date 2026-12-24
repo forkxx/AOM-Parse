@@ -66,3 +66,12 @@ export async function cached<T>(key: string, maxAgeSecs: number, load: () => Pro
     throw err
   }
 }
+
+export async function forget(key: string): Promise<void> {
+  const db = await openDb()
+  try {
+    db?.transaction(STORE, 'readwrite').objectStore(STORE).delete(key)
+  } catch {
+    // Sem acesso ao banco do aparelho: nada a apagar.
+  }
+}

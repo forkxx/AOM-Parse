@@ -94,7 +94,6 @@ import {
   filterText,
   filterProfile,
   filterTest,
-  scoreRange,
   type PairFilter,
 } from '../SmurfPairStats'
 import { useSaveReport, type SaveState } from '../reports'
@@ -107,7 +106,11 @@ import { BehaviorReport, SimilarAccounts } from '../BehaviorReport'
 import { savePrints } from '../savePrints'
 import { readReplayLite, readerCount, startReading } from '../readReplay'
 import { prefetchInOrder } from '../prefetch'
+import { scoreRangeAsync } from '../compareClient'
+import type { ScoreRange } from '../compareJobs'
+import { track, useStages } from '../deferred'
 import { useToast } from '../ui/Toast'
+import '../smurf.css'
 
 /** Impressão digital de um jogador em um replay, com a origem para não contar o mesmo replay duas vezes. */
 export type Entry = ReplayFingerprint & { source: string }
@@ -636,9 +639,9 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
   const bestInsights = useMemo(() => (best ? pairInsights(best.a, best.b, profiles, civName, { profile: weights }, cleaned.ignored) : null), [best, profiles, civNames, weights, cleaned]) // eslint-disable-line react-hooks/exhaustive-deps
   /** O PDF sai com o que está aberto na tela: o par escolhido na matriz (ou o mais parecido) ou a conta analisada sozinha. */
   const printShown = () => {
-    if (pairA && pairB) printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
-    else if (solo) printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)
-    else printReport()
+    if (pairA && pairB) void printReport('#par', `AOM Parse · Smurf Detector · ${pairA.name} × ${pairB.name} (${reportDay})`)
+    else if (solo) void printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)
+    else void printReport()
   }
 
   const formBlock = (
@@ -829,7 +832,7 @@ export function SmurfDetector({ saved, savedId, savedAt }: { saved?: SmurfReport
               />
               <div className="row-between solo-head">
                 <h2>Padrão de comportamento de {solo.name}</h2>
-                <button type="button" className="button secondary small solo-pdf" onClick={() => printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)}>
+                <button type="button" className="button secondary small solo-pdf" onClick={() => void printReport('.solo-profile', `AOM Parse · Smurf Detector · ${solo.name} (${reportDay})`)}>
                   Baixar PDF
                 </button>
               </div>
@@ -1753,6 +1756,25 @@ interface PairDetailProps {
   nav?: { index: number; total: number; prev?: () => void; next?: () => void; prevLabel?: string; nextLabel?: string }
 }
 
+/** Faixa provável da nota, calculada fora da tela: undefined enquanto não chega, null sem partidas para tirar. */
+function useScoreRange(a: ProfileFingerprint, b: ProfileFingerprint, weights: string | undefined, behaviorOnly: boolean, score: number): ScoreRange | undefined {
+  const [state, setState] = useState<{ a: ProfileFingerprint; b: ProfileFingerprint; weights?: string; score: number; range: ScoreRange } | null>(null)
+  useEffect(() => {
+    let alive = true
+    track(
+      scoreRangeAsync(a, b, { behaviorOnly, weights }, score).then(
+        (range) => alive && setState({ a, b, weights, score, range }),
+        () => alive && setState({ a, b, weights, score, range: null }),
+      ),
+    )
+    return () => {
+      alive = false
+    }
+  }, [a, b, weights, behaviorOnly, score])
+  if (a.replays.length < 2 && b.replays.length < 2) return null
+  return state && state.a === a && state.b === b && state.weights === weights && state.score === score ? state.range : undefined
+}
+
 function PairBody({
   a,
   b,
@@ -1797,7 +1819,8 @@ function PairBody({
   const today = day ?? fmtDay.format(now)
   const link = reportId ? reportUrl(reportId) : null
   const summary = summaryText({ a: a.name, b: b.name, score: c.score, verdict, confidence, evidence, link, date: today })
-  const range = useMemo(() => scoreRange(a, b, civName, opts, c.score), [a, b, c.score, weights]) // eslint-disable-line react-hooks/exhaustive-deps
+  const range = useScoreRange(a, b, weights?.id, behaviorOnly, c.score)
+  const stage = useStages(5)
   const sections = [
     { id: 'veredito', label: 'Veredito' },
     { id: 'a-favor-e-contra', label: 'A favor e contra' },
@@ -1848,58 +1871,78 @@ function PairBody({
       />
       <EvidenceColumns evidence={evidence} nameA={a.name} nameB={b.name} />
       <ContributionChart rows={contributions(c.groups)} groups={c.groups} score={c.score} split={c.parts ? undefined : { full: c.fullScore, early: c.earlyScore, share: weights?.earlyShare }} profileLabel={weights?.label} parts={c.parts} base={c.constancy === null ? undefined : c.baseScore} nameA={a.name} nameB={b.name} emptyNote={emptyNote} />
-      <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
-      {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
-      <div id="teclas">
-        <PairKeys a={a} b={b} civName={civName} />
-      </div>
-      <EapmStrip a={a} b={b} ignored={ignored} />
-      <ApmPhases a={a} b={b} />
-      <ApmCurve a={a} b={b} />
-      <Intervals a={a} b={b} />
-      {common.length > 0 && <GodEapmChart a={a} b={b} civName={civName} />}
-      <OpeningRoutine a={a} b={b} />
-      <EraTimeline a={a} b={b} civName={civName} />
-      <Bigrams a={a} b={b} />
-      <MicroDetails a={a} b={b} />
-      {!behaviorOnly && (
-        <Fold id="conexao" title="Conexão e configuração" summary={setupKnown ? `${setupSame} de ${setupKnown} itens iguais · não entra na nota` : 'não entra na nota'}>
-          <SetupEvidence a={a} b={b} rows={setup} />
-        </Fold>
+      {stage >= 1 && (
+        <>
+          <HabitCompare a={a} b={b} profiles={profiles} civName={civName} />
+          {!behaviorOnly && <RareHabits a={a} b={b} profiles={profiles} />}
+          <div id="teclas">
+            <PairKeys a={a} b={b} civName={civName} />
+          </div>
+        </>
       )}
-      {!behaviorOnly && (
-        <Fold
-          id="historico"
-          title="Histórico de partidas"
-          summary={
-            hist
-              ? `${hist.r.overlapping.length ? `${plural(hist.r.overlapping.length, 'partida')} ao mesmo tempo` : 'nenhuma partida ao mesmo tempo'} · não entra na nota`
-              : 'falta o histórico das duas contas: abra para buscar'
-          }
-        >
-          <HistoryEvidence a={a} b={b} hist={hist} onFetch={onFetchHistory && ids.length === 2 ? () => onFetchHistory(ids) : undefined} />
-        </Fold>
+      {stage >= 2 && (
+        <>
+          <EapmStrip a={a} b={b} ignored={ignored} />
+          <ApmPhases a={a} b={b} />
+          <ApmCurve a={a} b={b} />
+        </>
       )}
-      <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
-      <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`AOM Parse · Smurf Detector · ${a.name} × ${b.name} (${today})`} />
-      <div id="compartilhar">
-      <PairShare
-        a={a}
-        b={b}
-        score={c.score}
-        verdict={verdict}
-        confidence={confidence.level}
-        reasons={evidence.pro}
-        groups={c.groups}
-        profiles={profiles}
-        countries={countries}
-        civName={civName}
-        behaviorOnly={behaviorOnly}
-        link={link}
-        day={today}
-        noCommonGods={!common.length}
-      />
-      </div>
+      {stage >= 3 && (
+        <>
+          <Intervals a={a} b={b} />
+          {common.length > 0 && <GodEapmChart a={a} b={b} civName={civName} />}
+          <OpeningRoutine a={a} b={b} />
+        </>
+      )}
+      {stage >= 4 && (
+        <>
+          <EraTimeline a={a} b={b} civName={civName} />
+          <Bigrams a={a} b={b} />
+          <MicroDetails a={a} b={b} />
+        </>
+      )}
+      {stage >= 5 && (
+        <>
+          {!behaviorOnly && (
+            <Fold id="conexao" title="Conexão e configuração" summary={setupKnown ? `${setupSame} de ${setupKnown} itens iguais · não entra na nota` : 'não entra na nota'}>
+              <SetupEvidence a={a} b={b} rows={setup} />
+            </Fold>
+          )}
+          {!behaviorOnly && (
+            <Fold
+              id="historico"
+              title="Histórico de partidas"
+              summary={
+                hist
+                  ? `${hist.r.overlapping.length ? `${plural(hist.r.overlapping.length, 'partida')} ao mesmo tempo` : 'nenhuma partida ao mesmo tempo'} · não entra na nota`
+                  : 'falta o histórico das duas contas: abra para buscar'
+              }
+            >
+              <HistoryEvidence a={a} b={b} hist={hist} onFetch={onFetchHistory && ids.length === 2 ? () => onFetchHistory(ids) : undefined} />
+            </Fold>
+          )}
+          <ReplaysUsed a={a} b={b} ignored={ignored} civName={civName} start={startOf} />
+          <MethodFooter replays={[a.replays.length, b.replays.length]} base={profiles.length} date={when} summary={summary} pdfTitle={`AOM Parse · Smurf Detector · ${a.name} × ${b.name} (${today})`} />
+          <div id="compartilhar">
+          <PairShare
+            a={a}
+            b={b}
+            score={c.score}
+            verdict={verdict}
+            confidence={confidence.level}
+            reasons={evidence.pro}
+            groups={c.groups}
+            profiles={profiles}
+            countries={countries}
+            civName={civName}
+            behaviorOnly={behaviorOnly}
+            link={link}
+            day={today}
+            noCommonGods={!common.length}
+          />
+          </div>
+        </>
+      )}
     </>
   )
 }

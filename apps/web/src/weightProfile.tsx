@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { DEFAULT_WEIGHT_PROFILE_ID, WEIGHT_PROFILES, weightProfile, type WeightProfile } from '@aom-parse/parser'
+import './smurf.css'
 
 /**
  * Perfil de pesos escolhido para a % do Smurf Detector (packages/parser/src/weightProfiles.ts). Vale para a página

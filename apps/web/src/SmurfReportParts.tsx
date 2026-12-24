@@ -28,7 +28,9 @@ import { onlyGods, godEapmData } from './SmurfVisuals'
 import { Radar } from './ui/charts'
 import { prettyMap } from './share/names'
 import { useToast } from './ui/Toast'
+import { settle, unsettled } from './deferred'
 import { BlockTitle, Fold, HabitTipBody, Painted, Tip, Who } from './SmurfPairStats'
+import './smurf.css'
 
 export const COLOR_A = '#e0b04a'
 export const COLOR_B = '#2a9aa5'
@@ -38,7 +40,8 @@ export const COLOR_B = '#2a9aa5'
  * Com `scope` (um seletor), o PDF sai só com aquele bloco: o par aberto (#par) ou a conta analisada sozinha.
  * `title` vira o nome sugerido do arquivo.
  */
-export function printReport(scope?: string, title?: string) {
+export async function printReport(scope?: string, title?: string) {
+  if (unsettled()) await settle()
   const root = document.documentElement
   const target = scope ? document.querySelector<HTMLElement>(scope) : null
   const closed = [...(target ?? document.querySelector('main') ?? document).querySelectorAll('details:not([open])')]
@@ -998,7 +1001,7 @@ export function MethodFooter({ replays, base, date, summary, pdfTitle }: { repla
       </p>
     </Fold>
     <div className="row method-actions">
-        <button type="button" className="button" onClick={() => printReport('#par', pdfTitle)}>
+        <button type="button" className="button" onClick={() => void printReport('#par', pdfTitle)}>
           Baixar PDF
         </button>
         <button
