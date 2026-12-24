@@ -23,7 +23,8 @@ export interface WeightProfile {
   /**
    * Ajuste linear (a × nota + b, entre 0 e 1) que leva a nota do perfil para a escala do Padrão: a mediana e o 99º
    * percentil das notas de contas de pessoas diferentes ficam iguais às do Padrão, para 60% e 70% quererem dizer a
-   * mesma coisa em todos os perfis (ciclo 10 do estudo). Vale para a soma dos hábitos: desde 22/12/2026 o Padrão junta a
+   * mesma coisa em todos os perfis (ciclo 10 do estudo; refeito em 24/12/2026, com 1.252 contas do banco, quando as medidas de
+   * mix e ritmo ganharam outra escala). Vale para a soma dos hábitos: desde 22/12/2026 o Padrão junta a
    * ela a constância (constancy.ts), e a mesma % nele é um indício mais forte.
    */
   scale?: { a: number; b: number }
@@ -49,7 +50,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     label: 'Teclado',
     summary: 'Valoriza os atalhos: teclas do Ctrl+N, o que vai em cada grupo, uso dos grupos e seleção.',
     groupWeights: { grupos: 3, 'uso-grupos': 2, selecao: 2, ritmo: 0.75, micro: 0.75, mix: 0.4, filas: 0.4, abertura: 0.4, deuses: 0.4 },
-    scale: { a: 0.788, b: 0.114 },
+    scale: { a: 0.762, b: 0.151 },
   },
   {
     // Ciclo 4: ritmo + ordens e cliques com metade do peso. Mais que isso, as duas metades da mesma conta deixavam de
@@ -58,7 +59,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     label: 'Mãos',
     summary: 'Valoriza o jeito de clicar: eAPM, intervalo entre ações, ordens repetidas e pontos de encontro.',
     groupWeights: { ritmo: 2.5, micro: 2.5, grupos: 1.4, 'uso-grupos': 0.9, selecao: 0.9, mix: 0.45, filas: 0.45, abertura: 0.45, deuses: 0.45 },
-    scale: { a: 1.024, b: -0.043 },
+    scale: { a: 0.939, b: 0.051 },
   },
   {
     // Ciclo 5: filas + abertura + mix com metade do peso; a passagem para a Mítica e a 1ª construção voltam com meio peso.
@@ -67,7 +68,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     summary: 'Valoriza a economia: Shift e filas, fila automática, passagens de era, abertura e tipos de comando.',
     groupWeights: { filas: 2.5, abertura: 1.25, mix: 1.25, grupos: 1.25, 'uso-grupos': 0.8, ritmo: 0.8, micro: 0.8, selecao: 0.8, deuses: 0.4 },
     specWeights: { 'abertura/Passagem para a Mítica (s)': 0.5, 'abertura/1ª construção (s)': 0.5 },
-    scale: { a: 1.344, b: -0.235 },
+    scale: { a: 1.032, b: 0.022 },
   },
   {
     // Ciclos 6 e 9: sem deuses e sem abertura (o que a pessoa troca ou que muda com o deus e o mapa), com os primeiros
@@ -77,7 +78,7 @@ export const WEIGHT_PROFILES: readonly WeightProfile[] = [
     summary: 'Para smurfs: ignora os deuses e a abertura e dá 70% da nota aos hábitos dos primeiros 10 minutos.',
     groupWeights: { deuses: 0, abertura: 0, mix: 0.5 },
     earlyShare: 0.7,
-    scale: { a: 0.88, b: 0.034 },
+    scale: { a: 0.857, b: 0.096 },
   },
   {
     // Ciclo 11: a média dos 5 empatou com o Padrão em AUC (0,913 contra 0,912), mas pôs a outra metade da conta em 1º
