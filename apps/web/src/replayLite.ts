@@ -54,5 +54,5 @@ function stripHeader(n: HeaderNode): HeaderNode {
 }
 
 export async function readLiteInline(bytes: Uint8Array, withReport: boolean): Promise<ReplayLite> {
-  return liteFromReplay(await readReplay(bytes), withReport)
+  return liteFromReplay(await readReplay(bytes, { printsOnly: !withReport }), withReport)
 }

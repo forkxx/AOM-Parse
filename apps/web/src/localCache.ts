@@ -38,11 +38,11 @@ async function get<T>(key: string): Promise<{ at: number; value: T } | null> {
   })
 }
 
-async function put(key: string, value: unknown): Promise<void> {
+async function put(key: string, value: unknown, at = Date.now() / 1000): Promise<void> {
   const db = await openDb()
   if (!db) return
   try {
-    db.transaction(STORE, 'readwrite').objectStore(STORE).put({ at: Date.now() / 1000, value }, key)
+    db.transaction(STORE, 'readwrite').objectStore(STORE).put({ at, value }, key)
   } catch {
     // Cota do aparelho cheia: segue sem guardar.
   }
@@ -64,5 +64,35 @@ export async function cached<T>(key: string, maxAgeSecs: number, load: () => Pro
     // guardada antes do `keep` existir não volta a aparecer quando o servidor falha).
     if (hit && keep(hit.value)) return hit.value
     throw err
+  }
+}
+
+/** Cópia guardada há menos de `maxAgeSecs`, com a data em que foi guardada, ou null. */
+export async function readCopy<T>(key: string, maxAgeSecs: number): Promise<{ at: number; value: T } | null> {
+  const hit = await get<T>(key)
+  return hit && Date.now() / 1000 - hit.at < maxAgeSecs ? hit : null
+}
+
+/** Guarda uma cópia e apaga as mais antigas do mesmo prefixo acima de `max`, para não encher o aparelho. */
+export async function saveCopy(key: string, value: unknown, prefix: string, max: number, at?: number): Promise<void> {
+  await put(key, value, at)
+  const db = await openDb()
+  if (!db) return
+  try {
+    const store = db.transaction(STORE, 'readwrite').objectStore(STORE)
+    const found: { key: IDBValidKey; at: number }[] = []
+    const range = IDBKeyRange.bound(prefix, `${prefix}\uffff`)
+    store.openCursor(range).onsuccess = (e) => {
+      const cur = (e.target as IDBRequest<IDBCursorWithValue | null>).result
+      if (cur) {
+        found.push({ key: cur.primaryKey, at: (cur.value as { at: number }).at })
+        cur.continue()
+        return
+      }
+      found.sort((a, b) => b.at - a.at)
+      for (const old of found.slice(max)) if (old.key !== key) store.delete(old.key)
+    }
+  } catch {
+    // Sem limpeza desta vez.
   }
 }
